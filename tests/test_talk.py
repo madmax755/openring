@@ -1137,3 +1137,31 @@ def test_live_debug_requires_valid_trace(trace, caplog):
     caplog.set_level("INFO", logger="openring.live_debug")
     LiveDebug(trace).sample('{"packets":7}')
     assert "live-debug" not in caplog.text
+
+
+def test_live_report_returns_only_this_viewers_milestones(
+    app, talk, front_door, upstream, go2rtc, monkeypatch
+):
+    from fastapi.testclient import TestClient
+
+    enable_directly(talk)
+    monkeypatch.setattr(talk.webrtc, "webrtc_candidates", lambda host: ["private-address"])
+    events = []
+    with TestClient(app).websocket_connect("/ws/ring?src=front_door&trace=1234abcd&report=1") as ws:
+        ws.send_text(offer())
+        for _ in range(12):
+            message = ws.receive_json()
+            if message["type"] == "ringoff/debug":
+                assert set(message) == {"type", "value", "elapsedMs"}
+                assert message["elapsedMs"] >= 0
+                events.append(message["value"])
+                if message["value"] == "extra candidates sent=1":
+                    break
+    assert events == [
+        "request received",
+        "viewer joined",
+        "registered",
+        "go2rtc connected",
+        "answer sent",
+        "extra candidates sent=1",
+    ]

@@ -5,6 +5,8 @@ import logging
 import re
 import time
 
+from fastapi import WebSocket
+
 log = logging.getLogger(__name__)
 
 _STATES = {
@@ -47,6 +49,18 @@ class LiveDebug:
     def event(self, event: str) -> None:
         if self.trace:
             log.info("live-debug %s +%.2fs %s", self.trace, time.monotonic() - self.start, event)
+
+    async def milestone(self, websocket: WebSocket, event: str) -> None:
+        """Return only this viewer's server milestones, never the process log."""
+        self.event(event)
+        if self.trace and websocket.query_params.get("report") == "1":
+            await websocket.send_json(
+                {
+                    "type": "ringoff/debug",
+                    "value": event,
+                    "elapsedMs": round((time.monotonic() - self.start) * 1000),
+                }
+            )
 
     def sample(self, payload: str) -> None:
         now = time.monotonic()

@@ -843,6 +843,8 @@ async def _to_client(viewer: _Viewer, upstream: ClientConnection) -> None:
             if isinstance(message, bytes):
                 continue
             text = redact(message, viewer.entry.key)
+            if '"type":"error"' in message.replace(" ", ""):
+                await viewer.debug.milestone(viewer.websocket, "go2rtc error")
             if '"type":"error"' in message.replace(" ", "") and _AUTH_FAILURE.search(message):
                 # Not proof that the stored token is dead (it was
                 # never given to a dial): go2rtc lost or refused its
@@ -860,13 +862,15 @@ async def _to_client(viewer: _Viewer, upstream: ClientConnection) -> None:
                 viewer.pool.keep_alive(viewer.entry)
                 # Candidates are only accepted once the answer is
                 # set, so they follow it directly.
-                viewer.debug.event("answer sent")
+                await viewer.debug.milestone(viewer.websocket, "answer sent")
                 candidates = await asyncio.to_thread(webrtc.webrtc_candidates, viewer.host_header)
                 for candidate in candidates:
                     await viewer.websocket.send_text(
                         json.dumps({"type": "webrtc/candidate", "value": candidate})
                     )
-                viewer.debug.event(f"extra candidates sent={len(candidates)}")
+                await viewer.debug.milestone(
+                    viewer.websocket, f"extra candidates sent={len(candidates)}"
+                )
             elif '"type":"error"' in message.replace(" ", ""):
                 log.info("Ring live view on %s: go2rtc reported %s", src, text[:300])
 
@@ -885,6 +889,7 @@ async def _relay(viewer: _Viewer) -> None:
     try:
         registering.result()
     except TalkError as e:
+        await viewer.debug.milestone(viewer.websocket, "registration failed")
         setup = live_state(viewer.device_id) != "ready"
         await _send_error(viewer.websocket, str(e), SETUP_NEEDED if setup else None)
         return
@@ -892,10 +897,10 @@ async def _relay(viewer: _Viewer) -> None:
     await viewer.websocket.send_text(json.dumps({"type": "ringoff/stage", "value": "dialing"}))
     log.info("Ring live view on %s started", viewer.src)
 
-    viewer.debug.event("registered")
+    await viewer.debug.milestone(viewer.websocket, "registered")
     upstream_url = f"{config.GO2RTC_WS}/api/ws?src={quote(viewer.entry.name, safe='')}"
     async with ws_lib.connect(upstream_url) as upstream:
-        viewer.debug.event("go2rtc connected")
+        await viewer.debug.milestone(viewer.websocket, "go2rtc connected")
         # Whichever side ends first ends the session: once WebRTC is up
         # go2rtc sends nothing more over this socket unless the browser
         # renegotiates, so waiting for both would keep the go2rtc consumer
@@ -911,9 +916,12 @@ async def _relay(viewer: _Viewer) -> None:
 
 
 async def _live_session(websocket: WebSocket, src: str) -> None:
+    debug = LiveDebug(websocket.query_params.get("trace"))
+    await debug.milestone(websocket, "request received")
     device_id = go2rtc.go2rtc_streams().get(src)
     state = await _camera_state(device_id)
     if device_id is None or state != "ready":
+        await debug.milestone(websocket, "camera unavailable")
         await _send_error(
             websocket,
             _NOT_READY[state],
@@ -923,8 +931,7 @@ async def _live_session(websocket: WebSocket, src: str) -> None:
     camera = load_state()["cameras"][device_id]
 
     inbox: asyncio.Queue[Any] = asyncio.Queue()
-    debug = LiveDebug(websocket.query_params.get("trace"))
-    debug.event("viewer joined")
+    await debug.milestone(websocket, "viewer joined")
     reader_task = asyncio.create_task(_read_client(websocket, inbox, debug))
     pool = sessions()
     entry = pool.join(src, device_id, camera["camera_id"])
@@ -944,6 +951,8 @@ async def _live_session(websocket: WebSocket, src: str) -> None:
         await _relay(viewer)
     except Exception as e:  # noqa: BLE001 - last resort: no traceback to the ASGI server
         log.warning("Ring live view proxy error (%s): %s", src, redact(e))
+        with contextlib.suppress(*_CLOSED):
+            await debug.milestone(websocket, "proxy error")
         await _send_error(websocket, "Could not reach go2rtc.")
     finally:
         debug.event("viewer left")
