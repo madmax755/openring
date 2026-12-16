@@ -93,3 +93,36 @@ Leave them out. ring-mqtt's internal RTSP server runs unauthenticated unless `li
 :::
 
 Streams not working? See [No live stream / black screen](/troubleshooting#no-live-stream-black-screen).
+
+## Diagnose one phone
+
+Open the dashboard with `?debug=1` before any `#` fragment, for example
+`http://192.168.1.20:8080/?debug=1`. Start the same camera on the affected
+phone and a working device. Each attempt shows a new eight-character ID.
+Screenshot the card after 10–15 seconds and again if it fails, before tapping
+**Try again**. Remove the query parameter and reload to turn diagnostics off.
+
+On the server, replace `abcd1234` with the ID shown after the `#` on the card.
+
+```sh
+docker compose logs --since 15m webapp | grep 'live-debug abcd1234'
+```
+
+At the default INFO log level, the server records registration, the go2rtc
+connection, its answer and the number of extra candidates sent. While the
+signalling socket is open, the phone also sends status and counters every two
+seconds for the first minute. The diagnostic samples exclude raw SDP, candidate
+addresses, credentials and media. The last reading stays on screen.
+
+- **ICE checking or failed** after the answer points to connection setup. Compare
+  outgoing, incoming and rejected trickled candidates with the working device.
+- **ICE connected or completed** with no increase in video packets suggests
+  the media is not reaching the receiver.
+- **Packets increasing, decoded stuck at zero** points to incomplete frames or
+  a decoder problem. Compare codec, frames received and packet loss in the logs.
+- **Decoded increasing** with a paused player or `NotAllowedError` points to
+  playback. If the video has dimensions and is playing behind the spinner,
+  check the player's first-frame detection.
+
+A dash means the browser has not supplied that measurement. A nonzero
+`blocked` count with `play=playing` means the muted retry succeeded.
