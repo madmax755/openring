@@ -28,6 +28,9 @@ export const PC_CONFIG: RTCConfiguration = {
 /** How long go2rtc may take to answer a renegotiation (the Ring session is
  *  already up, so this is a local round trip). */
 const RENEGOTIATE_TIMEOUT_MS = 10_000
+/** How long a fresh live connection for Talk may take to answer when the
+ *  original signalling socket has closed (the Ring session may need to dial). */
+const RECONNECT_TIMEOUT_MS = 20_000
 
 /** The live view's side of talking. */
 export interface LiveMic {
@@ -56,21 +59,22 @@ export function fingerprint(sdp: string | undefined): string {
 }
 
 export class RingLive implements LiveMic {
-  private readonly ws: WebSocket
-  private readonly pc: RTCPeerConnection
-  private readonly audio: RTCRtpTransceiver
-  private readonly media = new MediaStream()
-  private readonly debug?: LiveDebug
-  private readonly debugListeners?: AbortController
+  private ws: WebSocket
+  private pc: RTCPeerConnection
+  private audio: RTCRtpTransceiver
+  private media = new MediaStream()
+  private debug?: LiveDebug
+  private debugListeners?: AbortController
   private closed = false
   private answered = false
   private pending: { resolve: (sdp: string) => void; reject: (e: Error) => void } | null = null
+  private reconnecting: { abort: (e: Error) => void } | null = null
   private attached = false
   // Renegotiations and track swaps run one at a time.
   private queue: Promise<unknown> = Promise.resolve()
 
   constructor(
-    stream: string,
+    private readonly stream: string,
     private readonly video: HTMLVideoElement,
     private readonly handlers: RingLiveHandlers,
   ) {
@@ -78,63 +82,14 @@ export class RingLive implements LiveMic {
     pc.addTransceiver('video', { direction: 'recvonly' })
     this.audio = pc.addTransceiver('audio', { direction: 'recvonly' })
 
-    pc.addEventListener('track', ev => {
-      if (this.closed) return
-      this.media.addTrack(ev.track)
-      if (video.srcObject !== this.media) {
-        video.srcObject = this.media
-        void this.play()
-      }
-    })
-    pc.addEventListener('icecandidate', ev => {
-      if (this.debug && ev.candidate) this.debug.local++
-      this.post({ type: 'webrtc/candidate', value: ev.candidate ? ev.candidate.candidate : '' })
-    })
-    pc.addEventListener('connectionstatechange', () => {
-      if (this.closed) return
-      if (pc.connectionState === 'failed') this.fail('The connection to the camera was lost.')
-      // 'disconnected' often recovers by itself; 'failed' follows if not.
-    })
+    this.attachPeerEvents(pc, this.media)
 
-    const proto = location.protocol === 'https:' ? 'wss:' : 'ws:'
     const trace = this.handlers.onDebug
       ? crypto.getRandomValues(new Uint32Array(1))[0]?.toString(16).padStart(8, '0')
       : undefined
-    const ws = (this.ws = new WebSocket(
-      `${proto}//${location.host}/ws/ring?src=${encodeURIComponent(stream)}${trace ? '&report=1&trace=' + trace : ''}`,
-    ))
-    if (trace && handlers.onDebug) this.debug = new LiveDebug(trace, pc, video, ws, handlers.onDebug)
-    if (this.debug) {
-      const debug = this.debug
-      this.debugListeners = new AbortController()
-      const { signal } = this.debugListeners
-      for (const name of ['loadedmetadata', 'loadeddata', 'playing', 'waiting', 'pause', 'resize', 'error']) {
-        video.addEventListener(
-          name,
-          () =>
-            debug.event('video', {
-              name,
-              width: video.videoWidth,
-              height: video.videoHeight,
-              ready: video.readyState,
-              paused: video.paused,
-              mediaError: video.error?.code ?? 0,
-            }),
-          { signal },
-        )
-      }
-      document.addEventListener(
-        'visibilitychange',
-        () => debug.event('visibility', { hidden: document.hidden }),
-        { signal },
-      )
-      pc.addEventListener('iceconnectionstatechange', () => {
-        if (!this.closed) debug.event('ice', { state: pc.iceConnectionState })
-      })
-      pc.addEventListener('connectionstatechange', () => {
-        if (!this.closed) debug.event('peer', { state: pc.connectionState })
-      })
-    }
+    const ws = (this.ws = new WebSocket(this.socketUrl(trace)))
+    this.initDebug(trace)
+
     const sendOffer = async () => {
       try {
         const offer = await pc.createOffer()
@@ -148,16 +103,88 @@ export class RingLive implements LiveMic {
     ws.addEventListener('open', () => {
       void sendOffer()
     })
-    ws.addEventListener('message', ev => this.onMessage(ev))
+    ws.addEventListener('message', ev => {
+      if (this.ws === ws) this.onMessage(ev)
+    })
     ws.addEventListener('close', ev => {
-      if (this.closed) return
+      if (this.closed || this.ws !== ws) return
       this.debug?.event('socket closed', { code: ev.code })
       this.pending?.reject(new Error('The connection to the backend closed.'))
       this.pending = null
       // Before the answer the live view cannot start; afterwards the picture
-      // carries on, only talking (renegotiation) is no longer possible.
+      // carries on; Talk reconnects on demand if the microphone is pressed.
       if (!this.answered) this.fail('The backend closed the connection.')
     })
+  }
+
+  private socketUrl(trace?: string): string {
+    const proto = location.protocol === 'https:' ? 'wss:' : 'ws:'
+    return `${proto}//${location.host}/ws/ring?src=${encodeURIComponent(this.stream)}${trace ? '&report=1&trace=' + trace : ''}`
+  }
+
+  private attachPeerEvents(pc: RTCPeerConnection, media: MediaStream) {
+    pc.addEventListener('track', ev => {
+      if (this.closed || this.pc !== pc) return
+      media.addTrack(ev.track)
+      if (this.video.srcObject !== media) {
+        this.video.srcObject = media
+        void this.play()
+      }
+    })
+    pc.addEventListener('icecandidate', ev => {
+      if (this.closed || this.pc !== pc) return
+      if (this.debug && ev.candidate) this.debug.local++
+      this.post({ type: 'webrtc/candidate', value: ev.candidate ? ev.candidate.candidate : '' })
+    })
+    pc.addEventListener('connectionstatechange', () => {
+      if (this.closed || this.pc !== pc) return
+      if (pc.connectionState === 'failed') this.fail('The connection to the camera was lost.')
+      // 'disconnected' often recovers by itself; 'failed' follows if not.
+    })
+  }
+
+  private initDebug(trace?: string) {
+    if (!trace || !this.handlers.onDebug) return
+    this.debugListeners?.abort()
+    this.debug?.stop()
+    const debug = (this.debug = new LiveDebug(trace, this.pc, this.video, this.ws, this.handlers.onDebug))
+    this.debugListeners = new AbortController()
+    const { signal } = this.debugListeners
+    const { video, pc } = this
+    for (const name of ['loadedmetadata', 'loadeddata', 'playing', 'waiting', 'pause', 'resize', 'error']) {
+      video.addEventListener(
+        name,
+        () =>
+          debug.event('video', {
+            name,
+            width: video.videoWidth,
+            height: video.videoHeight,
+            ready: video.readyState,
+            paused: video.paused,
+            mediaError: video.error?.code ?? 0,
+          }),
+        { signal },
+      )
+    }
+    document.addEventListener(
+      'visibilitychange',
+      () => debug.event('visibility', { hidden: document.hidden }),
+      { signal },
+    )
+    pc.addEventListener(
+      'iceconnectionstatechange',
+      () => {
+        if (!this.closed && this.pc === pc) debug.event('ice', { state: pc.iceConnectionState })
+      },
+      { signal },
+    )
+    pc.addEventListener(
+      'connectionstatechange',
+      () => {
+        if (!this.closed && this.pc === pc) debug.event('peer', { state: pc.connectionState })
+      },
+      { signal },
+    )
   }
 
   private post(msg: unknown) {
@@ -257,21 +284,216 @@ export class RingLive implements LiveMic {
     return next
   }
 
+  private isClosed(): boolean {
+    return this.closed
+  }
+
+  private isSocketOpen(): boolean {
+    return this.ws.readyState === WebSocket.OPEN
+  }
+
+  /**
+   * When /ws/ring closed while WebRTC video kept playing (e.g. a proxy 1012
+   * restart), go2rtc cannot renegotiate the old PeerConnection on a new socket.
+   * Establish a fresh socket + PeerConnection with the microphone already in
+   * the initial offer, then swap it in once answered; on failure the existing
+   * live view carries on untouched.
+   */
+  private async reconnectWithTrack(track: MediaStreamTrack): Promise<void> {
+    if (this.isClosed()) throw new Error('The live view has ended.')
+    this.debug?.event('talk reconnect')
+
+    const nextPc = new RTCPeerConnection(PC_CONFIG)
+    nextPc.addTransceiver('video', { direction: 'recvonly' })
+    const nextAudio = nextPc.addTransceiver('audio', { direction: 'sendrecv' })
+    const nextMedia = new MediaStream()
+    const pendingCandidates: string[] = []
+    let promoted = false
+    let settled = false
+    let timer: ReturnType<typeof setTimeout> | undefined
+
+    const trace = this.handlers.onDebug
+      ? crypto.getRandomValues(new Uint32Array(1))[0]?.toString(16).padStart(8, '0')
+      : undefined
+    let nextWs: WebSocket | null = null
+
+    const teardownNext = () => {
+      clearTimeout(timer)
+      if (this.reconnecting) this.reconnecting = null
+      try {
+        nextWs?.close()
+      } catch {
+        /* already closed */
+      }
+      try {
+        nextPc.close()
+      } catch {
+        /* already closed */
+      }
+    }
+
+    try {
+      await nextAudio.sender.replaceTrack(track)
+      if (this.isClosed()) throw new Error('The live view has ended.')
+
+      nextPc.addEventListener('track', ev => {
+        if (this.isClosed()) return
+        nextMedia.addTrack(ev.track)
+        if (promoted && this.pc === nextPc && this.video.srcObject !== nextMedia) {
+          this.video.srcObject = nextMedia
+          void this.play()
+        }
+      })
+      nextPc.addEventListener('connectionstatechange', () => {
+        if (this.isClosed() || !promoted || this.pc !== nextPc) return
+        if (nextPc.connectionState === 'failed') this.fail('The connection to the camera was lost.')
+      })
+
+      const ws = (nextWs = new WebSocket(this.socketUrl(trace)))
+      nextPc.addEventListener('icecandidate', ev => {
+        if (this.isClosed() || ws.readyState !== WebSocket.OPEN) return
+        if (promoted && this.pc !== nextPc) return
+        if (promoted && this.debug && ev.candidate) this.debug.local++
+        ws.send(
+          JSON.stringify({ type: 'webrtc/candidate', value: ev.candidate ? ev.candidate.candidate : '' }),
+        )
+      })
+
+      const answer = new Promise<string>((resolve, reject) => {
+        const failNext = (err: Error) => {
+          if (settled) return
+          settled = true
+          reject(err)
+        }
+        const resolveNext = (sdp: string) => {
+          if (settled) return
+          settled = true
+          resolve(sdp)
+        }
+
+        this.reconnecting = { abort: failNext }
+        timer = setTimeout(
+          () => failNext(new Error('go2rtc did not answer the reconnection.')),
+          RECONNECT_TIMEOUT_MS,
+        )
+
+        const sendOffer = async () => {
+          try {
+            const offer = await nextPc.createOffer()
+            await nextPc.setLocalDescription(offer)
+            if (ws.readyState === WebSocket.OPEN) {
+              ws.send(JSON.stringify({ type: 'webrtc/offer', value: offer.sdp }))
+            }
+          } catch (e) {
+            failNext(e instanceof Error ? e : new Error('Could not create the offer.'))
+          }
+        }
+
+        ws.addEventListener('open', () => {
+          void sendOffer()
+        })
+        ws.addEventListener('message', ev => {
+          if (promoted) {
+            if (this.ws === ws) this.onMessage(ev)
+            return
+          }
+          if (this.isClosed() || typeof ev.data !== 'string') return
+          let msg: unknown
+          try {
+            msg = JSON.parse(ev.data)
+          } catch {
+            return
+          }
+          if (!isRecord(msg)) return
+          const type = typeof msg.type === 'string' ? msg.type : ''
+          const value = typeof msg.value === 'string' ? msg.value : undefined
+          switch (type) {
+            case 'webrtc/answer':
+              if (value) resolveNext(value)
+              break
+            case 'webrtc/candidate':
+              if (value) pendingCandidates.push(value)
+              break
+            case 'error':
+              failNext(new Error(value ?? 'go2rtc refused the microphone.'))
+              break
+          }
+        })
+        ws.addEventListener('close', ev => {
+          if (promoted) {
+            if (!this.isClosed() && this.ws === ws) this.debug?.event('socket closed', { code: ev.code })
+            return
+          }
+          failNext(new Error('The connection to the backend closed.'))
+        })
+      })
+
+      const sdp = await answer
+      if (this.isClosed()) throw new Error('The live view has ended.')
+      await nextPc.setRemoteDescription({ type: 'answer', sdp })
+      if (this.isClosed()) throw new Error('The live view has ended.')
+
+      clearTimeout(timer)
+      this.reconnecting = null
+
+      const prevWs = this.ws
+      const prevPc = this.pc
+      promoted = true
+      this.ws = ws
+      this.pc = nextPc
+      this.audio = nextAudio
+      this.media = nextMedia
+      this.attached = true
+      this.initDebug(trace)
+
+      for (const candidate of pendingCandidates) {
+        if (this.debug) this.debug.remote++
+        nextPc.addIceCandidate({ candidate, sdpMid: '0' }).catch(() => {
+          /* late or incompatible candidate */
+        })
+      }
+
+      if (nextMedia.getTracks().length > 0 && this.video.srcObject !== nextMedia) {
+        this.video.srcObject = nextMedia
+        void this.play()
+      }
+
+      try {
+        prevWs.close()
+      } catch {
+        /* already closed */
+      }
+      try {
+        prevPc.close()
+      } catch {
+        /* already closed */
+      }
+    } catch (e) {
+      teardownNext()
+      throw e
+    }
+  }
+
   attach(track: MediaStreamTrack): Promise<void> {
     return this.serial(async () => {
-      if (this.closed) throw new Error('The live view has ended.')
+      if (this.isClosed()) throw new Error('The live view has ended.')
       if (this.attached) {
         await this.audio.sender.replaceTrack(track)
         return
       }
-      if (!this.answered || this.ws.readyState !== WebSocket.OPEN) {
+      if (!this.answered) {
         throw new Error('The live connection cannot add the microphone.')
+      }
+      if (!this.isSocketOpen()) {
+        await this.reconnectWithTrack(track)
+        return
       }
       const before = fingerprint(this.pc.remoteDescription?.sdp)
       // The track goes in before the offer, so the offer declares it and
       // go2rtc knows the stream it is about to receive.
       await this.audio.sender.replaceTrack(track)
       this.audio.direction = 'sendrecv'
+      let timer: ReturnType<typeof setTimeout> | undefined
       try {
         const offer = await this.pc.createOffer()
         await this.pc.setLocalDescription(offer)
@@ -279,7 +501,7 @@ export class RingLive implements LiveMic {
           this.pending = { resolve, reject }
         })
         const timeout = new Promise<never>((_, reject) => {
-          setTimeout(
+          timer = setTimeout(
             () => reject(new Error('go2rtc did not answer the renegotiation.')),
             RENEGOTIATE_TIMEOUT_MS,
           )
@@ -304,7 +526,14 @@ export class RingLive implements LiveMic {
         await this.audio.sender.replaceTrack(null).catch(() => {
           /* the connection has closed: there is no track to take back */
         })
+        // A half-open socket can close only when the renegotiation offer is sent.
+        if (!this.isClosed() && !this.isSocketOpen()) {
+          await this.reconnectWithTrack(track)
+          return
+        }
         throw e
+      } finally {
+        clearTimeout(timer)
       }
     })
   }
@@ -332,6 +561,8 @@ export class RingLive implements LiveMic {
     this.closed = true
     this.pending?.reject(new Error('The live view has ended.'))
     this.pending = null
+    this.reconnecting?.abort(new Error('The live view has ended.'))
+    this.reconnecting = null
     try {
       this.ws.close()
     } catch {
