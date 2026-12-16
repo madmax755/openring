@@ -100,6 +100,7 @@ export default function App() {
       <Suspense fallback={<BootShell />}>
         <SetupWizard
           ringAlreadyAuthenticated={setup.ring_authenticated}
+          passwordAlreadySet={setup.app_password_set}
           onFinished={() => setSetup({ ...setup, complete: true })}
         />
       </Suspense>

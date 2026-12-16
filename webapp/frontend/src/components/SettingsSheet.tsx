@@ -152,7 +152,9 @@ export default function SettingsSheet({
 
   async function rerunSetup() {
     if (
-      !window.confirm('Run setup again? The dashboard is replaced by the setup steps until you finish them.')
+      !window.confirm(
+        'Run setup again? This is harmless: your dashboard password and Ring sign-in are kept. The dashboard is replaced by the setup steps until you finish them.',
+      )
     )
       return
     try {

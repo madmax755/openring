@@ -3,14 +3,24 @@ import { Check, Loader2 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import type { FinishChoice } from '@/lib/setupFinish'
 
 // ── Step 6: password and finish ───────────────────────────────────────────────
 
 const MIN_PASSWORD_LENGTH = 8
 
-export function DoneStep({ onFinish }: { onFinish: (password: string) => Promise<void> }) {
+interface Props {
+  onFinish: (choice: FinishChoice) => Promise<void>
+  /** /api/setup/state's app_password_set: a re-run of setup on a configured install. */
+  passwordAlreadySet: boolean
+}
+
+export function DoneStep({ onFinish, passwordAlreadySet }: Props) {
   const [password, setPassword] = useState('')
   const [confirm, setConfirm] = useState('')
+  const [current, setCurrent] = useState('')
+  // When a password exists, the form is hidden until "Change password" is chosen.
+  const [changing, setChanging] = useState(false)
   // Leaving the dashboard open is a deliberate choice, never the default: anyone
   // who can reach port 8080 would see the cameras and could set a password first.
   const [skipping, setSkipping] = useState(false)
@@ -19,21 +29,28 @@ export function DoneStep({ onFinish }: { onFinish: (password: string) => Promise
 
   const tooShort = password.length > 0 && password.length < MIN_PASSWORD_LENGTH
   const mismatch = confirm.length > 0 && confirm !== password
-  const canSet = password.length >= MIN_PASSWORD_LENGTH && confirm === password
+  const canSet =
+    password.length >= MIN_PASSWORD_LENGTH &&
+    confirm === password &&
+    (!passwordAlreadySet || current.length > 0)
 
-  async function done(pw: string) {
+  async function done(choice: FinishChoice) {
     setSaving(true)
     setError('')
     try {
-      await onFinish(pw)
+      await onFinish(choice)
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not finish setup')
       setSaving(false)
     }
   }
 
-  return (
-    <div className="space-y-4">
+  const errorBox = error && (
+    <p className="text-sm text-destructive bg-destructive/10 rounded-md px-3 py-2">{error}</p>
+  )
+
+  const header = (
+    <>
       <div className="flex justify-center">
         <span className="flex h-12 w-12 items-center justify-center rounded-full bg-success/10 text-success">
           <Check className="h-6 w-6" />
@@ -42,22 +59,75 @@ export function DoneStep({ onFinish }: { onFinish: (password: string) => Promise
       <div className="text-center">
         <h2 className="font-medium">Almost there</h2>
         <p className="text-xs text-muted-foreground mt-1 leading-relaxed">
-          Set a dashboard password. Without one, anyone who can reach this server can watch your cameras and
-          recordings.
+          {passwordAlreadySet
+            ? 'This dashboard already has a password, and it stays as it is unless you change it here.'
+            : 'Set a dashboard password. Without one, anyone who can reach this server can watch your cameras and recordings.'}
         </p>
       </div>
+    </>
+  )
+
+  // A password is already set: keep it by default, offer to change it.
+  if (passwordAlreadySet && !changing) {
+    return (
+      <div className="space-y-4">
+        {header}
+        {errorBox}
+        <Button
+          className="h-11 w-full rounded-xl"
+          disabled={saving}
+          onClick={() => {
+            void done({ password: '' })
+          }}
+        >
+          {saving && <Loader2 className="h-4 w-4 animate-spin" />}
+          Keep current password and finish
+        </Button>
+        <button
+          type="button"
+          disabled={saving}
+          className="block w-full min-h-[44px] text-xs text-muted-foreground underline-offset-2 hover:underline"
+          onClick={() => {
+            setChanging(true)
+            setError('')
+          }}
+        >
+          Change password…
+        </button>
+      </div>
+    )
+  }
+
+  return (
+    <div className="space-y-4">
+      {header}
 
       {!skipping ? (
         <form
           className="space-y-3"
           onSubmit={e => {
             e.preventDefault()
-            if (canSet) void done(password)
+            if (canSet) void done({ password, currentPassword: current })
           }}
         >
+          {passwordAlreadySet && (
+            <div className="space-y-1.5">
+              <Label htmlFor="w-password-current" className="text-xs">
+                Current password
+              </Label>
+              <Input
+                id="w-password-current"
+                type="password"
+                className="h-11"
+                autoComplete="current-password"
+                value={current}
+                onChange={e => setCurrent(e.target.value)}
+              />
+            </div>
+          )}
           <div className="space-y-1.5">
             <Label htmlFor="w-password" className="text-xs">
-              Dashboard password
+              {passwordAlreadySet ? 'New dashboard password' : 'Dashboard password'}
             </Label>
             <Input
               id="w-password"
@@ -79,7 +149,7 @@ export function DoneStep({ onFinish }: { onFinish: (password: string) => Promise
           </div>
           <div className="space-y-1.5">
             <Label htmlFor="w-password-confirm" className="text-xs">
-              Repeat password
+              Repeat {passwordAlreadySet ? 'new ' : ''}password
             </Label>
             <Input
               id="w-password-confirm"
@@ -92,25 +162,40 @@ export function DoneStep({ onFinish }: { onFinish: (password: string) => Promise
             {mismatch && <p className="text-xs text-destructive">The passwords do not match</p>}
           </div>
 
-          {error && (
-            <p className="text-sm text-destructive bg-destructive/10 rounded-md px-3 py-2">{error}</p>
-          )}
+          {errorBox}
 
           <Button type="submit" className="h-11 w-full rounded-xl" disabled={saving || !canSet}>
             {saving && <Loader2 className="h-4 w-4 animate-spin" />}
-            Set password and open the dashboard
+            {passwordAlreadySet ? 'Change password and finish' : 'Set password and open the dashboard'}
           </Button>
-          <button
-            type="button"
-            disabled={saving}
-            className="block w-full min-h-[44px] text-xs text-muted-foreground underline-offset-2 hover:underline"
-            onClick={() => {
-              setSkipping(true)
-              setError('')
-            }}
-          >
-            Continue without a password…
-          </button>
+          {passwordAlreadySet ? (
+            <button
+              type="button"
+              disabled={saving}
+              className="block w-full min-h-[44px] text-xs text-muted-foreground underline-offset-2 hover:underline"
+              onClick={() => {
+                setChanging(false)
+                setPassword('')
+                setConfirm('')
+                setCurrent('')
+                setError('')
+              }}
+            >
+              Keep the current password instead
+            </button>
+          ) : (
+            <button
+              type="button"
+              disabled={saving}
+              className="block w-full min-h-[44px] text-xs text-muted-foreground underline-offset-2 hover:underline"
+              onClick={() => {
+                setSkipping(true)
+                setError('')
+              }}
+            >
+              Continue without a password…
+            </button>
+          )}
         </form>
       ) : (
         <div className="space-y-3">
@@ -124,16 +209,14 @@ export function DoneStep({ onFinish }: { onFinish: (password: string) => Promise
             </p>
           </div>
 
-          {error && (
-            <p className="text-sm text-destructive bg-destructive/10 rounded-md px-3 py-2">{error}</p>
-          )}
+          {errorBox}
 
           <Button
             variant="destructive"
             className="h-11 w-full rounded-xl"
             disabled={saving}
             onClick={() => {
-              void done('')
+              void done({ password: '' })
             }}
           >
             {saving && <Loader2 className="h-4 w-4 animate-spin" />}I understand, open without a password
