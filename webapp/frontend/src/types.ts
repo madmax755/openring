@@ -79,6 +79,7 @@ export interface RingEvent {
 }
 
 export interface Clip {
+  bookmarked?: boolean
   device_id: string
   filename: string
   path: string
