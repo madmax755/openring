@@ -1,6 +1,9 @@
 /** An HTTP or transport failure. `status` is 0 when no response arrived at all. */
 export class ApiError extends Error {
-  constructor(message: string, readonly status: number) {
+  constructor(
+    message: string,
+    readonly status: number,
+  ) {
     super(message)
     this.name = 'ApiError'
   }
@@ -74,7 +77,12 @@ async function request<T>(
     let data: unknown = null
     let parsed = text === ''
     if (text) {
-      try { data = JSON.parse(text); parsed = true } catch { /* handled below */ }
+      try {
+        data = JSON.parse(text)
+        parsed = true
+      } catch {
+        /* handled below */
+      }
     }
 
     if (!res.ok) {
@@ -89,9 +97,9 @@ async function request<T>(
 }
 
 export const api = {
-  get:    <T>(path: string)                  => request<T>(path),
-  post:   <T>(path: string, body: unknown)   => request<T>(path, 'POST', body),
-  delete: <T>(path: string)                  => request<T>(path, 'DELETE'),
+  get: <T>(path: string) => request<T>(path),
+  post: <T>(path: string, body: unknown) => request<T>(path, 'POST', body),
+  delete: <T>(path: string) => request<T>(path, 'DELETE'),
 }
 
 export function errorMessage(err: unknown, fallback: string): string {

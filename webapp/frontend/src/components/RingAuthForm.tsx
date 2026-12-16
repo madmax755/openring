@@ -24,10 +24,12 @@ export default function RingAuthForm({ onSuccess, target = 'ring-mqtt' }: Props)
 
   async function handleLogin(e: React.FormEvent) {
     e.preventDefault()
-    setLoading(true); setError('')
+    setLoading(true)
+    setError('')
     try {
       const res = await api.post<{ success?: boolean; needs_2fa?: boolean; session_id?: string }>(
-        '/api/auth/ring', { email, password, target }
+        '/api/auth/ring',
+        { email, password, target },
       )
       if (res.needs_2fa && res.session_id) {
         setSessionId(res.session_id)
@@ -44,7 +46,8 @@ export default function RingAuthForm({ onSuccess, target = 'ring-mqtt' }: Props)
 
   async function handleVerify(e: React.FormEvent) {
     e.preventDefault()
-    setLoading(true); setError('')
+    setLoading(true)
+    setError('')
     try {
       await api.post('/api/auth/ring/verify', { session_id: sessionId, code })
       onSuccess()
@@ -62,13 +65,26 @@ export default function RingAuthForm({ onSuccess, target = 'ring-mqtt' }: Props)
       <form onSubmit={handleLogin} className="space-y-4">
         <div className="space-y-2">
           <Label htmlFor="email">Email</Label>
-          <Input id="email" type="email" placeholder="you@example.com" value={email}
-            onChange={e => setEmail(e.target.value)} required autoFocus />
+          <Input
+            id="email"
+            type="email"
+            placeholder="you@example.com"
+            value={email}
+            onChange={e => setEmail(e.target.value)}
+            required
+            autoFocus
+          />
         </div>
         <div className="space-y-2">
           <Label htmlFor="password">Password</Label>
-          <Input id="password" type="password" placeholder="••••••••" value={password}
-            onChange={e => setPassword(e.target.value)} required />
+          <Input
+            id="password"
+            type="password"
+            placeholder="••••••••"
+            value={password}
+            onChange={e => setPassword(e.target.value)}
+            required
+          />
         </div>
         {error && <p className="text-sm text-destructive bg-destructive/10 rounded-md px-3 py-2">{error}</p>}
         <Button type="submit" className="h-11 rounded-xl w-full" disabled={loading}>
@@ -89,17 +105,34 @@ export default function RingAuthForm({ onSuccess, target = 'ring-mqtt' }: Props)
       </p>
       <div className="space-y-2">
         <Label htmlFor="code">Verification Code</Label>
-        <Input id="code" type="text" inputMode="numeric" placeholder="123456"
-          maxLength={6} value={code} onChange={e => setCode(e.target.value)}
-          required autoFocus className="text-center text-lg tracking-widest" />
+        <Input
+          id="code"
+          type="text"
+          inputMode="numeric"
+          placeholder="123456"
+          maxLength={6}
+          value={code}
+          onChange={e => setCode(e.target.value)}
+          required
+          autoFocus
+          className="text-center text-lg tracking-widest"
+        />
       </div>
       {error && <p className="text-sm text-destructive bg-destructive/10 rounded-md px-3 py-2">{error}</p>}
       <Button type="submit" className="h-11 rounded-xl w-full" disabled={loading}>
         {loading && <Loader2 className="h-4 w-4 animate-spin" />}
         {loading ? 'Verifying…' : 'Verify'}
       </Button>
-      <Button type="button" variant="ghost" className="h-11 rounded-xl w-full text-muted-foreground"
-        onClick={() => { setStep('login'); setError(''); setCode('') }}>
+      <Button
+        type="button"
+        variant="ghost"
+        className="h-11 rounded-xl w-full text-muted-foreground"
+        onClick={() => {
+          setStep('login')
+          setError('')
+          setCode('')
+        }}
+      >
         ← Back to login
       </Button>
     </form>

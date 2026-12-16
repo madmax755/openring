@@ -6,6 +6,7 @@ import json
 
 # ── Event topics ──────────────────────────────────────────────────────────────
 
+
 def test_motion_event_is_recorded(app, mqtt_handler):
     mqtt_handler("ring/loc1/camera/abc123/motion/state", "ON")
     assert len(app.events) == 1
@@ -27,15 +28,13 @@ def test_off_state_is_not_an_event(app, mqtt_handler):
 
 
 def test_person_detection_is_read_from_attributes(app, mqtt_handler):
-    mqtt_handler("ring/loc1/camera/abc123/motion/attributes",
-                 json.dumps({"personDetected": True}))
+    mqtt_handler("ring/loc1/camera/abc123/motion/attributes", json.dumps({"personDetected": True}))
     mqtt_handler("ring/loc1/camera/abc123/motion/state", "ON")
     assert app.events[0]["person_detected"] is True
 
 
 def test_a_ding_is_never_marked_as_a_person(app, mqtt_handler):
-    mqtt_handler("ring/loc1/camera/abc123/motion/attributes",
-                 json.dumps({"personDetected": True}))
+    mqtt_handler("ring/loc1/camera/abc123/motion/attributes", json.dumps({"personDetected": True}))
     mqtt_handler("ring/loc1/camera/abc123/ding/state", "ON")
     assert app.events[0]["person_detected"] is False
 
@@ -54,11 +53,19 @@ def test_newest_event_is_first(app, mqtt_handler):
 
 # ── Device state ──────────────────────────────────────────────────────────────
 
+
 def test_info_state_populates_device_state(app, mqtt_handler):
-    mqtt_handler("ring/loc1/camera/abc123/info/state", json.dumps({
-        "batteryLevel": 82, "wirelessSignal": -55,
-        "wirelessNetwork": "wifi", "firmwareStatus": "Up to Date",
-    }))
+    mqtt_handler(
+        "ring/loc1/camera/abc123/info/state",
+        json.dumps(
+            {
+                "batteryLevel": 82,
+                "wirelessSignal": -55,
+                "wirelessNetwork": "wifi",
+                "firmwareStatus": "Up to Date",
+            }
+        ),
+    )
     state = app.device_states["abc123"]
     assert state["battery_level"] == 82
     assert state["wifi_signal"] == -55
@@ -131,6 +138,7 @@ def _run_alerts(app, monkeypatch, deliver):
             else:
                 coro.close()
         pending.clear()
+
     return handle, sent
 
 
@@ -156,6 +164,7 @@ def test_malformed_payload_does_not_raise(app, mqtt_handler):
 
 
 # ── Broadcast ─────────────────────────────────────────────────────────────────
+
 
 class FakeWS:
     def __init__(self, alive=True):
@@ -203,10 +212,12 @@ def test_mqtt_keeps_retrying_when_the_broker_is_down_at_startup(app, monkeypatch
     import paho.mqtt.client as mqtt
 
     calls = []
-    monkeypatch.setattr(mqtt.Client, "connect_async",
-                        lambda self, *a, **kw: calls.append("connect_async"))
-    monkeypatch.setattr(mqtt.Client, "connect",
-                        lambda self, *a, **kw: (_ for _ in ()).throw(OSError("down")))
+    monkeypatch.setattr(
+        mqtt.Client, "connect_async", lambda self, *a, **kw: calls.append("connect_async")
+    )
+    monkeypatch.setattr(
+        mqtt.Client, "connect", lambda self, *a, **kw: (_ for _ in ()).throw(OSError("down"))
+    )
     monkeypatch.setattr(mqtt.Client, "loop_start", lambda self: calls.append("loop_start"))
 
     app.setup_mqtt()
@@ -216,9 +227,9 @@ def test_mqtt_keeps_retrying_when_the_broker_is_down_at_startup(app, monkeypatch
 
 # ── Live stream progress ──────────────────────────────────────────────────────
 
+
 def _status(mqtt_handler, device_id, status):
-    mqtt_handler(f"ring/loc1/camera/{device_id}/stream/attributes",
-                 json.dumps({"status": status}))
+    mqtt_handler(f"ring/loc1/camera/{device_id}/stream/attributes", json.dumps({"status": status}))
 
 
 def test_stream_status_changes_are_broadcast(app, mqtt_handler, monkeypatch):
@@ -246,17 +257,21 @@ def test_malformed_stream_attributes_are_ignored(app, mqtt_handler):
 
 def test_stream_statuses_are_sent_to_new_browsers(app, mqtt_handler):
     from fastapi.testclient import TestClient
+
     _status(mqtt_handler, "abc123", "active")
     _status(mqtt_handler, "def456", "failed")
     with TestClient(app.app).websocket_connect("/ws/events") as ws:
         assert ws.receive_json()["type"] == "history"
-        assert ws.receive_json() == {"type": "stream_statuses",
-                                     "data": {"abc123": "active", "def456": "failed"}}
+        assert ws.receive_json() == {
+            "type": "stream_statuses",
+            "data": {"abc123": "active", "def456": "failed"},
+        }
         assert ws.receive_json()["type"] == "device_states"
 
 
 def test_stream_status_reaches_a_connected_browser(app, mqtt_handler):
     from fastapi.testclient import TestClient
+
     with TestClient(app.app).websocket_connect("/ws/events") as ws:
         for _ in range(3):
             ws.receive_json()

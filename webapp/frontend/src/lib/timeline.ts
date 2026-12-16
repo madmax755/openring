@@ -52,7 +52,7 @@ export function buildTimeline(events: RingEvent[], clips: Clip[]): TimelineItem[
   const clipsByDevice = new Map<string, { clip: Clip; start: number }[]>()
   for (const clip of clips) {
     const start = parse(clip.started)
-    if (!Number.isFinite(start)) continue           // old-style name: cannot be matched
+    if (!Number.isFinite(start)) continue // old-style name: cannot be matched
     const list = clipsByDevice.get(clip.device_id) ?? []
     list.push({ clip, start })
     clipsByDevice.set(clip.device_id, list)
@@ -71,8 +71,8 @@ export function buildTimeline(events: RingEvent[], clips: Clip[]): TimelineItem[
   }
   pairs.sort((a, b) => a.distance - b.distance)
 
-  const clipFor = new Map<string, Clip>()   // event id → clip
-  const claimed = new Set<string>()         // clip paths
+  const clipFor = new Map<string, Clip>() // event id → clip
+  const claimed = new Set<string>() // clip paths
   for (const { event, clip } of pairs) {
     if (clipFor.has(event.id) || claimed.has(clip.path)) continue
     clipFor.set(event.id, clip)
@@ -107,7 +107,11 @@ export function buildTimeline(events: RingEvent[], clips: Clip[]): TimelineItem[
   return items.sort((a, b) => b.time - a.time)
 }
 
-export interface DayCounts { ding: number; motion: number; person: number }
+export interface DayCounts {
+  ding: number
+  motion: number
+  person: number
+}
 
 /** Counts for the calendar day containing `now`. Person events count as motion too. */
 export function countToday(items: TimelineItem[], now: number): DayCounts {
@@ -116,7 +120,7 @@ export function countToday(items: TimelineItem[], now: number): DayCounts {
   const from = start.getTime()
   const counts = { ding: 0, motion: 0, person: 0 }
   for (const item of items) {
-    if (item.time < from) break       // sorted newest first
+    if (item.time < from) break // sorted newest first
     if (item.kind === 'ding') counts.ding++
     else {
       counts.motion++

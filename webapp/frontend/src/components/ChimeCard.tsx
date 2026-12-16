@@ -20,8 +20,10 @@ export default function ChimeCard({ deviceState, name }: Props) {
         <p className="truncate text-[15px] font-medium">{name}</p>
         <div className="flex items-center gap-3 mt-0.5">
           {deviceState.wifi_signal != null && (
-            <span className={`flex items-center gap-1 text-xs font-medium ${signalColor(deviceState.wifi_signal)}`}
-              title={deviceState.wifi_network ?? undefined}>
+            <span
+              className={`flex items-center gap-1 text-xs font-medium ${signalColor(deviceState.wifi_signal)}`}
+              title={deviceState.wifi_network ?? undefined}
+            >
               <Wifi className="h-3 w-3" />
               {deviceState.wifi_signal} dBm
             </span>

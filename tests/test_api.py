@@ -9,6 +9,7 @@ from fastapi import HTTPException
 
 # ── Ring token ────────────────────────────────────────────────────────────────
 
+
 def test_token_is_written_where_ring_mqtt_reads_it(app):
     """ring-mqtt loads the token from ring-state.json; config.json has no
     ring_token field, so writing it there left ring-mqtt unauthenticated
@@ -29,8 +30,9 @@ def test_saving_a_token_creates_the_directory(app):
 
 def test_existing_state_is_preserved(app):
     app.RING_MQTT_STATE.parent.mkdir(parents=True)
-    app.RING_MQTT_STATE.write_text(json.dumps(
-        {"ring_token": "old", "systemId": "abc", "devices": {"d": 1}}))
+    app.RING_MQTT_STATE.write_text(
+        json.dumps({"ring_token": "old", "systemId": "abc", "devices": {"d": 1}})
+    )
 
     app.save_ring_token("new")
 
@@ -52,6 +54,7 @@ def test_older_ring_mqtt_config_token_still_counts(app, ring_config):
 
 
 # ── Settings ──────────────────────────────────────────────────────────────────
+
 
 def save(app, **overrides):
     request = app.SettingsRequest(**overrides)
@@ -77,8 +80,9 @@ def test_settings_from_the_removed_home_assistant_panel_are_dropped(app):
     """Older settings.json files hold a Home Assistant token; the next save must
     not write it back."""
     app.SETTINGS_FILE.parent.mkdir(parents=True, exist_ok=True)
-    app.SETTINGS_FILE.write_text(json.dumps({"ha_url": "http://ha:8123", "ha_token": "secret",
-                                             "ha_entity_filter": "ring"}))
+    app.SETTINGS_FILE.write_text(
+        json.dumps({"ha_url": "http://ha:8123", "ha_token": "secret", "ha_entity_filter": "ring"})
+    )
     assert "ha_token" not in app.load_settings()
     save(app, record_duration=30)
     on_disk = json.loads(app.SETTINGS_FILE.read_text())
@@ -87,12 +91,16 @@ def test_settings_from_the_removed_home_assistant_panel_are_dropped(app):
 
 # ── Recordings ────────────────────────────────────────────────────────────────
 
-@pytest.mark.parametrize("device_id,filename", [
-    ("..", "clip.mp4"),
-    ("cam", "../../etc/passwd"),
-    ("cam/nested", "clip.mp4"),
-    ("cam", "a/b.mp4"),
-])
+
+@pytest.mark.parametrize(
+    "device_id,filename",
+    [
+        ("..", "clip.mp4"),
+        ("cam", "../../etc/passwd"),
+        ("cam/nested", "clip.mp4"),
+        ("cam", "a/b.mp4"),
+    ],
+)
 def test_path_traversal_is_rejected(app, device_id, filename):
     with pytest.raises(HTTPException) as err:
         asyncio.run(app.delete_recording(device_id, filename))
@@ -124,9 +132,11 @@ def test_recordings_are_empty_without_a_video_directory(app):
 
 # ── Auth middleware ───────────────────────────────────────────────────────────
 
+
 def client(app):
     from fastapi.testclient import TestClient
-    return TestClient(app.app)      # no context manager: skips lifespan/MQTT
+
+    return TestClient(app.app)  # no context manager: skips lifespan/MQTT
 
 
 def test_everything_is_open_without_a_password(app):
@@ -159,12 +169,12 @@ def test_a_wrong_password_is_rejected(app):
 
 def test_clearing_the_password_reopens_the_api(app):
     asyncio.run(app.set_password(app.SetPasswordRequest(password="hunter22")))
-    asyncio.run(app.set_password(
-        app.SetPasswordRequest(password="", current_password="hunter22")))
+    asyncio.run(app.set_password(app.SetPasswordRequest(password="", current_password="hunter22")))
     assert client(app).get("/api/settings").status_code == 200
 
 
 # ── Password changes ──────────────────────────────────────────────────────────
+
 
 def test_changing_a_password_requires_the_current_one(app):
     """A session alone is not enough — a borrowed browser would qualify."""
@@ -177,8 +187,11 @@ def test_changing_a_password_requires_the_current_one(app):
 def test_a_wrong_current_password_is_rejected(app):
     asyncio.run(app.set_password(app.SetPasswordRequest(password="hunter22")))
     with pytest.raises(HTTPException) as err:
-        asyncio.run(app.set_password(
-            app.SetPasswordRequest(password="new-one-pw", current_password="guess")))
+        asyncio.run(
+            app.set_password(
+                app.SetPasswordRequest(password="new-one-pw", current_password="guess")
+            )
+        )
     assert err.value.status_code == 403
 
 
@@ -193,13 +206,15 @@ def test_changing_the_password_invalidates_existing_sessions(app):
     session.post("/api/app/login", json={"password": "hunter22"})
     assert session.get("/api/settings").status_code == 200
 
-    asyncio.run(app.set_password(
-        app.SetPasswordRequest(password="different", current_password="hunter22")))
+    asyncio.run(
+        app.set_password(app.SetPasswordRequest(password="different", current_password="hunter22"))
+    )
 
     assert session.get("/api/settings").status_code == 401
 
 
 # ── Login throttling and session expiry ───────────────────────────────────────
+
 
 def test_repeated_failures_lock_the_client_out(app):
     """Without this the bcrypt hash can be brute-forced at full speed."""
@@ -248,12 +263,21 @@ def test_an_expired_session_stops_working(app):
 
 # ── Pending 2FA sessions ──────────────────────────────────────────────────────
 
+
 def test_abandoned_2fa_sessions_are_dropped(app):
     """They hold the Ring email and password in plaintext."""
-    app.pending_auth["old"] = {"auth": None, "email": "a@b.c", "password": "secret",
-                               "created": app.time.time() - app.PENDING_AUTH_TTL - 1}
-    app.pending_auth["fresh"] = {"auth": None, "email": "a@b.c", "password": "secret",
-                                 "created": app.time.time()}
+    app.pending_auth["old"] = {
+        "auth": None,
+        "email": "a@b.c",
+        "password": "secret",
+        "created": app.time.time() - app.PENDING_AUTH_TTL - 1,
+    }
+    app.pending_auth["fresh"] = {
+        "auth": None,
+        "email": "a@b.c",
+        "password": "secret",
+        "created": app.time.time(),
+    }
 
     app.prune_pending_auth()
 
@@ -262,6 +286,7 @@ def test_abandoned_2fa_sessions_are_dropped(app):
 
 
 # ── Settings cache ────────────────────────────────────────────────────────────
+
 
 def test_settings_are_cached_between_reads(app):
     app.save_settings({**app.SETTINGS_DEFAULTS, "record_duration": 90})
@@ -275,6 +300,7 @@ def test_an_external_edit_is_picked_up(app):
     assert app.load_settings()["record_duration"] == 90
 
     import time as _time
+
     _time.sleep(0.01)
     app.SETTINGS_FILE.write_text(json.dumps({"record_duration": 120}))
 
@@ -289,6 +315,7 @@ def test_callers_cannot_mutate_the_cache(app):
 
 
 # ── Version ───────────────────────────────────────────────────────────────────
+
 
 def test_the_ring_user_agent_carries_the_app_version(app):
     """It was pinned at "ring-off/1.1" and never moved again."""
@@ -308,6 +335,7 @@ def test_the_version_falls_back_to_dev(app, monkeypatch):
 
 
 # ── Frontend cache headers ────────────────────────────────────────────────────
+
 
 def test_index_is_revalidated_and_assets_are_immutable(tmp_path):
     """A cached index.html kept serving the old UI after an update."""
@@ -330,6 +358,7 @@ def test_recording_start_time_is_read_from_the_file_name(app, monkeypatch):
     """`created` is when a clip ended; the timeline needs when it started."""
     monkeypatch.setenv("TZ", "Europe/Berlin")
     import time
+
     time.tzset()
     try:
         assert app.clip_started("20261216_160649_ding.mp4") == "2026-12-16T16:06:49+01:00"
@@ -349,6 +378,7 @@ def test_recording_start_time_is_read_from_the_file_name(app, monkeypatch):
 
 # ── Password strength and cookie flags ────────────────────────────────────────
 
+
 def test_a_short_password_is_refused(app):
     """The wizard asks for eight characters; the API holds the same line."""
     response = client(app).post("/api/app/set-password", json={"password": "short"})
@@ -358,8 +388,9 @@ def test_a_short_password_is_refused(app):
 
 def test_the_session_cookie_is_secure_behind_an_https_proxy(app):
     asyncio.run(app.set_password(app.SetPasswordRequest(password="hunter22")))
-    response = client(app).post("/api/app/login", json={"password": "hunter22"},
-                                headers={"X-Forwarded-Proto": "https"})
+    response = client(app).post(
+        "/api/app/login", json={"password": "hunter22"}, headers={"X-Forwarded-Proto": "https"}
+    )
     assert response.status_code == 200
     assert "secure" in response.headers["set-cookie"].lower()
 

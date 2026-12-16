@@ -24,14 +24,17 @@ function syncClock() {
 if (typeof document !== 'undefined') {
   document.addEventListener('visibilitychange', () => {
     syncClock()
-    if (!document.hidden) notifyClock()   // catch up on the time spent hidden
+    if (!document.hidden) notifyClock() // catch up on the time spent hidden
   })
 }
 
 function subscribeClock(notify: () => void) {
   clockListeners.add(notify)
   syncClock()
-  return () => { clockListeners.delete(notify); syncClock() }
+  return () => {
+    clockListeners.delete(notify)
+    syncClock()
+  }
 }
 
 // Rounded down to the tick so the value is stable between ticks (a requirement
@@ -88,8 +91,12 @@ export function formatAbsoluteTime(time: TimeInput): string {
   const date = new Date(time)
   if (Number.isNaN(date.getTime())) return ''
   return date.toLocaleString(undefined, {
-    weekday: 'short', month: 'short', day: 'numeric',
-    hour: '2-digit', minute: '2-digit', second: '2-digit',
+    weekday: 'short',
+    month: 'short',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
   })
 }
 
@@ -109,7 +116,9 @@ export function formatDayLabel(time: TimeInput, now: number = Date.now()): strin
   if (days === 0) return 'Today'
   if (days === 1) return 'Yesterday'
   return date.toLocaleDateString(undefined, {
-    weekday: 'short', month: 'short', day: 'numeric',
+    weekday: 'short',
+    month: 'short',
+    day: 'numeric',
     year: date.getFullYear() === new Date(now).getFullYear() ? undefined : 'numeric',
   })
 }

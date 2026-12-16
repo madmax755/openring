@@ -30,7 +30,9 @@ const set = (patch: Partial<State>) => {
 }
 const subscribe = (notify: () => void) => {
   listeners.add(notify)
-  return () => { listeners.delete(notify) }
+  return () => {
+    listeners.delete(notify)
+  }
 }
 
 export function usePwa(): State {
@@ -41,8 +43,10 @@ export const swSupported = () =>
   typeof navigator !== 'undefined' && 'serviceWorker' in navigator && window.isSecureContext
 
 export function isStandalone(): boolean {
-  return window.matchMedia('(display-mode: standalone)').matches
-    || (navigator as Navigator & { standalone?: boolean }).standalone === true
+  return (
+    window.matchMedia('(display-mode: standalone)').matches ||
+    (navigator as Navigator & { standalone?: boolean }).standalone === true
+  )
 }
 
 /** iPhone/iPad — including iPadOS, which reports itself as a Mac. */
@@ -61,8 +65,8 @@ export function getRegistration(): Promise<ServiceWorkerRegistration | null> {
 export function initPwa() {
   if (typeof window === 'undefined') return
 
-  window.addEventListener('beforeinstallprompt', (event) => {
-    event.preventDefault()   // offered from Settings instead of the browser's own mini-bar
+  window.addEventListener('beforeinstallprompt', event => {
+    event.preventDefault() // offered from Settings instead of the browser's own mini-bar
     set({ installPrompt: event as BeforeInstallPromptEvent })
   })
   window.addEventListener('appinstalled', () => set({ installPrompt: null, installed: true }))
@@ -70,23 +74,30 @@ export function initPwa() {
   // Only the production build has a finished sw.js (see vite.config.ts).
   if (!import.meta.env.PROD || !swSupported()) return
 
-  registration = navigator.serviceWorker.register('/sw.js', { scope: '/' })
-    .then((reg) => {
+  registration = navigator.serviceWorker
+    .register('/sw.js', { scope: '/' })
+    .then(reg => {
       const track = (worker: ServiceWorker | null) => {
         if (!worker) return
         worker.addEventListener('statechange', () => {
           // "installed" with a controller present = an update, not the first install.
-          if (worker.state === 'installed' && navigator.serviceWorker.controller) set({ updateWaiting: worker })
+          if (worker.state === 'installed' && navigator.serviceWorker.controller)
+            set({ updateWaiting: worker })
         })
       }
       if (reg.waiting && navigator.serviceWorker.controller) set({ updateWaiting: reg.waiting })
       track(reg.installing)
       reg.addEventListener('updatefound', () => track(reg.installing))
       // A tab left open for days still notices new versions.
-      setInterval(() => { if (!document.hidden) reg.update().catch(() => {}) }, 60 * 60 * 1000)
+      setInterval(
+        () => {
+          if (!document.hidden) reg.update().catch(() => {})
+        },
+        60 * 60 * 1000,
+      )
       return reg
     })
-    .catch((err) => {
+    .catch(err => {
       console.warn('Service worker registration failed:', err)
       return null
     })
@@ -100,13 +111,15 @@ export function initPwa() {
   })
 
   // A notification tap on a page the worker does not control yet.
-  navigator.serviceWorker.addEventListener('message', (event) => {
+  navigator.serviceWorker.addEventListener('message', event => {
     const data = event.data as { type?: string; url?: string } | null
     if (data?.type !== 'navigate' || !data.url) return
     try {
       const target = new URL(data.url, location.origin)
       if (target.origin === location.origin) location.hash = target.hash
-    } catch { /* ignore a malformed URL */ }
+    } catch {
+      /* ignore a malformed URL */
+    }
   })
 }
 

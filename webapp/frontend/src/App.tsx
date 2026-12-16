@@ -26,17 +26,21 @@ export default function App() {
     Promise.all([
       takeBoot('status', () => api.get<AppStatus>('/api/app/status')),
       takeBoot('setup', () => api.get<SetupState>('/api/setup/state')),
-    ]).then(([status, setupState]) => {
-      if (cancelled) return
-      setAppStatus(status)
-      setSetup(setupState)
-      setBootError(null)
-    }).catch(err => {
-      // A failed status check used to be read as "no password needed", which
-      // then died silently on the next request and left a blank page.
-      if (!cancelled) setBootError(errorMessage(err, 'Cannot reach openring.'))
-    })
-    return () => { cancelled = true }
+    ])
+      .then(([status, setupState]) => {
+        if (cancelled) return
+        setAppStatus(status)
+        setSetup(setupState)
+        setBootError(null)
+      })
+      .catch(err => {
+        // A failed status check used to be read as "no password needed", which
+        // then died silently on the next request and left a blank page.
+        if (!cancelled) setBootError(errorMessage(err, 'Cannot reach openring.'))
+      })
+    return () => {
+      cancelled = true
+    }
   }, [bootAttempt])
 
   // The Pi may simply still be booting: keep trying while someone is looking.
@@ -54,10 +58,17 @@ export default function App() {
   const recheck = useRef<Promise<void> | null>(null)
   const recheckAuth = useCallback(() => {
     if (recheck.current) return
-    recheck.current = api.get<AppStatus>('/api/app/status')
-      .then(status => { if (status.auth_required && !status.authenticated) setAppStatus(status) })
-      .catch(() => { /* unreachable: nothing to conclude, the next failure asks again */ })
-      .finally(() => { recheck.current = null })
+    recheck.current = api
+      .get<AppStatus>('/api/app/status')
+      .then(status => {
+        if (status.auth_required && !status.authenticated) setAppStatus(status)
+      })
+      .catch(() => {
+        /* unreachable: nothing to conclude, the next failure asks again */
+      })
+      .finally(() => {
+        recheck.current = null
+      })
   }, [])
 
   useEffect(() => {
@@ -71,11 +82,7 @@ export default function App() {
 
   // App password required but not authenticated
   if (appStatus.auth_required && !appStatus.authenticated) {
-    return (
-      <AppLogin
-        onSuccess={() => setAppStatus({ ...appStatus, authenticated: true })}
-      />
-    )
+    return <AppLogin onSuccess={() => setAppStatus({ ...appStatus, authenticated: true })} />
   }
 
   // First run, or the user asked to run setup again. Installs that were already

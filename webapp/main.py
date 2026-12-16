@@ -53,35 +53,36 @@ import talk
 
 # ── Config ────────────────────────────────────────────────────────────────────
 
-RING_MQTT_CONFIG  = Path(os.getenv("RING_MQTT_CONFIG",  "/ring-mqtt-data/config.json"))
+RING_MQTT_CONFIG = Path(os.getenv("RING_MQTT_CONFIG", "/ring-mqtt-data/config.json"))
 # ring-mqtt keeps the Ring refresh token in its state file, not in config.json.
-RING_MQTT_STATE   = Path(os.getenv("RING_MQTT_STATE",
-                                   str(RING_MQTT_CONFIG.parent / "ring-state.json")))
-SETTINGS_FILE     = Path(os.getenv("SETTINGS_FILE",     "/app/data/settings.json"))
-GO2RTC_URL        = os.getenv("GO2RTC_URL",             "http://go2rtc:1984")
-GO2RTC_WS         = os.getenv("GO2RTC_WS_URL",          "ws://go2rtc:1984")
-GO2RTC_CONFIG     = Path(os.getenv("GO2RTC_CONFIG",     "/config/go2rtc.yaml"))
-GO2RTC_CONTAINER  = os.getenv("GO2RTC_CONTAINER",       "ring-go2rtc")
-MQTT_HOST         = os.getenv("MQTT_HOST",              "mosquitto")
-MQTT_PORT         = int(os.getenv("MQTT_PORT",          "1883"))
-RING_CONTAINER    = os.getenv("RING_CONTAINER",         "ring-mqtt")
-RTSP_HOST         = os.getenv("RTSP_HOST",              "ring-mqtt")
-RTSP_PORT         = os.getenv("RTSP_PORT",              "8554")
+RING_MQTT_STATE = Path(
+    os.getenv("RING_MQTT_STATE", str(RING_MQTT_CONFIG.parent / "ring-state.json"))
+)
+SETTINGS_FILE = Path(os.getenv("SETTINGS_FILE", "/app/data/settings.json"))
+GO2RTC_URL = os.getenv("GO2RTC_URL", "http://go2rtc:1984")
+GO2RTC_WS = os.getenv("GO2RTC_WS_URL", "ws://go2rtc:1984")
+GO2RTC_CONFIG = Path(os.getenv("GO2RTC_CONFIG", "/config/go2rtc.yaml"))
+GO2RTC_CONTAINER = os.getenv("GO2RTC_CONTAINER", "ring-go2rtc")
+MQTT_HOST = os.getenv("MQTT_HOST", "mosquitto")
+MQTT_PORT = int(os.getenv("MQTT_PORT", "1883"))
+RING_CONTAINER = os.getenv("RING_CONTAINER", "ring-mqtt")
+RTSP_HOST = os.getenv("RTSP_HOST", "ring-mqtt")
+RTSP_PORT = os.getenv("RTSP_PORT", "8554")
 # ring-mqtt's own web UI. Unlike RTSP it is up before a Ring token exists, which
 # is exactly the state the setup wizard runs in.
-RING_MQTT_UI_PORT = os.getenv("RING_MQTT_UI_PORT",      "55123")
+RING_MQTT_UI_PORT = os.getenv("RING_MQTT_UI_PORT", "55123")
 # How go2rtc reaches ring-mqtt's RTSP server. go2rtc always runs in Docker, so
 # this stays a service name even when the backend itself runs on the host for
 # development and needs RTSP_HOST=localhost for its own ffmpeg pulls.
-GO2RTC_RTSP_HOST  = os.getenv("GO2RTC_RTSP_HOST",       "ring-mqtt")
+GO2RTC_RTSP_HOST = os.getenv("GO2RTC_RTSP_HOST", "ring-mqtt")
 # ring-mqtt's internal RTSP server runs without authentication unless
 # livestream_user/livestream_pass are set in its own config.json. These env vars
 # are only a fallback for hand-configured setups — see _rtsp_credentials().
-RTSP_USER         = os.getenv("RTSP_USER",              "")
-RTSP_PASS         = os.getenv("RTSP_PASS",              "")
-VIDEO_PATH        = Path(os.getenv("VIDEO_PATH",        "/videos"))
+RTSP_USER = os.getenv("RTSP_USER", "")
+RTSP_PASS = os.getenv("RTSP_PASS", "")
+VIDEO_PATH = Path(os.getenv("VIDEO_PATH", "/videos"))
 # go2rtc's WebRTC media port as published on the Docker host (docker-compose.yml).
-WEBRTC_PORT       = int(os.getenv("WEBRTC_PORT",        "8555"))
+WEBRTC_PORT = int(os.getenv("WEBRTC_PORT", "8555"))
 # Address browsers use to reach that port. Blank = the host the browser used to
 # reach this app, which is the same machine in the standard compose setup. Set
 # it when the app sits behind a reverse proxy on another host, or when browsers
@@ -103,12 +104,14 @@ def _env_int(name: str, default: int, low: int, high: int) -> int:
 
 # The MJPEG fallback transcodes in software. The defaults are sized for a
 # Raspberry Pi Zero 2 W, where full-resolution 15 fps saturated all four cores.
-MJPEG_FPS         = _env_int("MJPEG_FPS",     5,   1, 30)
-MJPEG_HEIGHT      = _env_int("MJPEG_HEIGHT",  480, 0, 2160)   # 0 = source size
-MJPEG_QUALITY     = _env_int("MJPEG_QUALITY", 8,   2, 31)     # ffmpeg -q:v, lower is better
+MJPEG_FPS = _env_int("MJPEG_FPS", 5, 1, 30)
+MJPEG_HEIGHT = _env_int("MJPEG_HEIGHT", 480, 0, 2160)  # 0 = source size
+MJPEG_QUALITY = _env_int("MJPEG_QUALITY", 8, 2, 31)  # ffmpeg -q:v, lower is better
 # Concurrent ffmpeg transcodes, per stream and in total; 0 lifts the limit.
 MJPEG_MAX_PER_STREAM = _env_int("MJPEG_MAX_PER_STREAM", 2, 0, 64)
-MJPEG_MAX_TOTAL      = _env_int("MJPEG_MAX_TOTAL",      4, 0, 64)
+MJPEG_MAX_TOTAL = _env_int("MJPEG_MAX_TOTAL", 4, 0, 64)
+
+
 def _app_version() -> str:
     """One version for the UI, the image and the Ring User-Agent.
 
@@ -118,27 +121,27 @@ def _app_version() -> str:
     if env := os.getenv("APP_VERSION"):
         return env.strip()
     here = Path(__file__).parent
-    try:                                    # written into the image at build time
+    try:  # written into the image at build time
         return (here / "version.txt").read_text().strip() or "dev"
     except OSError:
         pass
-    try:                                    # running from a checkout
+    try:  # running from a checkout
         return json.loads((here / "frontend" / "package.json").read_text())["version"]
     except Exception:
         return "dev"
 
 
-APP_VERSION       = _app_version()
-USER_AGENT        = f"ring-off/{APP_VERSION}"
+APP_VERSION = _app_version()
+USER_AGENT = f"ring-off/{APP_VERSION}"
 
 # ── In-memory state ───────────────────────────────────────────────────────────
 
-events: list[dict]         = []
-pending_auth: dict         = {}   # session_id → {auth, email, password}
+events: list[dict] = []
+pending_auth: dict = {}  # session_id → {auth, email, password}
 ws_clients: set[WebSocket] = set()
-device_states: dict        = {}   # device_id → device info
-snapshots: dict[str, bytes]= {}   # device_id → latest JPEG bytes
-motion_attrs: dict         = {}   # device_id → latest motion/attributes payload
+device_states: dict = {}  # device_id → device info
+snapshots: dict[str, bytes] = {}  # device_id → latest JPEG bytes
+motion_attrs: dict = {}  # device_id → latest motion/attributes payload
 # sha256(session token) → expiry (unix seconds). Keyed by the hash so the same
 # dict can be written to disk and restored without ever storing a usable token.
 app_sessions: dict[str, float] = {}
@@ -154,30 +157,30 @@ _mqtt_connected: bool = False
 # ── Persistence helpers ───────────────────────────────────────────────────────
 
 SETTINGS_DEFAULTS: dict = {
-    "record_motion":             True,
-    "record_ding":               True,
-    "record_duration":           60,
-    "retention_days":            30,
-    "notify_url":                "",
-    "notify_on_motion":          True,
-    "notify_on_ding":            True,
-    "notify_on_low_battery":     True,
-    "low_battery_threshold":     20,
+    "record_motion": True,
+    "record_ding": True,
+    "record_duration": 60,
+    "retention_days": 30,
+    "notify_url": "",
+    "notify_on_motion": True,
+    "notify_on_ding": True,
+    "notify_on_low_battery": True,
+    "low_battery_threshold": 20,
     "notify_on_connection_lost": True,
-    "app_password_hash":         "",
-    "setup_complete":            False,
-    "camera_names":              {},   # device_id → friendly name
-    "disabled_cameras":          [],   # device_ids the user chose not to show
-    "notify_on_person":          True,  # person alerts even with motion alerts off
-    "notify_motion_cooldown":    5,     # minutes per camera between motion alerts
-    "quiet_hours_enabled":       False,
-    "quiet_hours_start":         "22:00",   # local time, may wrap midnight
-    "quiet_hours_end":           "07:00",
-    "quiet_hours_tz":            "",    # IANA zone of the times above; "" = server's
-    "quiet_hours_allow_ding":    True,
-    "notify_muted_cameras":      [],    # device_ids that never alert
-    "notify_snooze_until":       0,     # unix seconds; nothing alerts before then
-    "dashboard_url":             "",    # public address, for links in ntfy/Gotify
+    "app_password_hash": "",
+    "setup_complete": False,
+    "camera_names": {},  # device_id → friendly name
+    "disabled_cameras": [],  # device_ids the user chose not to show
+    "notify_on_person": True,  # person alerts even with motion alerts off
+    "notify_motion_cooldown": 5,  # minutes per camera between motion alerts
+    "quiet_hours_enabled": False,
+    "quiet_hours_start": "22:00",  # local time, may wrap midnight
+    "quiet_hours_end": "07:00",
+    "quiet_hours_tz": "",  # IANA zone of the times above; "" = server's
+    "quiet_hours_allow_ding": True,
+    "notify_muted_cameras": [],  # device_ids that never alert
+    "notify_snooze_until": 0,  # unix seconds; nothing alerts before then
+    "dashboard_url": "",  # public address, for links in ntfy/Gotify
 }
 
 
@@ -237,7 +240,7 @@ def _atomic_write(path: Path, text: str | bytes, mode: int | None = None) -> Non
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode)
         with os.fdopen(fd, "wb" if binary else "w") as f:
             f.write(text)
-        os.chmod(tmp, mode)   # O_CREAT's mode is filtered by the umask
+        os.chmod(tmp, mode)  # O_CREAT's mode is filtered by the umask
     os.replace(tmp, path)
 
 
@@ -252,10 +255,10 @@ def save_settings(data: dict) -> None:
             _settings_mtime = None
 
 
-EVENTS_FILE    = Path(os.getenv("EVENTS_FILE", str(SETTINGS_FILE.parent / "events.json")))
-SNAPSHOT_DIR   = Path(os.getenv("SNAPSHOT_DIR", str(SETTINGS_FILE.parent / "snapshots")))
-SESSIONS_FILE  = Path(os.getenv("SESSIONS_FILE", str(SETTINGS_FILE.parent / "sessions.json")))
-MAX_EVENTS     = 200
+EVENTS_FILE = Path(os.getenv("EVENTS_FILE", str(SETTINGS_FILE.parent / "events.json")))
+SNAPSHOT_DIR = Path(os.getenv("SNAPSHOT_DIR", str(SETTINGS_FILE.parent / "snapshots")))
+SESSIONS_FILE = Path(os.getenv("SESSIONS_FILE", str(SETTINGS_FILE.parent / "sessions.json")))
+MAX_EVENTS = 200
 _snapshot_lock = threading.Lock()
 
 
@@ -276,10 +279,10 @@ class DeferredWriter:
     def __init__(self, delay: float = 1.0):
         self.delay = delay
         self._pending: dict[str, Any] = {}
-        self._lock = threading.Lock()       # guards _pending and _worker
-        self._io_lock = threading.Lock()    # one batch of writes at a time
+        self._lock = threading.Lock()  # guards _pending and _worker
+        self._io_lock = threading.Lock()  # one batch of writes at a time
         self._worker: threading.Thread | None = None
-        self._cancel = threading.Event()    # ends the current worker's wait
+        self._cancel = threading.Event()  # ends the current worker's wait
 
     def submit(self, key: str, job) -> None:
         with self._lock:
@@ -288,8 +291,8 @@ class DeferredWriter:
                 # Started on demand and gone again once idle: no thread (and
                 # no stack) is kept around between events.
                 self._worker = threading.Thread(
-                    target=self._run, args=(self._cancel,),
-                    name="deferred-writer", daemon=True)
+                    target=self._run, args=(self._cancel,), name="deferred-writer", daemon=True
+                )
                 self._worker.start()
 
     def _run(self, cancelled: threading.Event) -> None:
@@ -448,9 +451,11 @@ def load_ring_state() -> dict:
 
 def ring_token_present() -> bool:
     """True once ring-mqtt has a refresh token it will actually use."""
-    return bool(load_ring_state().get("ring_token")
-                # Fallback for older ring-mqtt versions that read config.json.
-                or load_ring_config().get("ring_token"))
+    return bool(
+        load_ring_state().get("ring_token")
+        # Fallback for older ring-mqtt versions that read config.json.
+        or load_ring_config().get("ring_token")
+    )
 
 
 def save_ring_token(refresh_token: str) -> None:
@@ -477,6 +482,7 @@ def _restart_container(name: str) -> None:
     # drags in) costs several MB of resident memory that most installs never
     # use — the socket is not even mounted by default.
     import docker
+
     client = docker.from_env()
     try:
         client.containers.get(name).restart()
@@ -495,8 +501,10 @@ def restart_ring_mqtt() -> None:
         _restart_container(RING_CONTAINER)
         print("ring-mqtt restarted")
     except Exception as e:
-        print(f"Could not restart ring-mqtt ({e}) — it will retry with the new "
-              f"token within a few seconds (ring-mqtt-init.sh).")
+        print(
+            f"Could not restart ring-mqtt ({e}) — it will retry with the new "
+            f"token within a few seconds (ring-mqtt-init.sh)."
+        )
 
 
 def restart_go2rtc() -> None:
@@ -506,7 +514,9 @@ def restart_go2rtc() -> None:
     except Exception as e:
         print(f"Could not restart go2rtc: {e}")
 
+
 # ── Background task scheduling ────────────────────────────────────────────────
+
 
 def _log_task_error(future) -> None:
     try:
@@ -525,6 +535,7 @@ def schedule(coro) -> None:
         coro.close()
         return
     asyncio.run_coroutine_threadsafe(coro, _loop).add_done_callback(_log_task_error)
+
 
 # ── Outbound HTTP ─────────────────────────────────────────────────────────────
 
@@ -547,13 +558,17 @@ def http_client() -> httpx.AsyncClient:
     global _http_client
     loop = asyncio.get_running_loop()
     if _http_client is None or _http_client[0] is not loop:
-        _http_client = (loop, httpx.AsyncClient(
-            # A host that is down should fail the connect quickly rather
-            # than use up the whole allowance.
-            timeout=httpx.Timeout(HTTP_TIMEOUT, connect=HTTP_CONNECT_TIMEOUT),
-            limits=httpx.Limits(max_connections=10, max_keepalive_connections=4,
-                                keepalive_expiry=60),
-        ))
+        _http_client = (
+            loop,
+            httpx.AsyncClient(
+                # A host that is down should fail the connect quickly rather
+                # than use up the whole allowance.
+                timeout=httpx.Timeout(HTTP_TIMEOUT, connect=HTTP_CONNECT_TIMEOUT),
+                limits=httpx.Limits(
+                    max_connections=10, max_keepalive_connections=4, keepalive_expiry=60
+                ),
+            ),
+        )
     return _http_client[1]
 
 
@@ -565,6 +580,7 @@ async def close_http_client() -> None:
             await client.aclose()
         except Exception:
             pass
+
 
 # ── WebSocket broadcast ───────────────────────────────────────────────────────
 
@@ -586,6 +602,7 @@ async def broadcast(message: dict) -> None:
     # difference_update, not `-=`: an augmented assignment would rebind
     # ws_clients as a function local and raise UnboundLocalError on the loop above.
     ws_clients.difference_update(dead)
+
 
 # ── Notifications: who gets told, and when ────────────────────────────────────
 
@@ -640,8 +657,13 @@ def _number(value: Any, default: float) -> float:
         return default
 
 
-def alert_allowed(kind: str, device_id: str | None, settings: dict, now: datetime,
-                  last_motion_alert: float | None = None) -> bool:
+def alert_allowed(
+    kind: str,
+    device_id: str | None,
+    settings: dict,
+    now: datetime,
+    last_motion_alert: float | None = None,
+) -> bool:
     """The one rule deciding whether to alert, for Web Push and ntfy/Gotify alike.
 
     `kind` is ding, motion, person, battery, offline or test; `now` is local,
@@ -665,8 +687,7 @@ def alert_allowed(kind: str, device_id: str | None, settings: dict, now: datetim
     elif kind == "person":
         # A person is still motion: switching person alerts off must not
         # silence what motion alerts would have reported anyway.
-        enabled = (settings.get("notify_on_person", True)
-                   or settings.get("notify_on_motion", True))
+        enabled = settings.get("notify_on_person", True) or settings.get("notify_on_motion", True)
     elif kind == "battery":
         enabled = settings.get("notify_on_low_battery", True)
     elif kind == "offline":
@@ -677,7 +698,8 @@ def alert_allowed(kind: str, device_id: str | None, settings: dict, now: datetim
         return False
 
     if in_quiet_hours(settings, now) and not (
-            kind == "ding" and settings.get("quiet_hours_allow_ding", True)):
+        kind == "ding" and settings.get("quiet_hours_allow_ding", True)
+    ):
         return False
 
     if kind in ("motion", "person") and last_motion_alert is not None:
@@ -696,20 +718,31 @@ def should_alert(kind: str, device_id: str | None, now: datetime | None = None) 
     """alert_allowed() with the current settings, starting the camera's
     cooldown when a motion alert goes out."""
     now = now or datetime.now().astimezone()
-    allowed = alert_allowed(kind, device_id, load_settings(), now,
-                            _last_motion_alert.get(device_id) if device_id else None)
+    allowed = alert_allowed(
+        kind,
+        device_id,
+        load_settings(),
+        now,
+        _last_motion_alert.get(device_id) if device_id else None,
+    )
     if allowed and device_id and kind in ("motion", "person"):
         _last_motion_alert[device_id] = now.timestamp()
     return allowed
 
 
 ALERT_BODIES = {
-    "ding":    "Someone rang the doorbell",
-    "person":  "Person at the door",
-    "motion":  "Motion detected",
+    "ding": "Someone rang the doorbell",
+    "person": "Person at the door",
+    "motion": "Motion detected",
 }
-NTFY_TAGS = {"ding": "bell", "motion": "walking", "person": "bust_in_silhouette",
-             "battery": "battery", "offline": "warning", "test": "white_check_mark"}
+NTFY_TAGS = {
+    "ding": "bell",
+    "motion": "walking",
+    "person": "bust_in_silhouette",
+    "battery": "battery",
+    "offline": "warning",
+    "test": "white_check_mark",
+}
 
 
 def event_kind(event: dict) -> str:
@@ -739,19 +772,20 @@ def absolute_url(path: str, settings: dict | None = None) -> str | None:
     base = str((settings or load_settings()).get("dashboard_url") or "").rstrip("/")
     return f"{base}{path}" if base else None
 
+
 # ── Event thumbnails ──────────────────────────────────────────────────────────
 
-THUMB_DIR      = Path(os.getenv("THUMB_DIR", str(SETTINGS_FILE.parent / "thumbnails")))
-SECRET_FILE    = Path(os.getenv("SECRET_FILE", str(SETTINGS_FILE.parent / "secret.key")))
+THUMB_DIR = Path(os.getenv("THUMB_DIR", str(SETTINGS_FILE.parent / "thumbnails")))
+SECRET_FILE = Path(os.getenv("SECRET_FILE", str(SETTINGS_FILE.parent / "secret.key")))
 # go2rtc's single-frame endpoint has to wait for a keyframe after connecting.
-THUMB_FRAME_TIMEOUT  = 15
+THUMB_FRAME_TIMEOUT = 15
 THUMB_FRAME_ATTEMPTS = 3
 # Without a wake-up, how long to wait for ring-mqtt's own event snapshot.
-THUMB_SNAPSHOT_WAIT  = 15
+THUMB_SNAPSHOT_WAIT = 15
 # A snapshot taken this long before the event still shows it.
-SNAPSHOT_FRESHNESS   = 10
-THUMB_POLL           = 0.25
-THUMB_MAX_BYTES      = 8 * 1024 * 1024
+SNAPSHOT_FRESHNESS = 10
+THUMB_POLL = 0.25
+THUMB_MAX_BYTES = 8 * 1024 * 1024
 _EVENT_ID = re.compile(r"^[A-Za-z0-9-]{1,64}$")
 
 _secret: bytes | None = None
@@ -861,19 +895,25 @@ async def fetch_frame(stream: str) -> bytes | None:
     """One JPEG from go2rtc's running stream, or None."""
     try:
         resp = await asyncio.wait_for(
-            http_client().get(f"{GO2RTC_URL}/api/frame.jpeg", params={"src": stream},
-                              timeout=THUMB_FRAME_TIMEOUT),
-            THUMB_FRAME_TIMEOUT + 1)
+            http_client().get(
+                f"{GO2RTC_URL}/api/frame.jpeg", params={"src": stream}, timeout=THUMB_FRAME_TIMEOUT
+            ),
+            THUMB_FRAME_TIMEOUT + 1,
+        )
     except Exception as e:
         problem = f"unreachable ({type(e).__name__})"
     else:
         body = resp.content
-        if resp.status_code == 200 and body.startswith(b"\xff\xd8") and len(body) <= THUMB_MAX_BYTES:
+        if (
+            resp.status_code == 200
+            and body.startswith(b"\xff\xd8")
+            and len(body) <= THUMB_MAX_BYTES
+        ):
             return body
         problem = f"HTTP {resp.status_code}, {len(body)} bytes"
     key = f"{stream}:{problem}"
     if key not in _frame_errors_logged and len(_frame_errors_logged) < 100:
-        _frame_errors_logged.add(key)       # once per stream and reason
+        _frame_errors_logged.add(key)  # once per stream and reason
         print(f"go2rtc frame for '{stream}' failed: {problem}")
     return None
 
@@ -931,8 +971,9 @@ async def capture_thumbnail(event: dict) -> bool:
                 break
             await asyncio.sleep(1)
     if image is None:
-        image = await _fresh_snapshot(device_id, _event_time(event),
-                                      0 if tried_stream else THUMB_SNAPSHOT_WAIT)
+        image = await _fresh_snapshot(
+            device_id, _event_time(event), 0 if tried_stream else THUMB_SNAPSHOT_WAIT
+        )
     if image is None:
         return False
 
@@ -967,20 +1008,21 @@ def init_notifications() -> None:
             event.pop("thumbnail_url", None)
     prune_thumbnails()
 
+
 # ── Web Push ──────────────────────────────────────────────────────────────────
 
 VAPID_FILE = Path(os.getenv("VAPID_FILE", str(SETTINGS_FILE.parent / "vapid.json")))
-PUSH_FILE  = Path(os.getenv("PUSH_FILE", str(SETTINGS_FILE.parent / "push_subscriptions.json")))
-PUSH_TIMEOUT           = 10
-PUSH_TTL_EVENT         = 3600       # a ding delivered hours late only confuses
-PUSH_TTL_DEVICE        = 86400
+PUSH_FILE = Path(os.getenv("PUSH_FILE", str(SETTINGS_FILE.parent / "push_subscriptions.json")))
+PUSH_TIMEOUT = 10
+PUSH_TTL_EVENT = 3600  # a ding delivered hours late only confuses
+PUSH_TTL_DEVICE = 86400
 MAX_PUSH_SUBSCRIPTIONS = 50
-PUSH_PAYLOAD_LIMIT     = 3000
-DEFAULT_VAPID_SUB      = "https://github.com/madmax755/ring-off"
+PUSH_PAYLOAD_LIMIT = 3000
+DEFAULT_VAPID_SUB = "https://github.com/madmax755/ring-off"
 
 _push_lock = threading.Lock()
 _push_subs: list[dict] | None = None
-_vapid: tuple[bytes, str] | None = None     # (private key PEM, public key b64url)
+_vapid: tuple[bytes, str] | None = None  # (private key PEM, public key b64url)
 
 
 def _b64url(data: bytes) -> str:
@@ -1009,16 +1051,27 @@ def vapid_keys() -> tuple[bytes, str]:
                 raise ValueError("not an EC key")
         except Exception:
             key = ec.generate_private_key(ec.SECP256R1())
-            pem = key.private_bytes(serialization.Encoding.PEM,
-                                    serialization.PrivateFormat.PKCS8,
-                                    serialization.NoEncryption())
-            public = _b64url(key.public_key().public_bytes(
-                serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint))
-            _atomic_write(VAPID_FILE, json.dumps(
-                {"private_key": pem.decode(), "public_key": public}), mode=0o600)
+            pem = key.private_bytes(
+                serialization.Encoding.PEM,
+                serialization.PrivateFormat.PKCS8,
+                serialization.NoEncryption(),
+            )
+            public = _b64url(
+                key.public_key().public_bytes(
+                    serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint
+                )
+            )
+            _atomic_write(
+                VAPID_FILE,
+                json.dumps({"private_key": pem.decode(), "public_key": public}),
+                mode=0o600,
+            )
             print("Generated a new VAPID key pair for Web Push")
-        public = _b64url(key.public_key().public_bytes(
-            serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint))
+        public = _b64url(
+            key.public_key().public_bytes(
+                serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint
+            )
+        )
         _vapid = (pem, public)
         return _vapid
 
@@ -1034,7 +1087,7 @@ def push_endpoint_allowed(endpoint: str) -> bool:
     try:
         parts = urlsplit(endpoint)
         host = (parts.hostname or "").rstrip(".").lower()
-        parts.port                                   # raises on a bad port
+        parts.port  # raises on a bad port
     except ValueError:
         return False
     if parts.scheme != "https" or not host:
@@ -1043,8 +1096,9 @@ def push_endpoint_allowed(endpoint: str) -> bool:
         address = ipaddress.ip_address(host)
     except ValueError:
         # A name: needs a dot, and none of the names reserved for local use.
-        return "." in host and not host.endswith((".localhost", ".local", ".internal",
-                                                  ".lan", ".home.arpa"))
+        return "." in host and not host.endswith(
+            (".localhost", ".local", ".internal", ".lan", ".home.arpa")
+        )
     return address.is_global
 
 
@@ -1074,8 +1128,15 @@ def _load_push_subs_locked() -> list[dict]:
             stored = json.loads(PUSH_FILE.read_text())
         except Exception:
             stored = []
-        _push_subs = [s for s in stored if isinstance(s, dict) and _valid_subscription(s)
-                      and isinstance(s.get("id"), str)] if isinstance(stored, list) else []
+        _push_subs = (
+            [
+                s
+                for s in stored
+                if isinstance(s, dict) and _valid_subscription(s) and isinstance(s.get("id"), str)
+            ]
+            if isinstance(stored, list)
+            else []
+        )
     return _push_subs
 
 
@@ -1105,13 +1166,22 @@ def upsert_subscription(subscription: Any, device_name: str) -> str:
             sub_id = existing["id"]
         else:
             sub_id = secrets.token_hex(8)
-            subs.append({"id": sub_id, **sub, "device_name": name,
-                         "created": datetime.now(timezone.utc).isoformat(),
-                         "last_success": None, "last_error": None})
+            subs.append(
+                {
+                    "id": sub_id,
+                    **sub,
+                    "device_name": name,
+                    "created": datetime.now(timezone.utc).isoformat(),
+                    "last_success": None,
+                    "last_error": None,
+                }
+            )
             # Phones re-subscribe now and then; old endpoints nobody removed
             # must not pile up for ever.
             while len(subs) > MAX_PUSH_SUBSCRIPTIONS:
-                subs.remove(min(subs, key=lambda s: s.get("last_success") or s.get("created") or ""))
+                subs.remove(
+                    min(subs, key=lambda s: s.get("last_success") or s.get("created") or "")
+                )
         _save_push_subs_locked()
         return sub_id
 
@@ -1119,8 +1189,11 @@ def upsert_subscription(subscription: Any, device_name: str) -> str:
 def remove_subscription(endpoint: str | None = None, sub_id: str | None = None) -> bool:
     with _push_lock:
         subs = _load_push_subs_locked()
-        keep = [s for s in subs if not ((endpoint and s["endpoint"] == endpoint)
-                                        or (sub_id and s["id"] == sub_id))]
+        keep = [
+            s
+            for s in subs
+            if not ((endpoint and s["endpoint"] == endpoint) or (sub_id and s["id"] == sub_id))
+        ]
         if len(keep) == len(subs):
             return False
         subs[:] = keep
@@ -1135,8 +1208,9 @@ def _vapid_sub(settings: dict) -> str:
     return base if base.startswith("https://") else DEFAULT_VAPID_SUB
 
 
-def _send_one_push(sub: dict, data: str, ttl: int, urgency: str, pem: bytes,
-                   claim_sub: str) -> tuple[str, int | None, str | None]:
+def _send_one_push(
+    sub: dict, data: str, ttl: int, urgency: str, pem: bytes, claim_sub: str
+) -> tuple[str, int | None, str | None]:
     """Deliver one push; runs on a worker thread. → (id, HTTP status, error)."""
     # Imported here: pywebpush pulls in requests and aiohttp, megabytes that
     # an install without push subscribers never needs.
@@ -1146,17 +1220,22 @@ def _send_one_push(sub: dict, data: str, ttl: int, urgency: str, pem: bytes,
 
     # no-strict: py_vapid only accepts a bare https://host as `sub`, though
     # RFC 8292 allows any https: URI.
-    vapid = Vapid(private_key=serialization.load_pem_private_key(pem, None),
-                  conf={"no-strict": True})
+    vapid = Vapid(
+        private_key=serialization.load_pem_private_key(pem, None), conf={"no-strict": True}
+    )
     try:
-        resp = webpush({"endpoint": sub["endpoint"], "keys": sub["keys"]}, data=data,
-                       vapid_private_key=vapid,
-                       # A fresh dict per call: webpush() writes this
-                       # endpoint's `aud` into it.
-                       vapid_claims={"sub": claim_sub},
-                       # (connect, read): a dead host fails fast.
-                       timeout=(min(5, PUSH_TIMEOUT), PUSH_TIMEOUT),
-                       ttl=ttl, headers={"Urgency": urgency})
+        resp = webpush(
+            {"endpoint": sub["endpoint"], "keys": sub["keys"]},
+            data=data,
+            vapid_private_key=vapid,
+            # A fresh dict per call: webpush() writes this
+            # endpoint's `aud` into it.
+            vapid_claims={"sub": claim_sub},
+            # (connect, read): a dead host fails fast.
+            timeout=(min(5, PUSH_TIMEOUT), PUSH_TIMEOUT),
+            ttl=ttl,
+            headers={"Urgency": urgency},
+        )
         return sub["id"], getattr(resp, "status_code", 201), None
     except WebPushException as e:
         status = getattr(e.response, "status_code", None)
@@ -1187,10 +1266,20 @@ def _record_push_results(results: list[tuple[str, int | None, str | None]]) -> N
         _save_push_subs_locked()
 
 
-def push_payload(*, kind: str, title: str, body: str, tag: str, url: str,
-                 camera_id: str | None, image: str | None = None,
-                 actions: list[dict] | None = None, renotify: bool = True,
-                 require_interaction: bool = False, timestamp: str | None = None) -> dict:
+def push_payload(
+    *,
+    kind: str,
+    title: str,
+    body: str,
+    tag: str,
+    url: str,
+    camera_id: str | None,
+    image: str | None = None,
+    actions: list[dict] | None = None,
+    renotify: bool = True,
+    require_interaction: bool = False,
+    timestamp: str | None = None,
+) -> dict:
     payload = {
         "v": 1,
         "title": title[:120],
@@ -1218,21 +1307,28 @@ def event_payload(event: dict, image: str | None = None, update: bool = False) -
     # is to see and answer whoever is there, and the camera is awake already
     # (the recorder woke it). The event itself is one button away.
     return push_payload(
-        kind=kind, title=device_title(device_id), body=ALERT_BODIES[kind],
-        tag=f"event-{event_id}", url=live_link(device_id), camera_id=device_id,
-        image=image, timestamp=event.get("timestamp"),
+        kind=kind,
+        title=device_title(device_id),
+        body=ALERT_BODIES[kind],
+        tag=f"event-{event_id}",
+        url=live_link(device_id),
+        camera_id=device_id,
+        image=image,
+        timestamp=event.get("timestamp"),
         actions=[{"action": "event", "title": "See event", "url": event_link(event_id)}],
         # The in-place update adds the picture without buzzing a second time.
-        renotify=not update, require_interaction=kind == "ding")
+        renotify=not update,
+        require_interaction=kind == "ding",
+    )
 
 
 # Pushes have their own few threads: on the shared default pool a slow or
 # dead push service could occupy every worker that DNS lookups, file writes
 # and the other to_thread() users need.
-PUSH_WORKERS        = 4
+PUSH_WORKERS = 4
 # Beyond requests' own timeouts (which do not bound e.g. a hanging DNS
 # lookup), how long one send may run before it is reported as failed.
-PUSH_SEND_MARGIN    = 5
+PUSH_SEND_MARGIN = 5
 _push_executor: ThreadPoolExecutor | None = None
 
 
@@ -1296,6 +1392,7 @@ async def send_push(payload: dict, endpoint: str | None = None) -> dict:
         print(f"Web Push failed — {message}")
     return {"sent": len(results) - len(errors), "failed": len(errors), "errors": errors}
 
+
 # ── ntfy / Gotify ─────────────────────────────────────────────────────────────
 
 # How long a motion alert to ntfy/Gotify may wait for its picture.
@@ -1312,13 +1409,20 @@ def _header_text(text: str) -> str:
     return f"=?UTF-8?B?{base64.b64encode(text.encode()).decode()}?="
 
 
-async def post_notification(url: str, title: str, body: str, *,
-                            tags: list[str] | None = None, priority: int | None = None,
-                            click: str | None = None,
-                            actions: list[tuple[str, str]] | None = None,
-                            attachment: bytes | None = None, filename: str = "image.jpg",
-                            attach_url: str | None = None,
-                            image_url: str | None = None) -> tuple[bool, str]:
+async def post_notification(
+    url: str,
+    title: str,
+    body: str,
+    *,
+    tags: list[str] | None = None,
+    priority: int | None = None,
+    click: str | None = None,
+    actions: list[tuple[str, str]] | None = None,
+    attachment: bytes | None = None,
+    filename: str = "image.jpg",
+    attach_url: str | None = None,
+    image_url: str | None = None,
+) -> tuple[bool, str]:
     """Deliver one notification to ntfy or Gotify, reporting what happened.
 
     Gotify is detected by its /message path; anything else is treated as ntfy.
@@ -1351,12 +1455,18 @@ async def post_notification(url: str, title: str, body: str, *,
                 # A link the ntfy app fetches itself. Works on any ntfy
                 # server, including self-hosted ones that do not accept
                 # uploads.
-                resp = await client.post(url, content=body.encode(), headers={
-                    **headers, "Attach": attach_url, "Filename": filename})
+                resp = await client.post(
+                    url,
+                    content=body.encode(),
+                    headers={**headers, "Attach": attach_url, "Filename": filename},
+                )
             elif attachment is not None:
                 # The picture is the body; the text moves to a header.
-                resp = await client.put(url, content=attachment, headers={
-                    **headers, "Filename": filename, "Message": _header_text(body)})
+                resp = await client.put(
+                    url,
+                    content=attachment,
+                    headers={**headers, "Filename": filename, "Message": _header_text(body)},
+                )
             else:
                 resp = await client.post(url, headers=headers, content=body.encode())
             if (attach_url or attachment is not None) and 400 <= resp.status_code < 500:
@@ -1404,14 +1514,21 @@ async def notify_url_event(event: dict, thumbnail: "asyncio.Future[bool] | None"
     # one is the picture uploaded.
     linkable = bool(image_url) and image_url.startswith("https://")
     ok, detail = await post_notification(
-        url, device_title(device_id), ALERT_BODIES[kind],
-        tags=[NTFY_TAGS[kind]], priority=5 if kind == "ding" else 3,
-        click=click, actions=actions,
+        url,
+        device_title(device_id),
+        ALERT_BODIES[kind],
+        tags=[NTFY_TAGS[kind]],
+        priority=5 if kind == "ding" else 3,
+        click=click,
+        actions=actions,
         attachment=image if "/message" not in url and not linkable else None,
         attach_url=image_url if "/message" not in url and linkable else None,
-        filename=f"{event_id}.jpg", image_url=image_url)
+        filename=f"{event_id}.jpg",
+        image_url=image_url,
+    )
     if not ok:
         print(f"Notification failed: {detail}")
+
 
 # ── Alerts ────────────────────────────────────────────────────────────────────
 
@@ -1429,8 +1546,11 @@ async def _push_event(event: dict, thumbnail: "asyncio.Future[bool]") -> None:
         return
     # Much later, the first alert has been seen (or swiped away); an update
     # would only bring an old event back.
-    if (got and event.get("thumbnail_url")
-            and time.time() - _event_time(event) <= PUSH_UPDATE_WINDOW):
+    if (
+        got
+        and event.get("thumbnail_url")
+        and time.time() - _event_time(event) <= PUSH_UPDATE_WINDOW
+    ):
         await send_push(event_payload(event, image=event["thumbnail_url"], update=True))
 
 
@@ -1440,8 +1560,10 @@ async def process_event(event: dict) -> None:
     thumbnail = asyncio.create_task(capture_thumbnail(event))
     jobs = []
     if alert:
-        jobs = [asyncio.create_task(_push_event(event, thumbnail)),
-                asyncio.create_task(notify_url_event(event, thumbnail))]
+        jobs = [
+            asyncio.create_task(_push_event(event, thumbnail)),
+            asyncio.create_task(notify_url_event(event, thumbnail)),
+        ]
     try:
         await thumbnail
     except Exception as e:
@@ -1451,8 +1573,9 @@ async def process_event(event: dict) -> None:
             print(f"Alert for event {event.get('id')} failed: {result!r}")
 
 
-async def send_device_alert(kind: str, device_id: str, device_type: str = "camera",
-                            battery: Any = None) -> None:
+async def send_device_alert(
+    kind: str, device_id: str, device_type: str = "camera", battery: Any = None
+) -> None:
     """Low battery or connection lost, through every configured channel."""
     if kind == "battery" and device_id in _low_battery_notified:
         return
@@ -1468,21 +1591,37 @@ async def send_device_alert(kind: str, device_id: str, device_type: str = "camer
         body = f"Battery at {battery}%"
     else:
         body = f"{(device_type or 'camera').title()} offline"
-    payload = push_payload(kind=kind, title=title, body=body,
-                           tag=f"device-{device_id}-{kind}", url="/", camera_id=device_id)
+    payload = push_payload(
+        kind=kind,
+        title=title,
+        body=body,
+        tag=f"device-{device_id}-{kind}",
+        url="/",
+        camera_id=device_id,
+    )
     settings = load_settings()
     jobs = [send_push(payload)]
     url = str(settings.get("notify_url") or "").strip()
     if url:
-        jobs.append(post_notification(url, title, body, tags=[NTFY_TAGS[kind]], priority=3,
-                                      click=absolute_url("/", settings)))
+        jobs.append(
+            post_notification(
+                url,
+                title,
+                body,
+                tags=[NTFY_TAGS[kind]],
+                priority=3,
+                click=absolute_url("/", settings),
+            )
+        )
     for result in await asyncio.gather(*jobs, return_exceptions=True):
         if isinstance(result, Exception):
             print(f"Device alert failed: {result!r}")
         elif isinstance(result, tuple) and not result[0]:
             print(f"Device alert failed: {result[1]}")
 
+
 # ── RTSP credentials / URLs ───────────────────────────────────────────────────
+
 
 def _rtsp_credentials() -> tuple[str, str]:
     """Credentials for ring-mqtt's internal RTSP server.
@@ -1493,7 +1632,7 @@ def _rtsp_credentials() -> tuple[str, str]:
     that configure ring-mqtt by hand. They are NOT the Ring account login.
     """
     cfg = load_ring_config()
-    user   = cfg.get("livestream_user") or RTSP_USER
+    user = cfg.get("livestream_user") or RTSP_USER
     passwd = cfg.get("livestream_pass") or RTSP_PASS
     return user, passwd
 
@@ -1512,6 +1651,7 @@ def rtsp_url(device_id: str, host: str | None = None) -> str:
     userinfo = f"{quote(user, safe='')}:{quote(passwd, safe='')}@" if user or passwd else ""
     return f"rtsp://{userinfo}{host or RTSP_HOST}:{RTSP_PORT}/{device_id}_live"
 
+
 # ── go2rtc config ─────────────────────────────────────────────────────────────
 
 # No `rtsp:` override here on purpose. Setting it to :8555 (as earlier versions
@@ -1528,6 +1668,7 @@ webrtc:
 streams:
 """
 
+
 # Matches a stream entry so the source URL can be rewritten in place, keeping
 # the rest of the file (comments, formatting) untouched. Scoped to the hosts we
 # generate ourselves, so hand-added streams pointing elsewhere are left alone —
@@ -1536,10 +1677,9 @@ def _stream_line_pattern() -> re.Pattern:
     """Built on demand so it always reflects the current host settings."""
     hosts = "|".join(re.escape(h) for h in sorted({GO2RTC_RTSP_HOST, RTSP_HOST}))
     return re.compile(
-        r"^(\s+[^\s#:]+:\s*)"                                # 1: "  name: "
-        r"(rtsp://(?:[^/@\s]*@)?(?:" + hosts + r")"
-        + re.escape(f":{RTSP_PORT}") + r"/"
-        r"([^/\s]+)_live)\s*$"                               # 2: url, 3: device_id
+        r"^(\s+[^\s#:]+:\s*)"  # 1: "  name: "
+        r"(rtsp://(?:[^/@\s]*@)?(?:" + hosts + r")" + re.escape(f":{RTSP_PORT}") + r"/"
+        r"([^/\s]+)_live)\s*$"  # 2: url, 3: device_id
     )
 
 
@@ -1599,8 +1739,7 @@ def go2rtc_all_streams() -> dict[str, str | None]:
 
 def go2rtc_streams() -> dict[str, str]:
     """stream name → device_id, for the Ring cameras in go2rtc.yaml."""
-    return {name: device_id
-            for name, device_id in go2rtc_all_streams().items() if device_id}
+    return {name: device_id for name, device_id in go2rtc_all_streams().items() if device_id}
 
 
 def _stream_slug(name: str, device_id: str, taken: set[str]) -> str:
@@ -1610,8 +1749,7 @@ def _stream_slug(name: str, device_id: str, taken: set[str]) -> str:
     'vordertur'. The friendly name itself is kept separately in settings, which
     is what the dashboard displays.
     """
-    ascii_name = (unicodedata.normalize("NFKD", name)
-                  .encode("ascii", "ignore").decode())
+    ascii_name = unicodedata.normalize("NFKD", name).encode("ascii", "ignore").decode()
     slug = re.sub(r"[^a-z0-9]+", "_", ascii_name.lower()).strip("_")
     if not slug:
         slug = f"camera_{device_id[-6:]}"
@@ -1642,7 +1780,8 @@ def _go2rtc_put_stream(name: str, src: str) -> bool:
         with httpx.Client(timeout=5) as client:
             for method in ("PUT", "POST"):
                 resp = client.request(
-                    method, f"{GO2RTC_URL}/api/streams",
+                    method,
+                    f"{GO2RTC_URL}/api/streams",
                     params={"name": name, "src": src},
                 )
                 if resp.status_code < 300:
@@ -1704,9 +1843,18 @@ def _credentials_signature() -> tuple:
             return (st.st_mtime_ns, st.st_size)
         except OSError:
             return None
-    return (str(GO2RTC_CONFIG), stamp(GO2RTC_CONFIG),
-            str(RING_MQTT_CONFIG), stamp(RING_MQTT_CONFIG),
-            GO2RTC_RTSP_HOST, RTSP_HOST, RTSP_PORT, RTSP_USER, RTSP_PASS)
+
+    return (
+        str(GO2RTC_CONFIG),
+        stamp(GO2RTC_CONFIG),
+        str(RING_MQTT_CONFIG),
+        stamp(RING_MQTT_CONFIG),
+        GO2RTC_RTSP_HOST,
+        RTSP_HOST,
+        RTSP_PORT,
+        RTSP_USER,
+        RTSP_PASS,
+    )
 
 
 def refresh_go2rtc_credentials() -> None:
@@ -1722,6 +1870,7 @@ def refresh_go2rtc_credentials() -> None:
         return
     # The reference is kept so the task cannot be garbage-collected mid-run.
     _credentials_task = asyncio.create_task(asyncio.to_thread(sync_go2rtc_credentials))
+
 
 def apply_camera_selection(selections: list) -> dict:
     """Write the user's camera choices to go2rtc.yaml and the running go2rtc.
@@ -1805,7 +1954,7 @@ def _rewrite_camera_selection(selections: list) -> tuple[list, list, int]:
         if anchor is None:
             out.append("streams:\n")
             anchor = len(out) - 1
-        out[anchor + 1:anchor + 1] = appended
+        out[anchor + 1 : anchor + 1] = appended
 
     _write_go2rtc_config("".join(out))
 
@@ -1815,6 +1964,7 @@ def _rewrite_camera_selection(selections: list) -> tuple[list, list, int]:
 
     _discovered_devices.update(s.device_id for s in selections if s.enabled)
     return registered, removed, len(disabled)
+
 
 # ── Auto-discovery ────────────────────────────────────────────────────────────
 
@@ -1871,7 +2021,9 @@ def _check_auto_discovery(device_id: str) -> None:
     except Exception as e:
         print(f"Auto-discovery error for {device_id}: {e}")
 
+
 # ── MQTT ──────────────────────────────────────────────────────────────────────
+
 
 def setup_mqtt() -> mqtt.Client:
     client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2)
@@ -1890,13 +2042,17 @@ def setup_mqtt() -> mqtt.Client:
         _mqtt_connected = False
 
     def on_message(client, userdata, msg):
-        topic  = msg.topic
-        parts  = topic.split("/")
+        topic = msg.topic
+        parts = topic.split("/")
 
         # ── Snapshot: binary JPEG (do NOT decode to string) ───────────────────
         # ring/<loc>/camera/<device_id>/snapshot/image
-        if (len(parts) == 6 and parts[2] == "camera"
-                and parts[4] == "snapshot" and parts[5] == "image"):
+        if (
+            len(parts) == 6
+            and parts[2] == "camera"
+            and parts[4] == "snapshot"
+            and parts[5] == "image"
+        ):
             device_id = parts[3]
             # ring-mqtt republishes on a timer whether or not the picture
             # changed; an identical one needs no write and no thumbnail reload.
@@ -1905,8 +2061,11 @@ def setup_mqtt() -> mqtt.Client:
             snapshots[device_id] = msg.payload
             _snapshot_times[device_id] = time.time()
             save_snapshot(device_id)
-            schedule(broadcast({"type": "snapshot", "device_id": device_id,
-                                "version": int(time.time() * 1000)}))
+            schedule(
+                broadcast(
+                    {"type": "snapshot", "device_id": device_id, "version": int(time.time() * 1000)}
+                )
+            )
             return
 
         # ── Text-based topics ─────────────────────────────────────────────────
@@ -1915,8 +2074,12 @@ def setup_mqtt() -> mqtt.Client:
 
             # motion/attributes: {"personDetected": true/false, ...}
             # ring/<loc>/camera/<device_id>/motion/attributes
-            if (len(parts) == 6 and parts[2] == "camera"
-                    and parts[4] == "motion" and parts[5] == "attributes"):
+            if (
+                len(parts) == 6
+                and parts[2] == "camera"
+                and parts[4] == "motion"
+                and parts[5] == "attributes"
+            ):
                 try:
                     motion_attrs[parts[3]] = json.loads(payload)
                 except Exception:
@@ -1925,8 +2088,12 @@ def setup_mqtt() -> mqtt.Client:
 
             # Live stream progress: ring/<loc>/camera/<id>/stream/attributes
             # {"status": "inactive"|"activating"|"active"|"failed"}
-            if (len(parts) == 6 and parts[2] == "camera"
-                    and parts[4] == "stream" and parts[5] == "attributes"):
+            if (
+                len(parts) == 6
+                and parts[2] == "camera"
+                and parts[4] == "stream"
+                and parts[5] == "attributes"
+            ):
                 try:
                     status = json.loads(payload).get("status")
                 except Exception:
@@ -1934,28 +2101,31 @@ def setup_mqtt() -> mqtt.Client:
                 device_id = parts[3]
                 if isinstance(status, str) and _stream_statuses.get(device_id) != status:
                     _stream_statuses[device_id] = status
-                    schedule(broadcast({"type": "stream_status",
-                                        "device_id": device_id, "status": status}))
+                    schedule(
+                        broadcast(
+                            {"type": "stream_status", "device_id": device_id, "status": status}
+                        )
+                    )
                 return
 
             # motion / ding events  (ring/<loc>/camera/<id>/motion|ding/state ON)
-            if (len(parts) == 6 and parts[2] == "camera"
-                    and parts[5] == "state" and payload == "ON"):
+            if len(parts) == 6 and parts[2] == "camera" and parts[5] == "state" and payload == "ON":
                 kind = parts[4]
                 if kind in ("motion", "ding"):
                     device_id = parts[3]
                     person = (
                         motion_attrs.get(device_id, {}).get("personDetected", False)
-                        if kind == "motion" else False
+                        if kind == "motion"
+                        else False
                     )
                     event: dict = {
-                        "id":             str(uuid.uuid4()),
-                        "device_id":      device_id,
-                        "location_id":    parts[1],
-                        "kind":           kind,
-                        "timestamp":      datetime.now(timezone.utc).isoformat(),
+                        "id": str(uuid.uuid4()),
+                        "device_id": device_id,
+                        "location_id": parts[1],
+                        "kind": kind,
+                        "timestamp": datetime.now(timezone.utc).isoformat(),
                         "person_detected": person,
-                        "thumbnail":      False,
+                        "thumbnail": False,
                     }
                     events.insert(0, event)
                     del events[MAX_EVENTS:]
@@ -1970,29 +2140,39 @@ def setup_mqtt() -> mqtt.Client:
 
             # info/state: battery, WiFi, firmware
             # ring/<loc>/<camera|chime>/<device_id>/info/state
-            if (len(parts) == 6 and parts[4] == "info" and parts[5] == "state"):
+            if len(parts) == 6 and parts[4] == "info" and parts[5] == "state":
                 device_type = parts[2]
-                device_id   = parts[3]
+                device_id = parts[3]
                 location_id = parts[1]
 
                 try:
                     data = json.loads(payload)
-                    state = device_states.setdefault(device_id, {
-                        "id": device_id, "type": device_type, "location_id": location_id,
-                    })
+                    state = device_states.setdefault(
+                        device_id,
+                        {
+                            "id": device_id,
+                            "type": device_type,
+                            "location_id": location_id,
+                        },
+                    )
                     before = dict(state)
-                    state.update({
-                        "battery_level": data.get("batteryLevel"),
-                        "firmware":      data.get("firmwareStatus"),
-                        "last_update":   data.get("lastUpdate"),
-                        "wifi_network":  data.get("wirelessNetwork"),
-                        "wifi_signal":   data.get("wirelessSignal"),
-                    })
+                    state.update(
+                        {
+                            "battery_level": data.get("batteryLevel"),
+                            "firmware": data.get("firmwareStatus"),
+                            "last_update": data.get("lastUpdate"),
+                            "wifi_network": data.get("wirelessNetwork"),
+                            "wifi_signal": data.get("wirelessSignal"),
+                        }
+                    )
                     # Only when something changed: a republished, identical
                     # state woke every connected browser for nothing.
                     if state != before:
-                        schedule(broadcast({"type": "device_state",
-                                            "device_id": device_id, "data": state}))
+                        schedule(
+                            broadcast(
+                                {"type": "device_state", "device_id": device_id, "data": state}
+                            )
+                        )
 
                     # Low battery alert
                     battery = data.get("batteryLevel")
@@ -2003,8 +2183,9 @@ def setup_mqtt() -> mqtt.Client:
                             # Marked as notified by send_device_alert(), and
                             # only once the alert was actually allowed out.
                             if device_id not in _low_battery_notified:
-                                schedule(send_device_alert(
-                                    "battery", device_id, device_type, battery))
+                                schedule(
+                                    send_device_alert("battery", device_id, device_type, battery)
+                                )
                         elif battery > threshold:
                             _low_battery_notified.discard(device_id)
                 except Exception:
@@ -2015,10 +2196,10 @@ def setup_mqtt() -> mqtt.Client:
             # the segment is "status". ring-mqtt builds it as
             # `${deviceTopic}/status` (devices/base-ring-device.js); matching
             # "availability" over six segments never fired at all.
-            if (len(parts) == 5 and parts[4] == "status"):
-                device_id   = parts[3]
-                status      = payload.strip().lower()
-                prev        = _device_availability.get(device_id)
+            if len(parts) == 5 and parts[4] == "status":
+                device_id = parts[3]
+                status = payload.strip().lower()
+                prev = _device_availability.get(device_id)
                 _device_availability[device_id] = status
                 if status == "offline" and prev != "offline":
                     cfg = load_settings()
@@ -2028,7 +2209,7 @@ def setup_mqtt() -> mqtt.Client:
             # Cameras publish info/state on every ring-mqtt startup — use it
             # for auto-discovery so cameras appear without waiting for a
             # motion event.
-            if (len(parts) == 6 and parts[4] == "info" and parts[2] == "camera"):
+            if len(parts) == 6 and parts[4] == "info" and parts[2] == "camera":
                 _check_auto_discovery(parts[3])
 
         except Exception as e:
@@ -2049,10 +2230,10 @@ def setup_mqtt() -> mqtt.Client:
     client.loop_start()
     return client
 
+
 # ── Auth middleware ───────────────────────────────────────────────────────────
 
-_UNPROTECTED_PATHS = {"/api/app/status", "/api/app/login", "/api/status",
-                      "/api/setup/state"}
+_UNPROTECTED_PATHS = {"/api/app/status", "/api/app/login", "/api/status", "/api/setup/state"}
 _PROTECTED_PREFIXES = ("/api/", "/ws/", "/stream/", "/recordings/", "/proxy/")
 # Fetched without cookies — by a phone rendering a notification image — so the
 # handlers there check a signature instead of a session.
@@ -2090,13 +2271,15 @@ class AuthMiddleware:
             path = scope["path"]
             root = scope.get("root_path") or ""
             if root and path.startswith(root):
-                path = path[len(root):] or "/"
+                path = path[len(root) :] or "/"
             # Anything outside the protected prefixes is the static frontend,
             # which must load for the React app to render the login screen.
-            if (path.startswith(_PROTECTED_PREFIXES)
-                    and not path.startswith(_PUBLIC_PREFIXES)
-                    and path not in _UNPROTECTED_PATHS
-                    and not request_is_authorized(HTTPConnection(scope).cookies)):
+            if (
+                path.startswith(_PROTECTED_PREFIXES)
+                and not path.startswith(_PUBLIC_PREFIXES)
+                and path not in _UNPROTECTED_PATHS
+                and not request_is_authorized(HTTPConnection(scope).cookies)
+            ):
                 response = JSONResponse({"detail": "Not authenticated"}, status_code=401)
                 await response(scope, receive, send)
                 return
@@ -2107,8 +2290,7 @@ class AuthMiddleware:
 # buffered: gzip there only burns CPU. Matched by path rather than content
 # type so it holds on Starlette versions whose GZipMiddleware compresses
 # every content type.
-_UNCOMPRESSED_PREFIXES = ("/stream/", "/recordings/files/", "/api/snapshot/", "/ws/",
-                          "/public/")
+_UNCOMPRESSED_PREFIXES = ("/stream/", "/recordings/files/", "/api/snapshot/", "/ws/", "/public/")
 _UNCOMPRESSED_SUFFIXES = ("/thumbnail",)
 
 
@@ -2122,14 +2304,18 @@ class CompressionMiddleware:
         self.gzip = GZipMiddleware(app, **options)
 
     async def __call__(self, scope, receive, send):
-        if (scope["type"] == "http"
-                and not scope["path"].startswith(_UNCOMPRESSED_PREFIXES)
-                and not scope["path"].endswith(_UNCOMPRESSED_SUFFIXES)):
+        if (
+            scope["type"] == "http"
+            and not scope["path"].startswith(_UNCOMPRESSED_PREFIXES)
+            and not scope["path"].endswith(_UNCOMPRESSED_SUFFIXES)
+        ):
             await self.gzip(scope, receive, send)
         else:
             await self.app(scope, receive, send)
 
+
 # ── App lifespan ──────────────────────────────────────────────────────────────
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -2172,15 +2358,20 @@ def json_route(path: str):
     The function itself is returned untouched, so it can still be called
     directly for its data.
     """
+
     def register(fn):
         @functools.wraps(fn)
         async def endpoint(*args, **kwargs):
             return JSONResponse(await fn(*args, **kwargs))
+
         app.get(path)(endpoint)
         return fn
+
     return register
 
+
 # ── Pydantic models ───────────────────────────────────────────────────────────
+
 
 class RingLoginRequest(BaseModel):
     email: str
@@ -2189,9 +2380,11 @@ class RingLoginRequest(BaseModel):
     # go2rtc's talk stream, which gets a sign-in of its own (webapp/talk.py).
     target: Literal["ring-mqtt", "talk"] = "ring-mqtt"
 
+
 class RingVerifyRequest(BaseModel):
     session_id: str
     code: str
+
 
 class SettingsRequest(BaseModel):
     record_motion: bool = True
@@ -2217,32 +2410,41 @@ class SettingsRequest(BaseModel):
     notify_snooze_until: int | None = None
     dashboard_url: str | None = None
 
+
 class SnoozeRequest(BaseModel):
     minutes: int
+
 
 class PushSubscribeRequest(BaseModel):
     subscription: dict
     device_name: str = ""
 
+
 class PushUnsubscribeRequest(BaseModel):
     endpoint: str
+
 
 class PushTestRequest(BaseModel):
     endpoint: str | None = None
 
+
 class TestNotificationRequest(BaseModel):
     notify_url: str = ""
+
 
 class CameraSelection(BaseModel):
     device_id: str
     name: str = ""
     enabled: bool = True
 
+
 class CameraSelectionRequest(BaseModel):
     cameras: list[CameraSelection]
 
+
 class AppLoginRequest(BaseModel):
     password: str
+
 
 # The wizard asks for the same minimum. Existing shorter passwords keep working;
 # this only applies when one is set or changed.
@@ -2253,12 +2455,13 @@ class SetPasswordRequest(BaseModel):
     password: str
     current_password: str = ""
 
+
 # ── Session and login-attempt bookkeeping ─────────────────────────────────────
 
-SESSION_TTL      = 86400 * 30   # matches the cookie lifetime
-LOGIN_WINDOW     = 300          # seconds a failed attempt is remembered
-LOGIN_MAX_TRIES  = 10           # failures per window before locking out
-PENDING_AUTH_TTL = 300          # a 2FA session holds the password in memory
+SESSION_TTL = 86400 * 30  # matches the cookie lifetime
+LOGIN_WINDOW = 300  # seconds a failed attempt is remembered
+LOGIN_MAX_TRIES = 10  # failures per window before locking out
+PENDING_AUTH_TTL = 300  # a 2FA session holds the password in memory
 
 
 def _session_key(token: str) -> str:
@@ -2304,10 +2507,13 @@ def load_sessions() -> None:
         return
     now = time.time()
     app_sessions.clear()
-    app_sessions.update({
-        key: float(expiry) for key, expiry in stored["sessions"].items()
-        if isinstance(key, str) and isinstance(expiry, (int, float)) and expiry > now
-    })
+    app_sessions.update(
+        {
+            key: float(expiry)
+            for key, expiry in stored["sessions"].items()
+            if isinstance(key, str) and isinstance(expiry, (int, float)) and expiry > now
+        }
+    )
     if app_sessions:
         print(f"Restored {len(app_sessions)} sessions")
 
@@ -2325,10 +2531,16 @@ def save_sessions() -> None:
     # an older snapshot could be renamed into place last and drop a session.
     with _sessions_save_lock:
         try:
-            _atomic_write(SESSIONS_FILE, json.dumps({
-                "password": _password_fingerprint(),
-                "sessions": dict(app_sessions),
-            }), mode=0o600)
+            _atomic_write(
+                SESSIONS_FILE,
+                json.dumps(
+                    {
+                        "password": _password_fingerprint(),
+                        "sessions": dict(app_sessions),
+                    }
+                ),
+                mode=0o600,
+            )
         except Exception as e:
             print(f"Could not persist sessions: {e}")
 
@@ -2376,7 +2588,9 @@ def prune_pending_auth() -> None:
         if now - session.get("created", 0) > PENDING_AUTH_TTL:
             del pending_auth[sid]
 
+
 # ── App authentication ────────────────────────────────────────────────────────
+
 
 @app.get("/api/app/status")
 async def app_auth_status(request: Request):
@@ -2415,8 +2629,7 @@ async def app_login(req: AppLoginRequest, request: Request, response: Response):
     client = request.client.host if request.client else "unknown"
     async with _password_lock:
         if _login_blocked(client):
-            raise HTTPException(
-                429, "Too many failed attempts — wait a few minutes and try again")
+            raise HTTPException(429, "Too many failed attempts — wait a few minutes and try again")
 
         if not await asyncio.to_thread(_password_matches, req.password, password_hash):
             _record_login_failure(client)
@@ -2428,8 +2641,10 @@ async def app_login(req: AppLoginRequest, request: Request, response: Response):
     _prune_sessions()
     await asyncio.to_thread(save_sessions)
     response.set_cookie(
-        "ring_session", token,
-        httponly=True, samesite="lax",
+        "ring_session",
+        token,
+        httponly=True,
+        samesite="lax",
         secure=_request_is_https(request),
         max_age=SESSION_TTL,
     )
@@ -2453,16 +2668,19 @@ async def set_password(req: SetPasswordRequest):
     # a session alone is not enough, since a borrowed browser would do.
     async with _password_lock:
         if existing and not await asyncio.to_thread(
-                _password_matches, req.current_password, existing):
+            _password_matches, req.current_password, existing
+        ):
             raise HTTPException(403, "Current password is incorrect")
 
         if req.password:
             if len(req.password) < MIN_PASSWORD_LENGTH:
                 raise HTTPException(
-                    400, f"Use at least {MIN_PASSWORD_LENGTH} characters for the password")
+                    400, f"Use at least {MIN_PASSWORD_LENGTH} characters for the password"
+                )
             try:
                 hashed = await asyncio.to_thread(
-                    bcrypt.hashpw, req.password.encode(), bcrypt.gensalt())
+                    bcrypt.hashpw, req.password.encode(), bcrypt.gensalt()
+                )
             except ValueError:
                 # bcrypt 5 refuses what older versions silently truncated.
                 raise HTTPException(400, "Password is too long (72 bytes at most)")
@@ -2480,7 +2698,9 @@ async def set_password(req: SetPasswordRequest):
     await asyncio.to_thread(save_sessions)
     return {"success": True}
 
+
 # ── Status ────────────────────────────────────────────────────────────────────
+
 
 @app.get("/api/status")
 async def get_status():
@@ -2488,7 +2708,9 @@ async def get_status():
         "ring_configured": ring_token_present(),
     }
 
+
 # ── Guided setup ──────────────────────────────────────────────────────────────
+
 
 def _tcp_open(host: str, port: str | int, timeout: float = 2.0) -> bool:
     try:
@@ -2542,10 +2764,10 @@ def adopt_existing_install() -> None:
 async def setup_state():
     cameras = [d for d in device_states.values() if d.get("type") == "camera"]
     return {
-        "complete":           setup_is_complete(),
+        "complete": setup_is_complete(),
         "ring_authenticated": ring_token_present(),
-        "app_password_set":   bool(load_settings().get("app_password_hash")),
-        "cameras_found":      len(cameras),
+        "app_password_set": bool(load_settings().get("app_password_hash")),
+        "cameras_found": len(cameras),
     }
 
 
@@ -2555,53 +2777,83 @@ async def setup_preflight():
     checks: list[dict] = []
 
     def add(key: str, label: str, ok: bool, hint: str, required: bool = True) -> None:
-        checks.append({"key": key, "label": label, "ok": ok,
-                       "required": required, "hint": None if ok else hint})
+        checks.append(
+            {
+                "key": key,
+                "label": label,
+                "ok": ok,
+                "required": required,
+                "hint": None if ok else hint,
+            }
+        )
 
     mqtt_ok = _mqtt_connected or await asyncio.to_thread(_tcp_open, MQTT_HOST, MQTT_PORT)
-    add("mqtt", "MQTT broker", mqtt_ok,
+    add(
+        "mqtt",
+        "MQTT broker",
+        mqtt_ok,
         f"No broker at {MQTT_HOST}:{MQTT_PORT}. Run `docker compose ps mosquitto` "
-        f"— without it no events or devices arrive.")
+        f"— without it no events or devices arrive.",
+    )
 
     # RTSP alone is not enough: ring-mqtt only starts its RTSP server after it
     # has authenticated with Ring, so on a fresh install this check failed, the
     # wizard's Continue stayed disabled, and the Ring sign-in step — the thing
     # that would bring RTSP up — was unreachable.
-    ring_mqtt_ok = (await asyncio.to_thread(_tcp_open, RTSP_HOST, RING_MQTT_UI_PORT)
-                    or await asyncio.to_thread(_tcp_open, RTSP_HOST, RTSP_PORT))
-    add("ring_mqtt", "ring-mqtt bridge", ring_mqtt_ok,
+    ring_mqtt_ok = await asyncio.to_thread(
+        _tcp_open, RTSP_HOST, RING_MQTT_UI_PORT
+    ) or await asyncio.to_thread(_tcp_open, RTSP_HOST, RTSP_PORT)
+    add(
+        "ring_mqtt",
+        "ring-mqtt bridge",
+        ring_mqtt_ok,
         "ring-mqtt is not answering. It shuts down on startup when "
-        "data/ring-mqtt/config.json is missing — check `docker compose logs ring-mqtt`.")
+        "data/ring-mqtt/config.json is missing — check `docker compose logs ring-mqtt`.",
+    )
 
     go2rtc_ok = False
     try:
-        resp = await asyncio.wait_for(
-            http_client().get(f"{GO2RTC_URL}/api/streams"), 3)
+        resp = await asyncio.wait_for(http_client().get(f"{GO2RTC_URL}/api/streams"), 3)
         go2rtc_ok = resp.status_code < 400
     except Exception:
         pass
-    add("go2rtc", "go2rtc streaming", go2rtc_ok,
+    add(
+        "go2rtc",
+        "go2rtc streaming",
+        go2rtc_ok,
         f"No response from {GO2RTC_URL}. Everything else works; live video will not.",
-        required=False)
+        required=False,
+    )
 
     # On a worker thread: the recordings folder is often a network mount, and
     # creating a file on one that has gone away can hang for a long time.
-    add("config", "Camera config writable",
+    add(
+        "config",
+        "Camera config writable",
         await asyncio.to_thread(_writable, GO2RTC_CONFIG.parent),
-        f"Cannot write to {GO2RTC_CONFIG.parent}. Cameras cannot be added automatically.")
+        f"Cannot write to {GO2RTC_CONFIG.parent}. Cameras cannot be added automatically.",
+    )
 
-    add("videos", "Recordings folder writable",
+    add(
+        "videos",
+        "Recordings folder writable",
         await asyncio.to_thread(_writable, VIDEO_PATH),
-        f"Cannot write to {VIDEO_PATH}. Event clips cannot be saved.", required=False)
+        f"Cannot write to {VIDEO_PATH}. Event clips cannot be saved.",
+        required=False,
+    )
 
     # Only ever fails after a viewer actually hit the problem; until then
     # there is nothing to judge it by.
-    add("webrtc", "WebRTC address", _webrtc_unresolved is None,
+    add(
+        "webrtc",
+        "WebRTC address",
+        _webrtc_unresolved is None,
         f"Browsers open this dashboard as '{_webrtc_unresolved}', a name this "
         f"container cannot resolve, so live video cannot connect over WebRTC and "
         f"falls back to much heavier playback. Set WEBRTC_CANDIDATE_HOST to this "
         f"machine's IP address (several may be given, comma-separated).",
-        required=False)
+        required=False,
+    )
 
     return {
         "ok": all(c["ok"] for c in checks if c["required"]),
@@ -2622,18 +2874,21 @@ def camera_config_list() -> list[dict]:
     disabled = set(settings.get("disabled_cameras") or [])
 
     chime_ids = {d for d, s in device_states.items() if s.get("type") == "chime"}
-    camera_ids = ({d for d, s in device_states.items() if s.get("type") == "camera"}
-                  | set(go2rtc_streams().values())
-                  | set(names) | disabled) - chime_ids
+    camera_ids = (
+        {d for d, s in device_states.items() if s.get("type") == "camera"}
+        | set(go2rtc_streams().values())
+        | set(names)
+        | disabled
+    ) - chime_ids
 
     return [
         {
-            "device_id":     device_id,
-            "name":          names.get(device_id) or f"Camera {device_id[-6:].upper()}",
-            "enabled":       device_id not in disabled,
+            "device_id": device_id,
+            "name": names.get(device_id) or f"Camera {device_id[-6:].upper()}",
+            "enabled": device_id not in disabled,
             "battery_level": device_states.get(device_id, {}).get("battery_level"),
-            "wifi_signal":   device_states.get(device_id, {}).get("wifi_signal"),
-            "has_snapshot":  device_id in snapshots,
+            "wifi_signal": device_states.get(device_id, {}).get("wifi_signal"),
+            "has_snapshot": device_id in snapshots,
         }
         for device_id in sorted(camera_ids)
     ]
@@ -2660,20 +2915,20 @@ async def setup_discovered():
     cameras = camera_config_list()
     chimes = [
         {
-            "device_id":     device_id,
-            "name":          f"Chime {device_id[-4:].upper()}",
-            "enabled":       True,
+            "device_id": device_id,
+            "name": f"Chime {device_id[-4:].upper()}",
+            "enabled": True,
             "battery_level": device_states[device_id].get("battery_level"),
-            "wifi_signal":   device_states[device_id].get("wifi_signal"),
-            "has_snapshot":  False,
+            "wifi_signal": device_states[device_id].get("wifi_signal"),
+            "has_snapshot": False,
         }
         for device_id in sorted(chime_ids)
     ]
     return {
         "ring_authenticated": ring_token_present(),
-        "mqtt_connected":     _mqtt_connected,
-        "cameras":            cameras,
-        "chimes":             chimes,
+        "mqtt_connected": _mqtt_connected,
+        "cameras": cameras,
+        "chimes": chimes,
     }
 
 
@@ -2683,8 +2938,7 @@ async def setup_test_notification(req: TestNotificationRequest):
     url = (req.notify_url or load_settings().get("notify_url", "")).strip()
     if not url:
         raise HTTPException(400, "Enter a notification URL first")
-    ok, detail = await post_notification(
-        url, "openring", "Test notification — alerts are working.")
+    ok, detail = await post_notification(url, "openring", "Test notification — alerts are working.")
     return {"ok": ok, "detail": detail}
 
 
@@ -2704,7 +2958,9 @@ async def setup_reset():
     save_settings(settings)
     return {"success": True}
 
+
 # ── Ring auth ─────────────────────────────────────────────────────────────────
+
 
 def _capture_token(hardware_id: str | None = None) -> tuple[Auth, dict]:
     """An Auth that records its token through the public updater callback.
@@ -2754,9 +3010,15 @@ async def ring_login(req: RingLoginRequest):
     except Requires2FAError:
         sid = str(uuid.uuid4())
         prune_pending_auth()
-        pending_auth[sid] = {"auth": auth, "captured": captured, "email": req.email,
-                             "password": req.password, "created": time.time(),
-                             "target": req.target, "hardware_id": hardware_id}
+        pending_auth[sid] = {
+            "auth": auth,
+            "captured": captured,
+            "email": req.email,
+            "password": req.password,
+            "created": time.time(),
+            "target": req.target,
+            "hardware_id": hardware_id,
+        }
         return {"needs_2fa": True, "session_id": sid}
     except HTTPException:
         raise
@@ -2782,8 +3044,9 @@ async def ring_verify(req: RingVerifyRequest):
         token = _refresh_token_from(auth, session.get("captured", {}))
         await auth.async_close()
         pending_auth.pop(req.session_id, None)
-        return await _finish_ring_sign_in(session.get("target", "ring-mqtt"), token,
-                                          session.get("hardware_id"))
+        return await _finish_ring_sign_in(
+            session.get("target", "ring-mqtt"), token, session.get("hardware_id")
+        )
     except HTTPException:
         raise
     except Exception as e:
@@ -2792,12 +3055,13 @@ async def ring_verify(req: RingVerifyRequest):
         # password. Abandoned sessions are cleaned up by their TTL.
         raise HTTPException(400, str(e))
 
+
 # ── Cameras ───────────────────────────────────────────────────────────────────
 
 # How long the camera list may wait for go2rtc, and how long its answer is
 # reused. go2rtc only contributes streams that are not in go2rtc.yaml.
 GO2RTC_LIST_TIMEOUT = 1.5
-GO2RTC_LIST_TTL     = 15
+GO2RTC_LIST_TTL = 15
 
 # (monotonic time of the last attempt, stream name → device_id or None)
 _go2rtc_runtime: tuple[float, dict[str, str | None]] | None = None
@@ -2810,8 +3074,8 @@ async def _query_go2rtc_streams(timeout: float | None = None) -> None:
     global _go2rtc_runtime
     try:
         resp = await asyncio.wait_for(
-            http_client().get(f"{GO2RTC_URL}/api/streams"),
-            timeout or GO2RTC_LIST_TIMEOUT)
+            http_client().get(f"{GO2RTC_URL}/api/streams"), timeout or GO2RTC_LIST_TIMEOUT
+        )
         found: dict[str, str | None] = {}
         for name, info in resp.json().items():
             device_id = None
@@ -2868,7 +3132,7 @@ async def get_cameras():
         {
             "id": name,
             "name": (friendly_names.get(device_id) if device_id else None)
-                    or name.replace("_", " ").title(),
+            or name.replace("_", " ").title(),
             "stream": name,
             "device_id": device_id,
             "has_snapshot": device_id in snapshots if device_id else False,
@@ -2880,12 +3144,13 @@ async def get_cameras():
         if not talk.is_talk_stream(name)
     ]
 
+
 # ── Snapshot ──────────────────────────────────────────────────────────────────
+
 
 def _etag_matches(request: Request, etag: str) -> bool:
     candidates = request.headers.get("if-none-match", "")
-    return any(c.strip().removeprefix("W/") in (etag, "*")
-               for c in candidates.split(","))
+    return any(c.strip().removeprefix("W/") in (etag, "*") for c in candidates.split(","))
 
 
 @app.get("/api/snapshot/{device_id}")
@@ -2903,7 +3168,9 @@ async def get_snapshot(device_id: str, request: Request):
         return Response(status_code=304, headers=headers)
     return Response(content=data, media_type="image/jpeg", headers=headers)
 
+
 # ── Events / devices ──────────────────────────────────────────────────────────
+
 
 @json_route("/api/events")
 async def get_events():
@@ -2914,31 +3181,41 @@ async def get_events():
 async def get_devices():
     return device_states
 
+
 # ── Settings / HA ─────────────────────────────────────────────────────────────
+
 
 @app.get("/api/settings")
 async def get_settings():
     s = load_settings()
     return {
-        "record_motion":    s.get("record_motion", True),
-        "record_ding":      s.get("record_ding", True),
-        "record_duration":  s.get("record_duration", 60),
-        "retention_days":   s.get("retention_days", 30),
-        "notify_url":                s.get("notify_url", ""),
-        "notify_on_motion":          s.get("notify_on_motion", True),
-        "notify_on_ding":            s.get("notify_on_ding", True),
-        "notify_on_low_battery":     s.get("notify_on_low_battery", True),
-        "low_battery_threshold":     s.get("low_battery_threshold", 20),
+        "record_motion": s.get("record_motion", True),
+        "record_ding": s.get("record_ding", True),
+        "record_duration": s.get("record_duration", 60),
+        "retention_days": s.get("retention_days", 30),
+        "notify_url": s.get("notify_url", ""),
+        "notify_on_motion": s.get("notify_on_motion", True),
+        "notify_on_ding": s.get("notify_on_ding", True),
+        "notify_on_low_battery": s.get("notify_on_low_battery", True),
+        "low_battery_threshold": s.get("low_battery_threshold", 20),
         "notify_on_connection_lost": s.get("notify_on_connection_lost", True),
         "app_password_set": bool(s.get("app_password_hash")),
         **{key: s.get(key, SETTINGS_DEFAULTS[key]) for key in NOTIFY_RULE_KEYS},
     }
 
 
-NOTIFY_RULE_KEYS = ("notify_on_person", "notify_motion_cooldown", "quiet_hours_enabled",
-                    "quiet_hours_start", "quiet_hours_end", "quiet_hours_allow_ding",
-                    "quiet_hours_tz",
-                    "notify_muted_cameras", "notify_snooze_until", "dashboard_url")
+NOTIFY_RULE_KEYS = (
+    "notify_on_person",
+    "notify_motion_cooldown",
+    "quiet_hours_enabled",
+    "quiet_hours_start",
+    "quiet_hours_end",
+    "quiet_hours_allow_ding",
+    "quiet_hours_tz",
+    "notify_muted_cameras",
+    "notify_snooze_until",
+    "dashboard_url",
+)
 
 
 def _time_zone(value: str) -> str:
@@ -2954,8 +3231,9 @@ def _time_zone(value: str) -> str:
 def _dashboard_url(value: str) -> str:
     value = value.strip().rstrip("/")
     parts = urlsplit(value)
-    if value and (parts.scheme not in ("http", "https") or not parts.hostname
-                  or parts.query or parts.fragment):
+    if value and (
+        parts.scheme not in ("http", "https") or not parts.hostname or parts.query or parts.fragment
+    ):
         raise HTTPException(400, "Dashboard URL must look like https://ringoff.example.ts.net")
     return value
 
@@ -2965,33 +3243,34 @@ async def save_settings_route(req: SettingsRequest):
     current = load_settings()
     updated = {
         **current,
-        "record_motion":    req.record_motion,
-        "record_ding":      req.record_ding,
-        "record_duration":  max(10, min(300, req.record_duration)),
-        "retention_days":   max(0, req.retention_days),
-        "notify_url":                req.notify_url,
-        "notify_on_motion":          req.notify_on_motion,
-        "notify_on_ding":            req.notify_on_ding,
-        "notify_on_low_battery":     req.notify_on_low_battery,
-        "low_battery_threshold":     max(1, min(100, req.low_battery_threshold)),
+        "record_motion": req.record_motion,
+        "record_ding": req.record_ding,
+        "record_duration": max(10, min(300, req.record_duration)),
+        "retention_days": max(0, req.retention_days),
+        "notify_url": req.notify_url,
+        "notify_on_motion": req.notify_on_motion,
+        "notify_on_ding": req.notify_on_ding,
+        "notify_on_low_battery": req.notify_on_low_battery,
+        "low_battery_threshold": max(1, min(100, req.low_battery_threshold)),
         "notify_on_connection_lost": req.notify_on_connection_lost,
     }
     rules = {
-        "notify_on_person":       req.notify_on_person,
-        "notify_motion_cooldown": None if req.notify_motion_cooldown is None
-                                  else max(0, min(1440, req.notify_motion_cooldown)),
-        "quiet_hours_enabled":    req.quiet_hours_enabled,
-        "quiet_hours_start":      req.quiet_hours_start,
-        "quiet_hours_end":        req.quiet_hours_end,
+        "notify_on_person": req.notify_on_person,
+        "notify_motion_cooldown": None
+        if req.notify_motion_cooldown is None
+        else max(0, min(1440, req.notify_motion_cooldown)),
+        "quiet_hours_enabled": req.quiet_hours_enabled,
+        "quiet_hours_start": req.quiet_hours_start,
+        "quiet_hours_end": req.quiet_hours_end,
         "quiet_hours_allow_ding": req.quiet_hours_allow_ding,
-        "quiet_hours_tz":         None if req.quiet_hours_tz is None
-                                  else _time_zone(req.quiet_hours_tz),
-        "notify_muted_cameras":   None if req.notify_muted_cameras is None
-                                  else sorted({c[:64] for c in req.notify_muted_cameras if c})[:200],
-        "notify_snooze_until":    None if req.notify_snooze_until is None
-                                  else max(0, req.notify_snooze_until),
-        "dashboard_url":          None if req.dashboard_url is None
-                                  else _dashboard_url(req.dashboard_url),
+        "quiet_hours_tz": None if req.quiet_hours_tz is None else _time_zone(req.quiet_hours_tz),
+        "notify_muted_cameras": None
+        if req.notify_muted_cameras is None
+        else sorted({c[:64] for c in req.notify_muted_cameras if c})[:200],
+        "notify_snooze_until": None
+        if req.notify_snooze_until is None
+        else max(0, req.notify_snooze_until),
+        "dashboard_url": None if req.dashboard_url is None else _dashboard_url(req.dashboard_url),
     }
     updated.update({key: value for key, value in rules.items() if value is not None})
     save_settings(updated)
@@ -3008,7 +3287,9 @@ async def snooze_notifications(req: SnoozeRequest):
     save_settings(settings)
     return {"snooze_until": until}
 
+
 # ── Event thumbnails (routes) ─────────────────────────────────────────────────
+
 
 def _read_thumbnail(event_id: str) -> tuple[bytes, str] | None:
     try:
@@ -3050,7 +3331,9 @@ async def public_thumbnail(filename: str, request: Request, sig: str = ""):
         raise HTTPException(403, "Invalid signature")
     return await _thumbnail_response(event_id, request)
 
+
 # ── Web Push (routes) ─────────────────────────────────────────────────────────
+
 
 @app.get("/api/push/key")
 async def push_key():
@@ -3078,9 +3361,14 @@ async def push_devices():
     # Never the keys or the full endpoint: the endpoint is itself a
     # credential for sending to that device.
     return [
-        {"id": s["id"], "device_name": s.get("device_name"), "created": s.get("created"),
-         "last_success": s.get("last_success"), "last_error": s.get("last_error"),
-         "endpoint_host": urlsplit(s["endpoint"]).hostname}
+        {
+            "id": s["id"],
+            "device_name": s.get("device_name"),
+            "created": s.get("created"),
+            "last_success": s.get("last_success"),
+            "last_error": s.get("last_error"),
+            "endpoint_host": urlsplit(s["endpoint"]).hostname,
+        }
         for s in await asyncio.to_thread(push_subscriptions)
     ]
 
@@ -3095,15 +3383,22 @@ async def push_delete_device(sub_id: str):
 @app.post("/api/push/test")
 async def push_test(req: PushTestRequest):
     if req.endpoint is not None and not any(
-            s["endpoint"] == req.endpoint for s in await asyncio.to_thread(push_subscriptions)):
+        s["endpoint"] == req.endpoint for s in await asyncio.to_thread(push_subscriptions)
+    ):
         raise HTTPException(404, "This device is not subscribed")
-    payload = push_payload(kind="test", title="openring",
-                           body="Test notification — alerts are working.",
-                           tag="test", url="/", camera_id=None)
+    payload = push_payload(
+        kind="test",
+        title="openring",
+        body="Test notification — alerts are working.",
+        tag="test",
+        url="/",
+        camera_id=None,
+    )
     return await send_push(payload, req.endpoint)
 
 
 # ── Recordings browser ────────────────────────────────────────────────────────
+
 
 def list_recordings() -> list[dict]:
     clips = []
@@ -3125,15 +3420,17 @@ def list_recordings() -> list[dict]:
                 # Removed by the recorder's retention sweep since it was
                 # listed; that used to fail the whole request.
                 continue
-            clips.append({
-                "device_id": device_dir.name,
-                "filename":  clip.name,
-                "path":      f"{device_dir.name}/{clip.name}",
-                "size":      stat.st_size,
-                "created":   datetime.fromtimestamp(stat.st_mtime, tz=timezone.utc).isoformat(),
-                "started":   clip_started(clip.name),
-                "kind":      "ding" if "_ding" in clip.name[:-4] else "motion",
-            })
+            clips.append(
+                {
+                    "device_id": device_dir.name,
+                    "filename": clip.name,
+                    "path": f"{device_dir.name}/{clip.name}",
+                    "size": stat.st_size,
+                    "created": datetime.fromtimestamp(stat.st_mtime, tz=timezone.utc).isoformat(),
+                    "started": clip_started(clip.name),
+                    "kind": "ding" if "_ding" in clip.name[:-4] else "motion",
+                }
+            )
     return clips
 
 
@@ -3167,8 +3464,14 @@ async def get_recordings():
 def _clip_path(device_id: str, filename: str) -> Path:
     """Resolve a clip inside VIDEO_PATH, or raise. Only .mp4 files qualify."""
     for part in (device_id, filename):
-        if (not part or part in (".", "..") or ".." in part
-                or "/" in part or "\\" in part or part.startswith(".")):
+        if (
+            not part
+            or part in (".", "..")
+            or ".." in part
+            or "/" in part
+            or "\\" in part
+            or part.startswith(".")
+        ):
             raise HTTPException(400, "Invalid path")
     clip_path = VIDEO_PATH / device_id / filename
     if clip_path.suffix != ".mp4" or not clip_path.is_file():
@@ -3216,16 +3519,15 @@ async def serve_recording(device_id: str, filename: str, request: Request):
             end = min(end, file_size - 1)
             if start >= file_size or start > end:
                 # Unsatisfiable: a negative length used to reach f.read() and 500.
-                return Response(status_code=416,
-                                headers={"Content-Range": f"bytes */{file_size}"})
+                return Response(status_code=416, headers={"Content-Range": f"bytes */{file_size}"})
             return StreamingResponse(
                 make_iter(start, end),
                 status_code=206,
                 media_type="video/mp4",
                 headers={
-                    "Content-Range":  f"bytes {start}-{end}/{file_size}",
+                    "Content-Range": f"bytes {start}-{end}/{file_size}",
                     "Content-Length": str(end - start + 1),
-                    "Accept-Ranges":  "bytes",
+                    "Accept-Ranges": "bytes",
                 },
             )
 
@@ -3233,8 +3535,8 @@ async def serve_recording(device_id: str, filename: str, request: Request):
         make_iter(),
         media_type="video/mp4",
         headers={
-            "Content-Length":      str(file_size),
-            "Accept-Ranges":       "bytes",
+            "Content-Length": str(file_size),
+            "Accept-Ranges": "bytes",
             "Content-Disposition": f'inline; filename="{filename}"',
         },
     )
@@ -3250,7 +3552,9 @@ async def delete_recording(device_id: str, filename: str):
     await asyncio.to_thread(remove)
     return {"success": True}
 
+
 # ── MJPEG streaming via ffmpeg ────────────────────────────────────────────────
+
 
 async def _get_device_id(stream_name: str) -> str | None:
     # go2rtc.yaml first: producers is empty unless the stream is already being
@@ -3278,21 +3582,28 @@ def mjpeg_command(src: str) -> list[str]:
         filters.append(f"scale=-2:'min({MJPEG_HEIGHT},ih)':flags=fast_bilinear")
     return [
         "ffmpeg",
-        "-loglevel", "error",
-        "-rtsp_transport", "tcp",
+        "-loglevel",
+        "error",
+        "-rtsp_transport",
+        "tcp",
         # Socket timeout, which also bounds the wait for DESCRIBE: a
         # waking battery camera needs well over 20 s.
-        "-timeout", str(int(STREAM_WAKE_TIMEOUT * 1_000_000)),
-        "-i", src,
+        "-timeout",
+        str(int(STREAM_WAKE_TIMEOUT * 1_000_000)),
+        "-i",
+        src,
         "-an",
-        "-vf", ",".join(filters),
-        "-f", "mpjpeg",
-        "-q:v", str(MJPEG_QUALITY),
+        "-vf",
+        ",".join(filters),
+        "-f",
+        "mpjpeg",
+        "-q:v",
+        str(MJPEG_QUALITY),
         "pipe:1",
     ]
 
 
-_mjpeg_viewers: dict[str, int] = {}   # stream name → running transcodes
+_mjpeg_viewers: dict[str, int] = {}  # stream name → running transcodes
 
 
 def _mjpeg_acquire(stream_name: str) -> bool:
@@ -3344,8 +3655,9 @@ async def stream_mjpeg(stream_name: str):
     command = mjpeg_command(rtsp_url(device_id))
 
     if not _mjpeg_acquire(stream_name):
-        raise HTTPException(503, "Too many MJPEG viewers — try again shortly",
-                            headers={"Retry-After": "5"})
+        raise HTTPException(
+            503, "Too many MJPEG viewers — try again shortly", headers={"Retry-After": "5"}
+        )
 
     async def generate():
         proc = await asyncio.create_subprocess_exec(
@@ -3375,14 +3687,15 @@ async def stream_mjpeg(stream_name: str):
         stream_name=stream_name,
     )
 
+
 # ── go2rtc HTTP proxy ─────────────────────────────────────────────────────────
 
 # go2rtc's player script changes only when go2rtc is updated, yet every page
 # load fetched it from go2rtc again and the browser was told nothing about
 # caching it.
-SCRIPT_CACHE_TTL     = 300          # seconds before go2rtc is asked again
+SCRIPT_CACHE_TTL = 300  # seconds before go2rtc is asked again
 SCRIPT_CACHE_ENTRIES = 8
-SCRIPT_CACHE_BYTES   = 1024 * 1024
+SCRIPT_CACHE_BYTES = 1024 * 1024
 # path → (monotonic fetch time, body, content type, etag)
 _script_cache: dict[str, tuple[float, bytes, str, str]] = {}
 
@@ -3410,14 +3723,21 @@ async def proxy_go2rtc(request: Request, path: str):
             # Stale beats broken: the script is what starts the live view.
         else:
             if resp.status_code != 200:
-                return Response(content=resp.content, status_code=resp.status_code,
-                                media_type=resp.headers.get("content-type"))
+                return Response(
+                    content=resp.content,
+                    status_code=resp.status_code,
+                    media_type=resp.headers.get("content-type"),
+                )
             body = resp.content
-            cached = (time.monotonic(), body,
-                      resp.headers.get("content-type", "text/javascript"),
-                      f'"{hashlib.blake2s(body, digest_size=12).hexdigest()}"')
-            if (len(body) <= SCRIPT_CACHE_BYTES
-                    and (path in _script_cache or len(_script_cache) < SCRIPT_CACHE_ENTRIES)):
+            cached = (
+                time.monotonic(),
+                body,
+                resp.headers.get("content-type", "text/javascript"),
+                f'"{hashlib.blake2s(body, digest_size=12).hexdigest()}"',
+            )
+            if len(body) <= SCRIPT_CACHE_BYTES and (
+                path in _script_cache or len(_script_cache) < SCRIPT_CACHE_ENTRIES
+            ):
                 _script_cache[path] = cached
 
     _, body, content_type, etag = cached
@@ -3426,7 +3746,9 @@ async def proxy_go2rtc(request: Request, path: str):
         return Response(status_code=304, headers=headers)
     return Response(content=body, media_type=content_type, headers=headers)
 
+
 # ── go2rtc WebSocket proxy (WebRTC video streams) ─────────────────────────────
+
 
 def _split_host(host_header: str) -> str:
     """'nas:8080' → 'nas', '[fe80::1]:8080' → 'fe80::1'."""
@@ -3488,7 +3810,7 @@ def webrtc_candidates(host_header: str) -> list[str]:
         found = _candidate_addresses(browser_host)
         addresses += found or []
         if found is None and not addresses:
-            if _webrtc_unresolved != browser_host:      # once, not per viewer
+            if _webrtc_unresolved != browser_host:  # once, not per viewer
                 print(f"WebRTC: cannot resolve '{browser_host}' — set WEBRTC_CANDIDATE_HOST")
             _webrtc_unresolved = browser_host
         else:
@@ -3496,10 +3818,10 @@ def webrtc_candidates(host_header: str) -> list[str]:
 
     candidates = []
     for n, address in enumerate(dict.fromkeys(addresses)):
+        candidates.append(f"candidate:ro{n}u 1 udp 2130706431 {address} {WEBRTC_PORT} typ host")
         candidates.append(
-            f"candidate:ro{n}u 1 udp 2130706431 {address} {WEBRTC_PORT} typ host")
-        candidates.append(
-            f"candidate:ro{n}t 1 tcp 1518280447 {address} {WEBRTC_PORT} typ host tcptype passive")
+            f"candidate:ro{n}t 1 tcp 1518280447 {address} {WEBRTC_PORT} typ host tcptype passive"
+        )
     return candidates
 
 
@@ -3538,8 +3860,8 @@ class RtspHold:
 
     KEEPALIVE_INTERVAL = 2.0
     # Wait before the first retry; each further one waits this much longer.
-    RETRY_BACKOFF      = 1.0
-    RETRY_BACKOFF_MAX  = 5.0
+    RETRY_BACKOFF = 1.0
+    RETRY_BACKOFF_MAX = 5.0
 
     def __init__(self, device_id: str):
         self.device_id = device_id
@@ -3548,8 +3870,10 @@ class RtspHold:
 
     def _request(self, method: str, url: str, cseq: int, auth: str) -> bytes:
         extra = "Accept: application/sdp\r\n" if method == "DESCRIBE" else ""
-        return (f"{method} {url} RTSP/1.0\r\nCSeq: {cseq}\r\n"
-                f"User-Agent: {USER_AGENT}\r\n{extra}{auth}\r\n").encode()
+        return (
+            f"{method} {url} RTSP/1.0\r\nCSeq: {cseq}\r\n"
+            f"User-Agent: {USER_AGENT}\r\n{extra}{auth}\r\n"
+        ).encode()
 
     async def open(self) -> bool:
         """True once the camera's stream is up; False if it could not be woken."""
@@ -3585,14 +3909,17 @@ class RtspHold:
                 reported = problem
             await asyncio.sleep(delay)
 
-        print(f"Camera {self.device_id} awake after {time.monotonic() - started:.1f}s"
-              + (f" ({attempt + 1} attempts)" if attempt else ""))
-        self._tasks = [asyncio.create_task(self._drain(reader)),
-                       asyncio.create_task(self._keepalive(url, auth))]
+        print(
+            f"Camera {self.device_id} awake after {time.monotonic() - started:.1f}s"
+            + (f" ({attempt + 1} attempts)" if attempt else "")
+        )
+        self._tasks = [
+            asyncio.create_task(self._drain(reader)),
+            asyncio.create_task(self._keepalive(url, auth)),
+        ]
         return True
 
-    async def _describe(self, host: str, port: int, url: str, auth: str,
-                        deadline: float):
+    async def _describe(self, host: str, port: int, url: str, auth: str, deadline: float):
         """One DESCRIBE on a fresh connection.
 
         Returns (reader, "", False) once the stream is up, otherwise
@@ -3600,8 +3927,8 @@ class RtspHold:
         """
         try:
             reader, self._writer = await asyncio.wait_for(
-                asyncio.open_connection(host, port),
-                max(0.1, min(5, deadline - time.monotonic())))
+                asyncio.open_connection(host, port), max(0.1, min(5, deadline - time.monotonic()))
+            )
         except Exception as e:
             # ring-mqtt itself is not there; waiting will not change that, and
             # failing fast lets go2rtc report the error to the player.
@@ -3610,7 +3937,8 @@ class RtspHold:
             self._writer.write(self._request("DESCRIBE", url, 1, auth))
             await self._writer.drain()
             status = await asyncio.wait_for(
-                reader.readline(), max(0.1, deadline - time.monotonic()))
+                reader.readline(), max(0.1, deadline - time.monotonic())
+            )
         except asyncio.TimeoutError:
             return None, f"no answer within {STREAM_WAKE_TIMEOUT:.0f}s", False
         except Exception as e:
@@ -3647,8 +3975,11 @@ class RtspHold:
     @property
     def is_open(self) -> bool:
         """Still holding the stream: ring-mqtt has not closed the connection."""
-        return (self._writer is not None and bool(self._tasks)
-                and not any(t.done() for t in self._tasks))
+        return (
+            self._writer is not None
+            and bool(self._tasks)
+            and not any(t.done() for t in self._tasks)
+        )
 
     def close(self) -> None:
         for task in self._tasks:
@@ -3693,9 +4024,13 @@ class SharedHold:
             return False
         if not wake.done():
             return True
-        return (not wake.cancelled() and wake.exception() is None
-                and wake.result() is True and self._hold is not None
-                and self._hold.is_open)
+        return (
+            not wake.cancelled()
+            and wake.exception() is None
+            and wake.result() is True
+            and self._hold is not None
+            and self._hold.is_open
+        )
 
     def join(self) -> None:
         self.viewers += 1
@@ -3746,7 +4081,7 @@ class SharedHold:
             del _holds[self.device_id]
 
 
-_holds: dict[str, SharedHold] = {}   # device_id → its shared hold
+_holds: dict[str, SharedHold] = {}  # device_id → its shared hold
 
 
 def join_hold(device_id: str) -> SharedHold:
@@ -3770,8 +4105,9 @@ async def video_proxy(websocket: WebSocket, src: str):
         await websocket.close(code=1008)
         return
     await websocket.accept()
-    host_header = (websocket.headers.get("x-forwarded-host", "").split(",")[0]
-                   or websocket.headers.get("host", ""))
+    host_header = websocket.headers.get("x-forwarded-host", "").split(",")[
+        0
+    ] or websocket.headers.get("host", "")
     # Encoded: a raw "&" or "#" in src would inject extra upstream parameters.
     upstream_url = f"{GO2RTC_WS}/api/ws?src={quote(src, safe='')}"
 
@@ -3810,6 +4146,7 @@ async def video_proxy(websocket: WebSocket, src: str):
             # error to the player instead of leaving it waiting silently.
 
         async with ws_lib.connect(upstream_url) as upstream:
+
             async def to_upstream():
                 # go2rtc's signaling is JSON *text* frames. Forward whatever
                 # frame type actually arrives — iter_bytes() used to raise on
@@ -3834,9 +4171,11 @@ async def video_proxy(websocket: WebSocket, src: str):
                         # so they follow it directly.
                         if '"webrtc/answer"' in message:
                             for candidate in await asyncio.to_thread(
-                                    webrtc_candidates, host_header):
-                                await websocket.send_text(json.dumps(
-                                    {"type": "webrtc/candidate", "value": candidate}))
+                                webrtc_candidates, host_header
+                            ):
+                                await websocket.send_text(
+                                    json.dumps({"type": "webrtc/candidate", "value": candidate})
+                                )
                 except Exception:
                     pass
 
@@ -3845,8 +4184,7 @@ async def video_proxy(websocket: WebSocket, src: str):
             # socket, so after the browser left, to_client() blocked forever,
             # the go2rtc consumer stayed open and so did the Ring livestream —
             # draining the doorbell's battery with nobody watching.
-            tasks = [asyncio.create_task(to_upstream()),
-                     asyncio.create_task(to_client())]
+            tasks = [asyncio.create_task(to_upstream()), asyncio.create_task(to_client())]
             await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
             for task in tasks:
                 task.cancel()
@@ -3862,7 +4200,9 @@ async def video_proxy(websocket: WebSocket, src: str):
         except Exception:
             pass
 
+
 # ── Events WebSocket ──────────────────────────────────────────────────────────
+
 
 @app.websocket("/ws/events")
 async def events_ws(websocket: WebSocket):
@@ -3882,6 +4222,7 @@ async def events_ws(websocket: WebSocket):
         pass
     finally:
         ws_clients.discard(websocket)
+
 
 # ── Static files ──────────────────────────────────────────────────────────────
 

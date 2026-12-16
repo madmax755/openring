@@ -1,6 +1,16 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
-  CheckCircle2, ChevronLeft, Download, Film, Info, KeyRound, Loader2, Palette, RotateCcw, Smartphone, Video,
+  CheckCircle2,
+  ChevronLeft,
+  Download,
+  Film,
+  Info,
+  KeyRound,
+  Loader2,
+  Palette,
+  RotateCcw,
+  Smartphone,
+  Video,
 } from 'lucide-react'
 import { Sheet, SheetClose, SheetContent, SheetTitle } from '@/components/ui/sheet'
 import { Button } from '@/components/ui/button'
@@ -28,27 +38,41 @@ interface Props {
 // Notification rules from the push contract. Posted back only when the server
 // sent them, so an older backend is not handed keys it does not know.
 const OPTIONAL_KEYS = [
-  'notify_on_person', 'notify_motion_cooldown', 'quiet_hours_enabled', 'quiet_hours_start',
-  'quiet_hours_end', 'quiet_hours_allow_ding', 'quiet_hours_tz', 'notify_muted_cameras', 'dashboard_url',
+  'notify_on_person',
+  'notify_motion_cooldown',
+  'quiet_hours_enabled',
+  'quiet_hours_start',
+  'quiet_hours_end',
+  'quiet_hours_allow_ding',
+  'quiet_hours_tz',
+  'notify_muted_cameras',
+  'dashboard_url',
 ] as const
 
-type Toggle = 'record_motion' | 'record_ding' | 'notify_on_motion' | 'notify_on_ding'
-  | 'notify_on_low_battery' | 'notify_on_connection_lost'
+type Toggle =
+  | 'record_motion'
+  | 'record_ding'
+  | 'notify_on_motion'
+  | 'notify_on_ding'
+  | 'notify_on_low_battery'
+  | 'notify_on_connection_lost'
 
 /** Exactly what POST /api/settings receives; also what "unsaved changes" compares. */
 function payload(settings: Settings) {
   return {
-    record_motion:             settings.record_motion,
-    record_ding:               settings.record_ding,
-    record_duration:           settings.record_duration,
-    retention_days:            settings.retention_days,
-    notify_url:                settings.notify_url,
-    notify_on_motion:          settings.notify_on_motion,
-    notify_on_ding:            settings.notify_on_ding,
-    notify_on_low_battery:     settings.notify_on_low_battery,
-    low_battery_threshold:     settings.low_battery_threshold,
+    record_motion: settings.record_motion,
+    record_ding: settings.record_ding,
+    record_duration: settings.record_duration,
+    retention_days: settings.retention_days,
+    notify_url: settings.notify_url,
+    notify_on_motion: settings.notify_on_motion,
+    notify_on_ding: settings.notify_on_ding,
+    notify_on_low_battery: settings.notify_on_low_battery,
+    low_battery_threshold: settings.low_battery_threshold,
     notify_on_connection_lost: settings.notify_on_connection_lost,
-    ...Object.fromEntries(OPTIONAL_KEYS.filter(key => settings[key] !== undefined).map(key => [key, settings[key]])),
+    ...Object.fromEntries(
+      OPTIONAL_KEYS.filter(key => settings[key] !== undefined).map(key => [key, settings[key]]),
+    ),
   }
 }
 
@@ -72,7 +96,8 @@ export default function SettingsSheet({ open, onOpenChange, onCamerasChanged, ca
     if (!open || dirtyRef.current) return
     let cancelled = false
     setError('')
-    api.get<Settings>('/api/settings')
+    api
+      .get<Settings>('/api/settings')
       .then(s => {
         if (cancelled) return
         setSettings(s)
@@ -83,17 +108,22 @@ export default function SettingsSheet({ open, onOpenChange, onCamerasChanged, ca
       .catch(e => {
         if (!cancelled) setError(`Could not load the settings: ${errorMessage(e, 'unknown error')}`)
       })
-    return () => { cancelled = true }
+    return () => {
+      cancelled = true
+    }
   }, [open])
 
   const dirty = useMemo(
     () => !!settings && JSON.stringify(payload(settings)) !== baseline,
-    [settings, baseline])
+    [settings, baseline],
+  )
   dirtyRef.current = dirty
 
   async function save() {
     if (!settings) return
-    setSaving(true); setError(''); setSaved(false)
+    setSaving(true)
+    setError('')
+    setSaved(false)
     try {
       const body = payload(settings)
       await api.post('/api/settings', body)
@@ -108,23 +138,28 @@ export default function SettingsSheet({ open, onOpenChange, onCamerasChanged, ca
   }
 
   async function rerunSetup() {
-    if (!window.confirm('Run setup again? The dashboard is replaced by the setup steps until you finish them.')) return
+    if (
+      !window.confirm('Run setup again? The dashboard is replaced by the setup steps until you finish them.')
+    )
+      return
     try {
       await api.post('/api/setup/reset', {})
-      location.reload()   // App re-reads /api/setup/state and shows the wizard
+      location.reload() // App re-reads /api/setup/state and shows the wizard
     } catch (e) {
       setError(errorMessage(e, 'Could not restart setup'))
     }
   }
 
   async function savePassword() {
-    setPwSaving(true); setPwError('')
+    setPwSaving(true)
+    setPwError('')
     try {
       await api.post('/api/app/set-password', {
         password: newPassword,
         current_password: currentPassword,
       })
-      setNewPassword(''); setCurrentPassword('')
+      setNewPassword('')
+      setCurrentPassword('')
       setPwSaved(true)
       setTimeout(() => setPwSaved(false), 2000)
       if (settings) setSettings({ ...settings, app_password_set: Boolean(newPassword) })
@@ -135,10 +170,9 @@ export default function SettingsSheet({ open, onOpenChange, onCamerasChanged, ca
     }
   }
 
-
-
   const toggle = (key: Toggle, val: boolean) => setSettings(s => (s ? { ...s, [key]: val } : s))
-  const number = (key: 'record_duration' | 'retention_days' | 'low_battery_threshold', fallback: number) =>
+  const number =
+    (key: 'record_duration' | 'retention_days' | 'low_battery_threshold', fallback: number) =>
     (e: React.ChangeEvent<HTMLInputElement>) => {
       const value = parseInt(e.target.value)
       setSettings(s => (s ? { ...s, [key]: Number.isNaN(value) ? fallback : value } : s))
@@ -155,20 +189,27 @@ export default function SettingsSheet({ open, onOpenChange, onCamerasChanged, ca
 
         <div className="flex-1 overflow-y-auto overscroll-contain px-4 pb-6 pt-5 sm:px-5">
           <div className="space-y-7">
-
             <InstallSection />
 
             <Section icon={Palette} title="Appearance">
-              <div className="p-3"><ThemeSegmented /></div>
+              <div className="p-3">
+                <ThemeSegmented />
+              </div>
             </Section>
 
-            <Section icon={Video} title="Cameras"
-              description="Rename a camera or hide it from the dashboard. Applies immediately.">
+            <Section
+              icon={Video}
+              title="Cameras"
+              description="Rename a camera or hide it from the dashboard. Applies immediately."
+            >
               <div className="p-3">{open && <CameraEditor confirmInline onSaved={onCamerasChanged} />}</div>
             </Section>
 
             {loading && (
-              <div className="flex items-center justify-center gap-2 py-6 text-sm text-muted-foreground" role="status">
+              <div
+                className="flex items-center justify-center gap-2 py-6 text-sm text-muted-foreground"
+                role="status"
+              >
                 <Loader2 className="h-4 w-4 animate-spin" /> Loading settings…
               </div>
             )}
@@ -176,26 +217,58 @@ export default function SettingsSheet({ open, onOpenChange, onCamerasChanged, ca
             {settings && (
               <>
                 <Section icon={Film} title="Recording" description="Save a clip when something happens.">
-                  <ToggleRow title="Motion" description="Record when motion is detected"
-                    checked={settings.record_motion} onChange={v => toggle('record_motion', v)} />
-                  <ToggleRow title="Doorbell" description="Record when someone rings"
-                    checked={settings.record_ding} onChange={v => toggle('record_ding', v)} />
-                  <Row title="Clip length" description="Seconds recorded after the event (10–300)" htmlFor="s-duration">
-                    <NumberField id="s-duration" min={10} max={300} suffix="s"
-                      value={settings.record_duration} onChange={number('record_duration', 60)} />
+                  <ToggleRow
+                    title="Motion"
+                    description="Record when motion is detected"
+                    checked={settings.record_motion}
+                    onChange={v => toggle('record_motion', v)}
+                  />
+                  <ToggleRow
+                    title="Doorbell"
+                    description="Record when someone rings"
+                    checked={settings.record_ding}
+                    onChange={v => toggle('record_ding', v)}
+                  />
+                  <Row
+                    title="Clip length"
+                    description="Seconds recorded after the event (10–300)"
+                    htmlFor="s-duration"
+                  >
+                    <NumberField
+                      id="s-duration"
+                      min={10}
+                      max={300}
+                      suffix="s"
+                      value={settings.record_duration}
+                      onChange={number('record_duration', 60)}
+                    />
                   </Row>
-                  <Row title="Keep clips for" description="Older clips are deleted. 0 keeps them forever." htmlFor="s-retention">
-                    <NumberField id="s-retention" min={0} suffix="days"
-                      value={settings.retention_days} onChange={number('retention_days', 0)} />
+                  <Row
+                    title="Keep clips for"
+                    description="Older clips are deleted. 0 keeps them forever."
+                    htmlFor="s-retention"
+                  >
+                    <NumberField
+                      id="s-retention"
+                      min={0}
+                      suffix="days"
+                      value={settings.retention_days}
+                      onChange={number('retention_days', 0)}
+                    />
                   </Row>
                 </Section>
 
-                <NotificationSettings settings={settings} cameras={cameras}
-                  patch={change => setSettings(prev => (prev ? { ...prev, ...change } : prev))} />
+                <NotificationSettings
+                  settings={settings}
+                  cameras={cameras}
+                  patch={change => setSettings(prev => (prev ? { ...prev, ...change } : prev))}
+                />
 
-
-                <Section icon={KeyRound} title="Dashboard password"
-                  description="Anyone who can reach this server can otherwise watch your cameras.">
+                <Section
+                  icon={KeyRound}
+                  title="Dashboard password"
+                  description="Anyone who can reach this server can otherwise watch your cameras."
+                >
                   <div className="flex items-center justify-between gap-3 px-4 py-3.5">
                     <span className="text-[15px]">Protection</span>
                     <Badge variant={settings.app_password_set ? 'success' : 'warning'}>
@@ -205,28 +278,59 @@ export default function SettingsSheet({ open, onOpenChange, onCamerasChanged, ca
                   <div className="space-y-4 p-4">
                     {settings.app_password_set && (
                       <Field id="s-current-password" label="Current password">
-                        <Input id="s-current-password" type="password" autoComplete="current-password" className="h-11"
+                        <Input
+                          id="s-current-password"
+                          type="password"
+                          autoComplete="current-password"
+                          className="h-11"
                           placeholder="Required to change or remove it"
-                          value={currentPassword} onChange={e => setCurrentPassword(e.target.value)} />
+                          value={currentPassword}
+                          onChange={e => setCurrentPassword(e.target.value)}
+                        />
                       </Field>
                     )}
-                    <Field id="s-new-password" label="New password"
-                      hint={settings.app_password_set ? 'Leave blank to remove the password.' : undefined}>
-                      <Input id="s-new-password" type="password" autoComplete="new-password" className="h-11"
+                    <Field
+                      id="s-new-password"
+                      label="New password"
+                      hint={settings.app_password_set ? 'Leave blank to remove the password.' : undefined}
+                    >
+                      <Input
+                        id="s-new-password"
+                        type="password"
+                        autoComplete="new-password"
+                        className="h-11"
                         placeholder={settings.app_password_set ? 'Blank removes it' : 'Choose a password'}
-                        value={newPassword} onChange={e => setNewPassword(e.target.value)} />
+                        value={newPassword}
+                        onChange={e => setNewPassword(e.target.value)}
+                      />
                     </Field>
                     {pwError && (
-                      <p role="alert" className="rounded-lg bg-destructive/10 px-3 py-2 text-sm text-destructive">{pwError}</p>
+                      <p
+                        role="alert"
+                        className="rounded-lg bg-destructive/10 px-3 py-2 text-sm text-destructive"
+                      >
+                        {pwError}
+                      </p>
                     )}
-                    <Button variant="outline" className="h-11 w-full rounded-xl" onClick={savePassword}
-                      disabled={pwSaving || (settings.app_password_set && !currentPassword)
-                        || (!settings.app_password_set && !newPassword)}>
+                    <Button
+                      variant="outline"
+                      className="h-11 w-full rounded-xl"
+                      onClick={savePassword}
+                      disabled={
+                        pwSaving ||
+                        (settings.app_password_set && !currentPassword) ||
+                        (!settings.app_password_set && !newPassword)
+                      }
+                    >
                       {pwSaving && <Loader2 className="h-4 w-4 animate-spin" />}
                       {pwSaved && <CheckCircle2 className="h-4 w-4 text-success" />}
-                      {pwSaved ? 'Saved' : settings.app_password_set
-                        ? newPassword ? 'Change password' : 'Remove password'
-                        : 'Set password'}
+                      {pwSaved
+                        ? 'Saved'
+                        : settings.app_password_set
+                          ? newPassword
+                            ? 'Change password'
+                            : 'Remove password'
+                          : 'Set password'}
                     </Button>
                   </div>
                 </Section>
@@ -255,10 +359,19 @@ export default function SettingsSheet({ open, onOpenChange, onCamerasChanged, ca
 
             <Section icon={Info} title="About">
               <div className="px-4 py-3.5 text-[13px] text-muted-foreground">
-                <p><span className="font-medium text-foreground">{APP_NAME} {APP_VERSION}</span> · © {APP_YEAR} {APP_AUTHOR}</p>
+                <p>
+                  <span className="font-medium text-foreground">
+                    {APP_NAME} {APP_VERSION}
+                  </span>{' '}
+                  · © {APP_YEAR} {APP_AUTHOR}
+                </p>
                 <p className="mt-1">Powered by ring-mqtt, go2rtc, FastAPI and React.</p>
-                <a href={APP_REPO} target="_blank" rel="noopener noreferrer"
-                  className="-mb-2 mt-1 inline-flex min-h-[44px] items-center font-medium text-primary underline-offset-4 hover:underline">
+                <a
+                  href={APP_REPO}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="-mb-2 mt-1 inline-flex min-h-[44px] items-center font-medium text-primary underline-offset-4 hover:underline"
+                >
                   Source on GitHub
                 </a>
               </div>
@@ -272,7 +385,9 @@ export default function SettingsSheet({ open, onOpenChange, onCamerasChanged, ca
             of reach one-handed, and easy to miss. */}
         <div className="shrink-0 border-t bg-background/95 px-4 pb-[calc(0.75rem+var(--safe-bottom))] pt-3 sm:px-5">
           {error && (
-            <p role="alert" className="mb-2 rounded-lg bg-destructive/10 px-3 py-2 text-sm text-destructive">{error}</p>
+            <p role="alert" className="mb-2 rounded-lg bg-destructive/10 px-3 py-2 text-sm text-destructive">
+              {error}
+            </p>
           )}
           <div className="flex items-center gap-3">
             <SheetClose asChild>
@@ -281,11 +396,21 @@ export default function SettingsSheet({ open, onOpenChange, onCamerasChanged, ca
               </Button>
             </SheetClose>
             <p className="min-w-0 flex-1 text-[13px] leading-snug text-muted-foreground" role="status">
-              {!settings ? '' : saved ? 'All changes saved.' : dirty ? 'Unsaved changes.' : 'Cameras and password save on their own.'}
+              {!settings
+                ? ''
+                : saved
+                  ? 'All changes saved.'
+                  : dirty
+                    ? 'Unsaved changes.'
+                    : 'Cameras and password save on their own.'}
             </p>
             {settings && (
-              <Button className="h-11 shrink-0 rounded-xl px-6" variant={dirty || saving ? 'default' : 'secondary'}
-                onClick={save} disabled={saving || !dirty}>
+              <Button
+                className="h-11 shrink-0 rounded-xl px-6"
+                variant={dirty || saving ? 'default' : 'secondary'}
+                onClick={save}
+                disabled={saving || !dirty}
+              >
                 {saving && <Loader2 className="h-4 w-4 animate-spin" />}
                 {saved && <CheckCircle2 className="h-4 w-4" />}
                 {saved ? 'Saved' : saving ? 'Saving…' : 'Save'}
@@ -305,10 +430,19 @@ function InstallSection() {
   const ios = isIos()
   if (!installPrompt && !ios) return null
   return (
-    <Section icon={Smartphone} title="App" description={`Open ${APP_NAME} from your home screen, full screen, like any app.`}>
+    <Section
+      icon={Smartphone}
+      title="App"
+      description={`Open ${APP_NAME} from your home screen, full screen, like any app.`}
+    >
       {installPrompt ? (
         <div className="p-3">
-          <Button className="h-11 w-full rounded-xl" onClick={() => { void promptInstall() }}>
+          <Button
+            className="h-11 w-full rounded-xl"
+            onClick={() => {
+              void promptInstall()
+            }}
+          >
             <Download className="h-4 w-4" /> Install {APP_NAME}
           </Button>
         </div>

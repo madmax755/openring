@@ -3,11 +3,23 @@ import { buildTimeline, clipSeconds, countToday, eventKind } from '@/lib/timelin
 import type { Clip, RingEvent } from '@/types'
 
 const event = (id: string, timestamp: string, extra: Partial<RingEvent> = {}): RingEvent => ({
-  id, device_id: 'cam', location_id: 'home', kind: 'motion', timestamp, ...extra,
+  id,
+  device_id: 'cam',
+  location_id: 'home',
+  kind: 'motion',
+  timestamp,
+  ...extra,
 })
 
 const clip = (name: string, started: string | null, created: string, extra: Partial<Clip> = {}): Clip => ({
-  device_id: 'cam', filename: name, path: `cam/${name}`, size: 1, created, started, kind: 'motion', ...extra,
+  device_id: 'cam',
+  filename: name,
+  path: `cam/${name}`,
+  size: 1,
+  created,
+  started,
+  kind: 'motion',
+  ...extra,
 })
 
 describe('eventKind', () => {
@@ -44,13 +56,18 @@ describe('buildTimeline', () => {
     )
     const withClip = items.filter(i => i.clip)
     expect(withClip).toHaveLength(1)
-    expect(withClip[0].event?.id).toBe('e2')     // the closer one wins
+    expect(withClip[0].event?.id).toBe('e2') // the closer one wins
   })
 
   it('keeps clips nobody claimed, and ignores other cameras', () => {
     const items = buildTimeline(
       [event('e1', '2026-01-01T10:00:00Z')],
-      [clip('other.mp4', '2026-01-01T10:00:05Z', '2026-01-01T10:00:30Z', { device_id: 'garden', path: 'garden/other.mp4' })],
+      [
+        clip('other.mp4', '2026-01-01T10:00:05Z', '2026-01-01T10:00:30Z', {
+          device_id: 'garden',
+          path: 'garden/other.mp4',
+        }),
+      ],
     )
     expect(items).toHaveLength(2)
     expect(items.find(i => i.event)?.clip).toBeUndefined()
@@ -58,7 +75,11 @@ describe('buildTimeline', () => {
 
   it('lists newest first and drops duplicate events', () => {
     const items = buildTimeline(
-      [event('old', '2026-01-01T09:00:00Z'), event('new', '2026-01-01T11:00:00Z'), event('new', '2026-01-01T11:00:00Z')],
+      [
+        event('old', '2026-01-01T09:00:00Z'),
+        event('new', '2026-01-01T11:00:00Z'),
+        event('new', '2026-01-01T11:00:00Z'),
+      ],
       [],
     )
     expect(items.map(i => i.event?.id)).toEqual(['new', 'old'])
@@ -68,12 +89,15 @@ describe('buildTimeline', () => {
 describe('countToday', () => {
   it('counts only today, and person events as motion too', () => {
     const now = new Date(2026, 0, 2, 12, 0).getTime()
-    const items = buildTimeline([
-      event('d', new Date(2026, 0, 2, 11, 0).toISOString(), { kind: 'ding' }),
-      event('p', new Date(2026, 0, 2, 10, 0).toISOString(), { person_detected: true }),
-      event('m', new Date(2026, 0, 2, 9, 0).toISOString()),
-      event('y', new Date(2026, 0, 1, 23, 0).toISOString()),
-    ], [])
+    const items = buildTimeline(
+      [
+        event('d', new Date(2026, 0, 2, 11, 0).toISOString(), { kind: 'ding' }),
+        event('p', new Date(2026, 0, 2, 10, 0).toISOString(), { person_detected: true }),
+        event('m', new Date(2026, 0, 2, 9, 0).toISOString()),
+        event('y', new Date(2026, 0, 1, 23, 0).toISOString()),
+      ],
+      [],
+    )
     expect(countToday(items, now)).toEqual({ ding: 1, motion: 2, person: 1 })
   })
 })

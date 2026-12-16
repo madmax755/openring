@@ -33,8 +33,8 @@ const isStreamStatus = (value: unknown): value is StreamStatus =>
  * announces its cached snapshots would make week-old images look brand new.
  */
 function snapshotTime(version: number, openedAt: number): number | null {
-  if (version > 1e12 && version < 1e14) return version           // ms
-  if (version > 1e9 && version < 1e11) return version * 1000     // s
+  if (version > 1e12 && version < 1e14) return version // ms
+  if (version > 1e9 && version < 1e11) return version * 1000 // s
   return Date.now() - openedAt > 3_000 ? Date.now() : null
 }
 
@@ -65,7 +65,11 @@ export function useEvents(handlers: EventHandlers = {}) {
 
     function handleMessage(raw: unknown, openedAt: number) {
       let msg: Record<string, unknown>
-      try { msg = JSON.parse(String(raw)) } catch { return }
+      try {
+        msg = JSON.parse(String(raw))
+      } catch {
+        return
+      }
       if (!msg || typeof msg !== 'object') return
 
       if (msg.type === 'history') {
@@ -118,15 +122,18 @@ export function useEvents(handlers: EventHandlers = {}) {
         // element would keep showing what it already has.
         const version = Number.isFinite(parsed) ? parsed : Date.now()
         handlersRef.current.onSnapshot?.(
-          msg.device_id, version, Number.isFinite(parsed) ? snapshotTime(parsed, openedAt) : null)
+          msg.device_id,
+          version,
+          Number.isFinite(parsed) ? snapshotTime(parsed, openedAt) : null,
+        )
       }
     }
 
     // Hidden for long enough that the socket is (to be) closed on purpose.
     // The elapsed-time test covers background tabs whose timer never fired.
     let parkedByTimer = false
-    const parked = () => document.hidden &&
-      (parkedByTimer || (hiddenSince > 0 && Date.now() - hiddenSince >= HIDDEN_CLOSE_MS))
+    const parked = () =>
+      document.hidden && (parkedByTimer || (hiddenSince > 0 && Date.now() - hiddenSince >= HIDDEN_CLOSE_MS))
 
     function connect() {
       clearTimeout(reconnectTimer)
@@ -145,7 +152,7 @@ export function useEvents(handlers: EventHandlers = {}) {
         if (everOpened) handlersRef.current.onReconnect?.()
         everOpened = true
       }
-      socket.onmessage = (e) => handleMessage(e.data, openedAt)
+      socket.onmessage = e => handleMessage(e.data, openedAt)
 
       const ping = setInterval(() => {
         if (socket.readyState === WebSocket.OPEN) socket.send('ping')
@@ -153,7 +160,7 @@ export function useEvents(handlers: EventHandlers = {}) {
 
       socket.onclose = () => {
         clearInterval(ping)
-        if (ws !== socket) return   // replaced by a newer socket; nothing to do
+        if (ws !== socket) return // replaced by a newer socket; nothing to do
         ws = null
         if (closed) return
         setConnected(false)
@@ -177,7 +184,10 @@ export function useEvents(handlers: EventHandlers = {}) {
       clearTimeout(hiddenTimer)
       if (document.hidden) {
         hiddenSince = Date.now()
-        hiddenTimer = setTimeout(() => { parkedByTimer = true; ws?.close() }, HIDDEN_CLOSE_MS)
+        hiddenTimer = setTimeout(() => {
+          parkedByTimer = true
+          ws?.close()
+        }, HIDDEN_CLOSE_MS)
         return
       }
       parkedByTimer = false
@@ -195,12 +205,18 @@ export function useEvents(handlers: EventHandlers = {}) {
         setConnected(false)
         setStreamStatuses({})
       }
-      if (!ws) { retryDelay = RECONNECT_MIN_MS; connect() }
+      if (!ws) {
+        retryDelay = RECONNECT_MIN_MS
+        connect()
+      }
     }
 
     // Back on the network: do not sit out the rest of a 30 s back-off.
     function onOnline() {
-      if (!ws && !document.hidden) { retryDelay = RECONNECT_MIN_MS; connect() }
+      if (!ws && !document.hidden) {
+        retryDelay = RECONNECT_MIN_MS
+        connect()
+      }
     }
 
     connect()

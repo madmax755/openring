@@ -49,7 +49,8 @@ export function micAvailability(): TalkProblem | null {
 }
 
 export const PROBLEM_TEXT: Record<TalkProblem, string> = {
-  insecure: 'Talking needs a secure connection. Open openring over HTTPS (for example through tailscale serve) to use the microphone.',
+  insecure:
+    'Talking needs a secure connection. Open openring over HTTPS (for example through tailscale serve) to use the microphone.',
   unsupported: 'This browser cannot send microphone audio.',
   denied: 'Microphone access was blocked. Allow it for this site in the browser settings, then try again.',
   'no-mic': 'No microphone was found on this device.',
@@ -86,9 +87,17 @@ export function useTalk(stream: string) {
     starting.current = null
     if (s) {
       s.timers.forEach(clearTimeout)
-      s.track.stop()               // the browser's mic indicator goes off
-      try { s.pc.close() } catch { /* already closed */ }
-      try { s.ws.close() } catch { /* already closed */ }
+      s.track.stop() // the browser's mic indicator goes off
+      try {
+        s.pc.close()
+      } catch {
+        /* already closed */
+      }
+      try {
+        s.ws.close()
+      } catch {
+        /* already closed */
+      }
     }
     if (!mounted.current) return
     setTransmitting(false)
@@ -96,13 +105,16 @@ export function useTalk(stream: string) {
     if (reason) setNotice(reason)
   }, [])
 
-  const fail = useCallback((kind: TalkProblem, message?: string) => {
-    end()
-    if (!mounted.current) return
-    setProblem(kind)
-    setDetail(message ?? null)
-    setPhase('error')
-  }, [end])
+  const fail = useCallback(
+    (kind: TalkProblem, message?: string) => {
+      end()
+      if (!mounted.current) return
+      setProblem(kind)
+      setDetail(message ?? null)
+      setPhase('error')
+    },
+    [end],
+  )
 
   const applyTransmit = useCallback(() => {
     const s = session.current
@@ -113,9 +125,15 @@ export function useTalk(stream: string) {
 
   const open = useCallback(async (): Promise<Session | null> => {
     const unavailable = micAvailability()
-    if (unavailable) { fail(unavailable); return null }
+    if (unavailable) {
+      fail(unavailable)
+      return null
+    }
 
-    setPhase('starting'); setProblem(null); setDetail(null); setNotice(null)
+    setPhase('starting')
+    setProblem(null)
+    setDetail(null)
+    setNotice(null)
     let media: MediaStream
     try {
       media = await navigator.mediaDevices.getUserMedia({
@@ -125,17 +143,28 @@ export function useTalk(stream: string) {
       })
     } catch (e) {
       const name = e instanceof DOMException ? e.name : ''
-      fail(name === 'NotAllowedError' || name === 'SecurityError' ? 'denied'
-        : name === 'NotFoundError' || name === 'OverconstrainedError' ? 'no-mic' : 'failed',
-        e instanceof Error ? e.message : undefined)
+      fail(
+        name === 'NotAllowedError' || name === 'SecurityError'
+          ? 'denied'
+          : name === 'NotFoundError' || name === 'OverconstrainedError'
+            ? 'no-mic'
+            : 'failed',
+        e instanceof Error ? e.message : undefined,
+      )
       return null
     }
     const track = media.getAudioTracks()[0]
-    if (!track) { fail('no-mic'); return null }
+    if (!track) {
+      fail('no-mic')
+      return null
+    }
     // Muted until the button is held: the session is opened by the first
     // press, but nothing is sent between presses.
     track.enabled = false
-    if (!mounted.current || !starting.current) { track.stop(); return null }
+    if (!mounted.current || !starting.current) {
+      track.stop()
+      return null
+    }
 
     const pc = new RTCPeerConnection(PC_CONFIG)
     pc.addTransceiver(track, { direction: 'sendonly' })
@@ -174,12 +203,19 @@ export function useTalk(stream: string) {
     ws.addEventListener('message', ev => {
       if (session.current !== s || typeof ev.data !== 'string') return
       let msg: { type?: string; value?: string }
-      try { msg = JSON.parse(ev.data) } catch { return }
+      try {
+        msg = JSON.parse(ev.data)
+      } catch {
+        return
+      }
       if (msg.type === 'webrtc/answer' && msg.value) {
         pc.setRemoteDescription({ type: 'answer', sdp: msg.value }).catch(e =>
-          fail('failed', e instanceof Error ? e.message : undefined))
+          fail('failed', e instanceof Error ? e.message : undefined),
+        )
       } else if (msg.type === 'webrtc/candidate' && msg.value) {
-        pc.addIceCandidate({ candidate: msg.value, sdpMid: '0' }).catch(() => { /* ignore one bad candidate */ })
+        pc.addIceCandidate({ candidate: msg.value, sdpMid: '0' }).catch(() => {
+          /* ignore one bad candidate */
+        })
       } else if (msg.type === 'error') {
         fail('failed', msg.value)
       }
@@ -190,14 +226,18 @@ export function useTalk(stream: string) {
         fail('failed', 'The talk connection was closed.')
       }
     })
-    s.timers.push(setTimeout(() => {
-      if (session.current === s && pc.connectionState !== 'connected') {
-        fail('failed', 'The doorbell did not answer in time.')
-      }
-    }, TALK_CONNECT_TIMEOUT_MS))
-    s.timers.push(setTimeout(() => {
-      if (session.current === s) end('Talk ended after 4 minutes. Press again to keep talking.')
-    }, TALK_MAX_SESSION_MS))
+    s.timers.push(
+      setTimeout(() => {
+        if (session.current === s && pc.connectionState !== 'connected') {
+          fail('failed', 'The doorbell did not answer in time.')
+        }
+      }, TALK_CONNECT_TIMEOUT_MS),
+    )
+    s.timers.push(
+      setTimeout(() => {
+        if (session.current === s) end('Talk ended after 4 minutes. Press again to keep talking.')
+      }, TALK_MAX_SESSION_MS),
+    )
     return s
   }, [stream, fail, end, applyTransmit])
 
@@ -208,7 +248,11 @@ export function useTalk(stream: string) {
 
   /** Start transmitting, opening the session first if needed. */
   const press = useCallback(() => {
-    if (micAvailability()) { setProblem(micAvailability()); setPhase('error'); return }
+    if (micAvailability()) {
+      setProblem(micAvailability())
+      setPhase('error')
+      return
+    }
     clearTimeout(idleTimer.current)
     wantTransmit.current = true
     clearTimeout(transmitTimer.current)
@@ -218,11 +262,16 @@ export function useTalk(stream: string) {
       setNotice('Microphone released after a minute. Press again to keep talking.')
       scheduleIdleClose()
     }, TALK_MAX_TRANSMIT_MS)
-    if (session.current) { applyTransmit(); return }
+    if (session.current) {
+      applyTransmit()
+      return
+    }
     if (!starting.current) {
       const pending = open()
       starting.current = pending
-      pending.then(s => { if (s && starting.current === pending) applyTransmit() })
+      pending.then(s => {
+        if (s && starting.current === pending) applyTransmit()
+      })
     }
   }, [open, applyTransmit, scheduleIdleClose])
 

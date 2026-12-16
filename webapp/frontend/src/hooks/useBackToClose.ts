@@ -54,7 +54,7 @@ function install() {
   // Reloaded with an overlay open: nothing is open now, so this entry is
   // plain page again rather than one that a Back press would spend on nothing.
   if (depthOf(history.state) > 0) history.replaceState({ ...history.state, [KEY]: 0 }, '')
-  window.addEventListener('popstate', (event) => {
+  window.addEventListener('popstate', event => {
     if (ownBacks > 0) {
       ownBacks--
       if (ownBacks === 0) flush()
@@ -89,10 +89,13 @@ function open(close: () => void): Entry {
 /** Closed from the page itself (not by Back): take its history entry off again. */
 function release(entry: Entry) {
   const index = stack.indexOf(entry)
-  if (index < 0) return            // already closed by Back
+  if (index < 0) return // already closed by Back
   stack.splice(index, 1)
   const queued = waiting.indexOf(entry)
-  if (queued >= 0) { waiting.splice(queued, 1); return }   // never pushed
+  if (queued >= 0) {
+    waiting.splice(queued, 1)
+    return
+  } // never pushed
   // Only the entry on top can be stepped back over. One further down (the
   // overlay under another closed first) stays; Back skips it later.
   if (depthOf(history.state) === entry.depth) {

@@ -11,5 +11,5 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
     <App />
     <UpdatePrompt />
-  </React.StrictMode>
+  </React.StrictMode>,
 )

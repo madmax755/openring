@@ -1,11 +1,21 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Bell, Download, Footprints, Image as ImageIcon, Loader2, PersonStanding, Play, RefreshCw, Trash2, Video, X } from 'lucide-react'
+import {
+  Bell,
+  Download,
+  Footprints,
+  Image as ImageIcon,
+  Loader2,
+  PersonStanding,
+  Play,
+  RefreshCw,
+  Trash2,
+  Video,
+  X,
+} from 'lucide-react'
 import { Button, buttonVariants } from '@/components/ui/button'
 import { api, ApiError, errorMessage } from '@/lib/api'
 import { cameraName } from '@/lib/cameras'
-import {
-  formatAbsoluteTime, formatClockTime, formatDayLabel, useDocumentVisible, useNow,
-} from '@/lib/time'
+import { formatAbsoluteTime, formatClockTime, formatDayLabel, useDocumentVisible, useNow } from '@/lib/time'
 import { buildTimeline, clipSeconds, countToday, type ActivityKind, type TimelineItem } from '@/lib/timeline'
 import { cn } from '@/lib/utils'
 import type { Camera, Clip, RingEvent } from '@/types'
@@ -36,16 +46,16 @@ const STALE_AFTER_MS = 60_000
 type KindFilter = 'all' | ActivityKind
 
 const KIND_FILTERS: { key: KindFilter; label: string }[] = [
-  { key: 'all',    label: 'All' },
-  { key: 'ding',   label: 'Rings' },
+  { key: 'all', label: 'All' },
+  { key: 'ding', label: 'Rings' },
   { key: 'motion', label: 'Motion' },
   { key: 'person', label: 'People' },
 ]
 
 const KIND_META: Record<ActivityKind, { title: string; icon: typeof Bell; tint: string }> = {
-  ding:   { title: 'Doorbell rang',   icon: Bell,           tint: 'bg-primary/10 text-primary' },
+  ding: { title: 'Doorbell rang', icon: Bell, tint: 'bg-primary/10 text-primary' },
   person: { title: 'Person detected', icon: PersonStanding, tint: 'bg-person/10 text-person' },
-  motion: { title: 'Motion detected', icon: Footprints,     tint: 'bg-motion/10 text-motion' },
+  motion: { title: 'Motion detected', icon: Footprints, tint: 'bg-motion/10 text-motion' },
 }
 
 function formatBytes(bytes: number): string {
@@ -70,7 +80,13 @@ function signatureOf(clips: Clip[]): string {
   return `${clips.length}:${clips[0]?.path ?? ''}:${bytes}`
 }
 
-export default function Timeline({ events, cameras, lastEventAt, stickyClass = 'top-0', focusEvent = null }: Props) {
+export default function Timeline({
+  events,
+  cameras,
+  lastEventAt,
+  stickyClass = 'top-0',
+  focusEvent = null,
+}: Props) {
   // null until the first load has finished (successfully or not).
   const [clips, setClips] = useState<Clip[] | null>(null)
   const [busy, setBusy] = useState(true)
@@ -114,7 +130,9 @@ export default function Timeline({ events, cameras, lastEventAt, stickyClass = '
     }
   }, [])
 
-  useEffect(() => { load() }, [load])
+  useEffect(() => {
+    load()
+  }, [load])
 
   // New clips appear by themselves: follow each event with a few re-reads.
   useEffect(() => {
@@ -138,7 +156,10 @@ export default function Timeline({ events, cameras, lastEventAt, stickyClass = '
         const sig = await load()
         if (cancelled) return
         if (sig !== null) {
-          if (sig !== previous) { changed = true; previous = sig }
+          if (sig !== previous) {
+            changed = true
+            previous = sig
+          }
           // The clip showed up (or grew) and has now stopped changing: done.
           else if (changed) return
         }
@@ -146,7 +167,10 @@ export default function Timeline({ events, cameras, lastEventAt, stickyClass = '
       schedule()
     }
     schedule()
-    return () => { cancelled = true; clearTimeout(timer) }
+    return () => {
+      cancelled = true
+      clearTimeout(timer)
+    }
   }, [lastEventAt, load])
 
   // Back from the background with a list that may have aged meanwhile.
@@ -158,14 +182,16 @@ export default function Timeline({ events, cameras, lastEventAt, stickyClass = '
     if (!window.confirm(`Delete this recording (${clip.filename})? This cannot be undone.`)) return
     setDeleting(clip.path)
     setActionError(null)
-    const remove = () => setClips(prev => {
-      const next = prev?.filter(c => c.path !== clip.path) ?? null
-      if (next) signature.current = signatureOf(next)
-      return next
-    })
+    const remove = () =>
+      setClips(prev => {
+        const next = prev?.filter(c => c.path !== clip.path) ?? null
+        if (next) signature.current = signatureOf(next)
+        return next
+      })
     try {
       await api.delete(
-        `/api/recordings/${encodeURIComponent(clip.device_id)}/${encodeURIComponent(clip.filename)}`)
+        `/api/recordings/${encodeURIComponent(clip.device_id)}/${encodeURIComponent(clip.filename)}`,
+      )
       remove()
       setOpenKey(key => (key === `c:${clip.path}` ? null : key))
     } catch (err) {
@@ -210,13 +236,17 @@ export default function Timeline({ events, cameras, lastEventAt, stickyClass = '
   const activeCamera = deviceIds.includes(cameraFilter) ? cameraFilter : 'all'
 
   const filtered = useMemo(
-    () => items.filter(i =>
-      (activeCamera === 'all' || i.device_id === activeCamera) &&
-      (kindFilter === 'all'
-        || i.kind === kindFilter
-        // "Motion" includes people: a person is motion with a label on it.
-        || (kindFilter === 'motion' && i.kind === 'person'))),
-    [items, activeCamera, kindFilter])
+    () =>
+      items.filter(
+        i =>
+          (activeCamera === 'all' || i.device_id === activeCamera) &&
+          (kindFilter === 'all' ||
+            i.kind === kindFilter ||
+            // "Motion" includes people: a person is motion with a label on it.
+            (kindFilter === 'motion' && i.kind === 'person')),
+      ),
+    [items, activeCamera, kindFilter],
+  )
 
   // Only the visible slice is grouped — and only it is ever turned into DOM.
   const days = useMemo(() => {
@@ -238,9 +268,19 @@ export default function Timeline({ events, cameras, lastEventAt, stickyClass = '
     <div>
       {/* Today at a glance */}
       <div className="grid grid-cols-3 gap-2">
-        <Stat label={today.ding === 1 ? 'Ring' : 'Rings'} value={today.ding} tint="text-primary" icon={Bell} />
+        <Stat
+          label={today.ding === 1 ? 'Ring' : 'Rings'}
+          value={today.ding}
+          tint="text-primary"
+          icon={Bell}
+        />
         <Stat label="Motion" value={today.motion} tint="text-motion" icon={Footprints} />
-        <Stat label={today.person === 1 ? 'Person' : 'People'} value={today.person} tint="text-person" icon={PersonStanding} />
+        <Stat
+          label={today.person === 1 ? 'Person' : 'People'}
+          value={today.person}
+          tint="text-person"
+          icon={PersonStanding}
+        />
       </div>
       <p className="sr-only">
         Today: {today.ding} rings, {today.motion} motion, {today.person} people.
@@ -248,50 +288,69 @@ export default function Timeline({ events, cameras, lastEventAt, stickyClass = '
 
       {/* Filters */}
       <div className="mt-4 flex flex-wrap items-center gap-2">
-        <div role="group" aria-label="Filter by type"
-          className="flex min-w-0 flex-1 rounded-xl bg-muted p-1">
+        <div role="group" aria-label="Filter by type" className="flex min-w-0 flex-1 rounded-xl bg-muted p-1">
           {KIND_FILTERS.map(f => (
             <button
               key={f.key}
               type="button"
               aria-pressed={kindFilter === f.key}
-              onClick={() => { setKindFilter(f.key); setLimit(PAGE_SIZE) }}
+              onClick={() => {
+                setKindFilter(f.key)
+                setLimit(PAGE_SIZE)
+              }}
               className={cn(
-                'relative h-9 min-w-0 flex-1 rounded-lg px-2 text-[13px] after:absolute after:-inset-y-1 after:inset-x-0 after:content-[\'\'] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                "relative h-9 min-w-0 flex-1 rounded-lg px-2 text-[13px] after:absolute after:-inset-y-1 after:inset-x-0 after:content-[''] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                 kindFilter === f.key
                   ? 'bg-card text-foreground shadow-card'
-                  : 'text-muted-foreground hover:text-foreground')}
+                  : 'text-muted-foreground hover:text-foreground',
+              )}
             >
               {f.label}
             </button>
           ))}
         </div>
-        <Button size="icon" variant="ghost" className="h-11 w-11 shrink-0 rounded-xl"
-          title="Reload recordings" aria-label="Reload recordings"
-          disabled={busy} onClick={() => load()}>
+        <Button
+          size="icon"
+          variant="ghost"
+          className="h-11 w-11 shrink-0 rounded-xl"
+          title="Reload recordings"
+          aria-label="Reload recordings"
+          disabled={busy}
+          onClick={() => load()}
+        >
           <RefreshCw className={`h-4 w-4 ${busy ? 'animate-spin' : ''}`} />
         </Button>
         {deviceIds.length > 1 && (
           <select
             aria-label="Filter by camera"
             value={activeCamera}
-            onChange={e => { setCameraFilter(e.target.value); setLimit(PAGE_SIZE) }}
+            onChange={e => {
+              setCameraFilter(e.target.value)
+              setLimit(PAGE_SIZE)
+            }}
             className="h-11 w-full rounded-xl border border-input bg-card px-3 text-base text-foreground sm:text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             <option value="all">All cameras</option>
             {deviceIds.map(id => (
-              <option key={id} value={id}>{cameraName(cameras, id)}</option>
+              <option key={id} value={id}>
+                {cameraName(cameras, id)}
+              </option>
             ))}
           </select>
         )}
       </div>
 
       {(loadError || actionError) && (
-        <div role="alert"
-          className="mt-3 flex items-start justify-between gap-3 rounded-xl bg-destructive/10 px-4 py-3 text-sm text-destructive">
+        <div
+          role="alert"
+          className="mt-3 flex items-start justify-between gap-3 rounded-xl bg-destructive/10 px-4 py-3 text-sm text-destructive"
+        >
           <span>{actionError ?? loadError}</span>
-          <button type="button" className="-my-3 min-h-[44px] shrink-0 px-1 font-medium underline underline-offset-2"
-            onClick={() => (actionError ? setActionError(null) : load())}>
+          <button
+            type="button"
+            className="-my-3 min-h-[44px] shrink-0 px-1 font-medium underline underline-offset-2"
+            onClick={() => (actionError ? setActionError(null) : load())}
+          >
             {actionError ? 'Dismiss' : 'Retry'}
           </button>
         </div>
@@ -317,9 +376,12 @@ export default function Timeline({ events, cameras, lastEventAt, stickyClass = '
         <>
           {days.map(day => (
             <section key={day.label} aria-label={day.label} className="mt-4">
-              <h3 className={cn(
-                'sticky z-10 -mx-1 bg-background/90 px-1 py-2 text-xs font-semibold uppercase tracking-[0.08em] text-muted-foreground backdrop-blur',
-                stickyClass)}>
+              <h3
+                className={cn(
+                  'sticky z-10 -mx-1 bg-background/90 px-1 py-2 text-xs font-semibold uppercase tracking-[0.08em] text-muted-foreground backdrop-blur',
+                  stickyClass,
+                )}
+              >
                 {day.label}
               </h3>
               <ul className="space-y-2">
@@ -339,14 +401,20 @@ export default function Timeline({ events, cameras, lastEventAt, stickyClass = '
           ))}
 
           {remaining > 0 && (
-            <Button variant="outline" className="mt-4 h-11 w-full rounded-xl"
-              onClick={() => setLimit(n => n + PAGE_SIZE)}>
+            <Button
+              variant="outline"
+              className="mt-4 h-11 w-full rounded-xl"
+              onClick={() => setLimit(n => n + PAGE_SIZE)}
+            >
               Show {Math.min(PAGE_SIZE, remaining)} more
               <span className="text-muted-foreground">· {remaining} older</span>
             </Button>
           )}
           {clips === null && (
-            <p className="mt-3 flex items-center justify-center gap-2 text-xs text-muted-foreground" role="status">
+            <p
+              className="mt-3 flex items-center justify-center gap-2 text-xs text-muted-foreground"
+              role="status"
+            >
               <Loader2 className="h-3.5 w-3.5 animate-spin" /> Loading recordings…
             </p>
           )}
@@ -356,8 +424,16 @@ export default function Timeline({ events, cameras, lastEventAt, stickyClass = '
   )
 }
 
-function Stat({ label, value, tint, icon: Icon }: {
-  label: string; value: number; tint: string; icon: typeof Bell
+function Stat({
+  label,
+  value,
+  tint,
+  icon: Icon,
+}: {
+  label: string
+  value: number
+  tint: string
+  icon: typeof Bell
 }) {
   return (
     <div className="rounded-2xl border bg-card px-3 py-3 shadow-card">
@@ -373,7 +449,14 @@ function Stat({ label, value, tint, icon: Icon }: {
 
 const thumbnailUrl = (event: RingEvent) => `/api/events/${encodeURIComponent(event.id)}/thumbnail`
 
-const TimelineRow = memo(function TimelineRow({ item, name, open, deleting, onToggle, onDelete }: {
+const TimelineRow = memo(function TimelineRow({
+  item,
+  name,
+  open,
+  deleting,
+  onToggle,
+  onDelete,
+}: {
   item: TimelineItem
   name: string | null
   open: boolean
@@ -393,15 +476,30 @@ const TimelineRow = memo(function TimelineRow({ item, name, open, deleting, onTo
   const time = formatClockTime(item.time)
 
   return (
-    <li data-key={item.key}
-      className="scroll-mt-[calc(6rem+var(--safe-top))] rounded-2xl border bg-card p-3 shadow-card animate-fade-in">
+    <li
+      data-key={item.key}
+      className="scroll-mt-[calc(6rem+var(--safe-top))] rounded-2xl border bg-card p-3 shadow-card animate-fade-in"
+    >
       <div className="flex items-center gap-3">
         {thumb ? (
-          <button type="button" onClick={onToggle} tabIndex={-1} aria-hidden
-            className="relative h-12 w-[4.5rem] shrink-0 overflow-hidden rounded-xl bg-muted">
-            <img src={thumb} alt="" loading="lazy" decoding="async" onError={() => setThumbFailed(true)}
-              className="h-full w-full object-cover" />
-            <span className={`absolute bottom-1 left-1 flex h-5 w-5 items-center justify-center rounded-md bg-card/90 ${meta.tint.split(' ').find(c => c.startsWith('text-'))}`}>
+          <button
+            type="button"
+            onClick={onToggle}
+            tabIndex={-1}
+            aria-hidden
+            className="relative h-12 w-[4.5rem] shrink-0 overflow-hidden rounded-xl bg-muted"
+          >
+            <img
+              src={thumb}
+              alt=""
+              loading="lazy"
+              decoding="async"
+              onError={() => setThumbFailed(true)}
+              className="h-full w-full object-cover"
+            />
+            <span
+              className={`absolute bottom-1 left-1 flex h-5 w-5 items-center justify-center rounded-md bg-card/90 ${meta.tint.split(' ').find(c => c.startsWith('text-'))}`}
+            >
               <Icon className="h-3 w-3" />
             </span>
           </button>
@@ -413,8 +511,11 @@ const TimelineRow = memo(function TimelineRow({ item, name, open, deleting, onTo
         <div className="min-w-0 flex-1">
           <p className="truncate text-[15px] font-medium leading-tight">{meta.title}</p>
           <p className="mt-0.5 truncate text-[13px] text-muted-foreground">
-            <time dateTime={new Date(item.time).toISOString()} title={formatAbsoluteTime(item.time)}
-              className="tabular-nums">
+            <time
+              dateTime={new Date(item.time).toISOString()}
+              title={formatAbsoluteTime(item.time)}
+              className="tabular-nums"
+            >
               {time}
             </time>
             {name && <> · {name}</>}
@@ -422,12 +523,23 @@ const TimelineRow = memo(function TimelineRow({ item, name, open, deleting, onTo
           </p>
         </div>
         {openable && (
-          <Button variant={open ? 'secondary' : 'soft'} className="h-11 shrink-0 rounded-full px-3.5"
+          <Button
+            variant={open ? 'secondary' : 'soft'}
+            className="h-11 shrink-0 rounded-full px-3.5"
             aria-expanded={open}
             aria-label={open ? 'Close' : clip ? `Play clip from ${time}` : `Show picture from ${time}`}
-            onClick={() => { setFailed(false); onToggle() }}>
-            {open ? <X className="h-4 w-4" />
-              : clip ? <Play className="h-3.5 w-3.5 fill-current" /> : <ImageIcon className="h-4 w-4" />}
+            onClick={() => {
+              setFailed(false)
+              onToggle()
+            }}
+          >
+            {open ? (
+              <X className="h-4 w-4" />
+            ) : clip ? (
+              <Play className="h-3.5 w-3.5 fill-current" />
+            ) : (
+              <ImageIcon className="h-4 w-4" />
+            )}
             <span className="tabular-nums">
               {open ? 'Close' : clip ? (seconds != null ? formatDuration(seconds) : 'Play') : 'View'}
             </span>
@@ -438,11 +550,18 @@ const TimelineRow = memo(function TimelineRow({ item, name, open, deleting, onTo
       {open && openable && (
         <div className="mt-3 animate-fade-in">
           {!clip ? (
-            <img src={thumb!} alt={`${meta.title} at ${time}`}
-              className="max-h-[70vh] w-full rounded-xl bg-black object-contain" />
+            <img
+              src={thumb!}
+              alt={`${meta.title} at ${time}`}
+              className="max-h-[70vh] w-full rounded-xl bg-black object-contain"
+            />
           ) : failed ? (
-            <p className="rounded-xl bg-muted px-4 py-6 text-center text-sm text-muted-foreground" role="alert">
-              This clip cannot be played. If it is brand new it may still be recording — try again in a minute.
+            <p
+              className="rounded-xl bg-muted px-4 py-6 text-center text-sm text-muted-foreground"
+              role="alert"
+            >
+              This clip cannot be played. If it is brand new it may still be recording — try again in a
+              minute.
             </p>
           ) : (
             <video
@@ -461,15 +580,24 @@ const TimelineRow = memo(function TimelineRow({ item, name, open, deleting, onTo
               <span className="flex-1 truncate pl-1 text-xs text-muted-foreground tabular-nums">
                 {formatAbsoluteTime(item.time)} · {formatBytes(clip.size)}
               </span>
-              <a href={clipUrl(clip)} download={clip.filename}
+              <a
+                href={clipUrl(clip)}
+                download={clip.filename}
                 className={cn(buttonVariants({ variant: 'ghost', size: 'icon' }), 'h-11 w-11 rounded-full')}
-                title="Download" aria-label={`Download ${clip.filename}`}>
+                title="Download"
+                aria-label={`Download ${clip.filename}`}
+              >
                 <Download className="h-4 w-4" />
               </a>
-              <Button size="icon" variant="ghost"
+              <Button
+                size="icon"
+                variant="ghost"
                 className="h-11 w-11 rounded-full text-destructive hover:bg-destructive/10 hover:text-destructive"
-                title="Delete recording" aria-label={`Delete ${clip.filename}`}
-                disabled={deleting} onClick={() => onDelete(clip)}>
+                title="Delete recording"
+                aria-label={`Delete ${clip.filename}`}
+                disabled={deleting}
+                onClick={() => onDelete(clip)}
+              >
                 {deleting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Trash2 className="h-4 w-4" />}
               </Button>
             </div>

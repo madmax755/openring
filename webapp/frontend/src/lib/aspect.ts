@@ -26,7 +26,9 @@ export function reportAspect(key: string | null | undefined, width: number, heig
 
 function subscribe(notify: () => void) {
   listeners.add(notify)
-  return () => { listeners.delete(notify) }
+  return () => {
+    listeners.delete(notify)
+  }
 }
 
 export function useAspect(key: string | null | undefined): number {

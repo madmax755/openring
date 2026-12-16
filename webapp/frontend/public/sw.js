@@ -21,34 +21,37 @@ const NEVER_CACHE = ['/api/', '/ws/', '/stream/', '/recordings/', '/proxy/', '/p
 
 // ── Lifecycle ────────────────────────────────────────────────────────────────
 
-self.addEventListener('install', (event) => {
-  event.waitUntil((async () => {
-    const cache = await caches.open(SHELL_CACHE)
-    // One by one: a single missing file must not cost the whole offline shell.
-    await Promise.all(PRECACHE.map(url =>
-      cache.add(new Request(url, { cache: 'reload' })).catch(() => {})))
-  })())
+self.addEventListener('install', event => {
+  event.waitUntil(
+    (async () => {
+      const cache = await caches.open(SHELL_CACHE)
+      // One by one: a single missing file must not cost the whole offline shell.
+      await Promise.all(PRECACHE.map(url => cache.add(new Request(url, { cache: 'reload' })).catch(() => {})))
+    })(),
+  )
   // No skipWaiting() here: a new version waits until the page agrees (the
   // "Update available" toast), so a page never runs against assets of a
   // different build. The very first install has nothing to wait for.
 })
 
-self.addEventListener('activate', (event) => {
-  event.waitUntil((async () => {
-    for (const name of await caches.keys()) {
-      if (name.startsWith('ring-off-shell-') && name !== SHELL_CACHE) await caches.delete(name)
-    }
-    await self.clients.claim()
-  })())
+self.addEventListener('activate', event => {
+  event.waitUntil(
+    (async () => {
+      for (const name of await caches.keys()) {
+        if (name.startsWith('ring-off-shell-') && name !== SHELL_CACHE) await caches.delete(name)
+      }
+      await self.clients.claim()
+    })(),
+  )
 })
 
-self.addEventListener('message', (event) => {
+self.addEventListener('message', event => {
   if (event.data && event.data.type === 'SKIP_WAITING') self.skipWaiting()
 })
 
 // ── Offline shell ────────────────────────────────────────────────────────────
 
-self.addEventListener('fetch', (event) => {
+self.addEventListener('fetch', event => {
   const request = event.request
   if (request.method !== 'GET') return
   const url = new URL(request.url)
@@ -120,21 +123,25 @@ function offlinePage() {
 
 // ── Push ─────────────────────────────────────────────────────────────────────
 
-const absolute = (url) => {
+const absolute = url => {
   if (!url) return undefined
-  try { return new URL(url, self.location.origin).href } catch { return undefined }
+  try {
+    return new URL(url, self.location.origin).href
+  } catch {
+    return undefined
+  }
 }
 
 /**
  * Where a tap may go: only this app. A payload is the server's, but it still
  * must not be able to send the phone to another site.
  */
-const sameOrigin = (url) => {
+const sameOrigin = url => {
   const href = absolute(url)
   return href && new URL(href).origin === self.location.origin ? href : absolute('/')
 }
 
-self.addEventListener('push', (event) => {
+self.addEventListener('push', event => {
   let payload = {}
   try {
     payload = event.data ? event.data.json() : {}
@@ -181,7 +188,7 @@ async function showFromPayload(p) {
   return self.registration.showNotification(p.title || 'openring', options)
 }
 
-self.addEventListener('notificationclick', (event) => {
+self.addEventListener('notificationclick', event => {
   event.notification.close()
   event.waitUntil(openFromNotification(event.notification, event.action))
 })
@@ -198,7 +205,11 @@ async function openFromNotification(notification, action) {
   const existing = windows.find(c => new URL(c.url).origin === self.location.origin)
   if (existing) {
     // focus() needs the user's tap; outside a click it throws — navigate anyway.
-    try { await existing.focus() } catch { /* not allowed here */ }
+    try {
+      await existing.focus()
+    } catch {
+      /* not allowed here */
+    }
     try {
       // Same page, new hash: the app's hashchange handler takes it from here.
       return await existing.navigate(target)
@@ -212,40 +223,47 @@ async function openFromNotification(notification, action) {
 }
 
 // The push service rotated the subscription: subscribe again and tell the server.
-self.addEventListener('pushsubscriptionchange', (event) => {
-  event.waitUntil((async () => {
-    let key = event.oldSubscription && event.oldSubscription.options
-      && event.oldSubscription.options.applicationServerKey
-    if (!key) {
-      const res = await fetch('/api/push/key', { credentials: 'same-origin' })
-      if (!res.ok) return
-      key = base64UrlToBytes((await res.json()).public_key)
-    }
-    const subscription = event.newSubscription
-      || await self.registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key })
-    let deviceName = 'openring device'
-    try {
-      const saved = await (await caches.open(META_CACHE)).match(META_DEVICE)
-      if (saved) deviceName = (await saved.json()).device_name || deviceName
-    } catch { /* keep the default */ }
-    await fetch('/api/push/subscribe', {
-      method: 'POST',
-      credentials: 'same-origin',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ subscription: subscription.toJSON(), device_name: deviceName }),
-    })
-    if (event.oldSubscription) {
-      await fetch('/api/push/unsubscribe', {
+self.addEventListener('pushsubscriptionchange', event => {
+  event.waitUntil(
+    (async () => {
+      let key =
+        event.oldSubscription &&
+        event.oldSubscription.options &&
+        event.oldSubscription.options.applicationServerKey
+      if (!key) {
+        const res = await fetch('/api/push/key', { credentials: 'same-origin' })
+        if (!res.ok) return
+        key = base64UrlToBytes((await res.json()).public_key)
+      }
+      const subscription =
+        event.newSubscription ||
+        (await self.registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key }))
+      let deviceName = 'openring device'
+      try {
+        const saved = await (await caches.open(META_CACHE)).match(META_DEVICE)
+        if (saved) deviceName = (await saved.json()).device_name || deviceName
+      } catch {
+        /* keep the default */
+      }
+      await fetch('/api/push/subscribe', {
         method: 'POST',
         credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ endpoint: event.oldSubscription.endpoint }),
-      }).catch(() => {})
-    }
-  })())
+        body: JSON.stringify({ subscription: subscription.toJSON(), device_name: deviceName }),
+      })
+      if (event.oldSubscription) {
+        await fetch('/api/push/unsubscribe', {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ endpoint: event.oldSubscription.endpoint }),
+        }).catch(() => {})
+      }
+    })(),
+  )
 })
 
 function base64UrlToBytes(value) {
-  const base64 = (value + '='.repeat((4 - value.length % 4) % 4)).replace(/-/g, '+').replace(/_/g, '/')
+  const base64 = (value + '='.repeat((4 - (value.length % 4)) % 4)).replace(/-/g, '+').replace(/_/g, '/')
   return Uint8Array.from(atob(base64), c => c.charCodeAt(0))
 }

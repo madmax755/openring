@@ -20,12 +20,13 @@ export function mergeCameras(previous: Camera[], next: Camera[]): Camera[] {
   const byId = new Map(previous.map(c => [c.id, c]))
   const merged = next.map(cam => {
     const old = byId.get(cam.id)
-    const same = old
-      && old.name === cam.name
-      && old.stream === cam.stream
-      && (old.device_id ?? null) === (cam.device_id ?? null)
-      && Boolean(old.has_snapshot) === Boolean(cam.has_snapshot)
-      && (old.snapshot_version ?? null) === (cam.snapshot_version ?? null)
+    const same =
+      old &&
+      old.name === cam.name &&
+      old.stream === cam.stream &&
+      (old.device_id ?? null) === (cam.device_id ?? null) &&
+      Boolean(old.has_snapshot) === Boolean(cam.has_snapshot) &&
+      (old.snapshot_version ?? null) === (cam.snapshot_version ?? null)
     return same ? old : cam
   })
   const unchanged = merged.length === previous.length && merged.every((c, i) => c === previous[i])

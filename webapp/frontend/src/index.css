@@ -113,7 +113,9 @@
     --safe-left: env(safe-area-inset-left, 0px);
     --safe-right: env(safe-area-inset-right, 0px);
   }
-  * { border-color: hsl(var(--border)); }
+  * {
+    border-color: hsl(var(--border));
+  }
   html {
     -webkit-text-size-adjust: 100%;
     -webkit-tap-highlight-color: transparent;
@@ -124,8 +126,17 @@
      bounce of the whole page, no browser pull-to-refresh tugging at the
      timeline, no text selection callouts on long-presses of buttons. */
   @media (display-mode: standalone) {
-    html, body { overscroll-behavior-y: none; }
-    button, nav, header { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+    html,
+    body {
+      overscroll-behavior-y: none;
+    }
+    button,
+    nav,
+    header {
+      -webkit-user-select: none;
+      user-select: none;
+      -webkit-touch-callout: none;
+    }
   }
   body {
     background-color: hsl(var(--background));
@@ -133,22 +144,39 @@
     /* No web font: the system UI face is already on the device, costs no
        request and renders at once — which matters more on a Pi than a brand
        typeface would. */
-    font-family: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
-    font-feature-settings: "rlig" 1, "calt" 1;
+    font-family:
+      ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+    font-feature-settings:
+      'rlig' 1,
+      'calt' 1;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     text-rendering: optimizeLegibility;
   }
-  ::selection { background: hsl(var(--primary) / 0.3); }
-  ::-webkit-scrollbar { width: 8px; height: 8px; }
-  ::-webkit-scrollbar-track { background: transparent; }
-  ::-webkit-scrollbar-thumb { background: hsl(var(--border)); border-radius: 4px; border: 2px solid transparent; background-clip: padding-box; }
+  ::selection {
+    background: hsl(var(--primary) / 0.3);
+  }
+  ::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: hsl(var(--border));
+    border-radius: 4px;
+    border: 2px solid transparent;
+    background-clip: padding-box;
+  }
 }
 
 /* Motion is decoration here; nothing depends on it. Spinners keep turning —
    a frozen spinner reads as a hang. */
 @media (prefers-reduced-motion: reduce) {
-  *, ::before, ::after {
+  *,
+  ::before,
+  ::after {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;

@@ -1,0 +1,114 @@
+# Development workspace for the Python services (webapp backend and recorder).
+#
+#   uv sync          # one environment with both services and the dev tools
+#   make check       # everything CI runs
+#
+# Each service keeps its own pyproject.toml. Their Docker images install a
+# hash-pinned requirements.txt exported from uv.lock (`make lock`), so image
+# builds are reproducible without uv in the image.
+
+[project]
+name = "openring-dev"
+version = "2.0.0"
+requires-python = ">=3.11"
+dependencies = ["openring-webapp", "openring-recorder"]
+
+[tool.uv]
+package = false
+
+[tool.uv.workspace]
+members = ["webapp", "recorder"]
+
+[tool.uv.sources]
+openring-webapp = { workspace = true }
+openring-recorder = { workspace = true }
+
+[dependency-groups]
+dev = [
+    "pytest>=8.0",
+    # starlette.testclient wants httpx2; without it every run prints a deprecation warning.
+    "httpx2>=2.18",
+    "ruff==0.17.7",
+    "ty==1.4.0",
+]
+
+[tool.ruff]
+target-version = "py311"
+line-length = 100
+src = ["webapp", "recorder"]
+extend-exclude = ["webapp/frontend", "docs", "site"]
+
+[tool.ruff.lint]
+# Every rule, minus the few below that fight the formatter or this codebase's
+# idioms. New code is held to everything else.
+select = ["ALL"]
+ignore = [
+    "D",        # Docstrings where they explain something, not on every function
+    "CPY",      # No per-file copyright headers; see LICENSE
+    "COM812",   # Trailing commas are the formatter's job
+    "EM101",    # raise HTTPException(404, "…") is the FastAPI idiom
+    "EM102",
+    "TRY003",
+    "FBT001",   # Boolean flags in signatures: pydantic models and FastAPI handlers
+    "FBT002",
+    "PLR2004",  # HTTP status codes and timeouts read fine inline
+    "TD002",    # TODOs need no author or issue link
+    "TD003",
+    "FIX002",
+    "S603",     # ffmpeg is started with an argument list, never a shell
+    "S607",
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = [
+    "S101",     # pytest asserts
+    "S105",     # test passwords and tokens
+    "S106",
+    "S108",     # /tmp paths in fixtures
+    "ANN",      # test functions need no annotations
+    "ARG",      # fixtures are requested by name, often for their side effect
+    "SLF001",   # tests may reach into private state
+    "PLR0913",
+    "PLC0415",  # imports inside tests that need a patched environment first
+    "INP001",   # tests/ is not a package
+    "BLE001",
+]
+
+[tool.ruff.lint.isort]
+known-first-party = ["openring", "recorder"]
+
+[tool.ruff.lint.pylint]
+max-args = 7
+
+[tool.ruff.lint.mccabe]
+max-complexity = 15
+
+[tool.ruff.format]
+docstring-code-format = true
+
+[tool.ty.environment]
+python-version = "3.11"
+extra-paths = ["webapp", "recorder"]
+
+[tool.ty.src]
+include = ["webapp/openring", "recorder", "tests"]
+
+[tool.ty.rules]
+# Everything ty reports is an error, including what it ranks as a warning.
+possibly-unresolved-reference = "error"
+possibly-missing-attribute = "error"
+possibly-missing-import = "error"
+unused-ignore-comment = "error"
+redundant-cast = "error"
+deprecated = "error"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q --strict-markers"
+filterwarnings = [
+    "error::pytest.PytestUnraisableExceptionWarning",
+    "ignore::DeprecationWarning",
+]
+
+[tool.coverage.run]
+source = ["webapp/openring", "recorder"]

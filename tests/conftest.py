@@ -85,10 +85,13 @@ def app(tmp_path, monkeypatch):
 @pytest.fixture
 def ring_config(app):
     """Writes ring-mqtt's config.json, creating the directory."""
+
     def write(**values):
         app.RING_MQTT_CONFIG.parent.mkdir(parents=True, exist_ok=True)
         import json
+
         app.RING_MQTT_CONFIG.write_text(json.dumps(values))
+
     return write
 
 

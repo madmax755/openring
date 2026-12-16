@@ -19,6 +19,7 @@ OTHER = "ffeedd998877"
 @pytest.fixture
 def talk(app):
     import talk as module
+
     module._sessions = None
     return module
 
@@ -26,8 +27,7 @@ def talk(app):
 @pytest.fixture
 def front_door(app):
     app.GO2RTC_CONFIG.parent.mkdir(parents=True, exist_ok=True)
-    app.GO2RTC_CONFIG.write_text(
-        f"streams:\n  front_door: rtsp://ring-mqtt:8554/{DEVICE}_live\n")
+    app.GO2RTC_CONFIG.write_text(f"streams:\n  front_door: rtsp://ring-mqtt:8554/{DEVICE}_live\n")
     return "front_door"
 
 
@@ -55,8 +55,9 @@ class FakeGo2rtc:
             current = go2rtc_token(f"rotated-{self.n}")
             sources = []
             for camera_id, device_id, name in self.cameras:
-                q = urlencode({"refresh_token": current, "camera_id": camera_id,
-                               "device_id": device_id})
+                q = urlencode(
+                    {"refresh_token": current, "camera_id": camera_id, "device_id": device_id}
+                )
                 sources.append({"name": name, "url": f"ring:?{q}"})
                 sources.append({"name": f"{name} Snapshot", "url": f"ring:?{q}&snapshot"})
             return 200, json.dumps({"sources": sources})
@@ -108,14 +109,17 @@ def ring_auth(app, monkeypatch):
 
 
 def sign_in_for_talk(app):
-    first = asyncio.run(app.ring_login(
-        app.RingLoginRequest(email="a@b.c", password="pw", target="talk")))
+    first = asyncio.run(
+        app.ring_login(app.RingLoginRequest(email="a@b.c", password="pw", target="talk"))
+    )
     assert first["needs_2fa"] is True
-    return asyncio.run(app.ring_verify(
-        app.RingVerifyRequest(session_id=first["session_id"], code="123456")))
+    return asyncio.run(
+        app.ring_verify(app.RingVerifyRequest(session_id=first["session_id"], code="123456"))
+    )
 
 
 # ── Sign-in for go2rtc ────────────────────────────────────────────────────────
+
 
 def test_talk_sign_in_with_2fa_stores_go2rtcs_token(app, talk, front_door, go2rtc, ring_auth):
     result = sign_in_for_talk(app)
@@ -162,7 +166,9 @@ def test_talk_auth_file_is_private(app, talk, front_door, go2rtc, ring_auth):
     assert stat.S_IMODE(talk.auth_file().stat().st_mode) == 0o600
 
 
-def test_ring_cameras_not_on_the_dashboard_are_reported(app, talk, front_door, monkeypatch, ring_auth):
+def test_ring_cameras_not_on_the_dashboard_are_reported(
+    app, talk, front_door, monkeypatch, ring_auth
+):
     fake = FakeGo2rtc(cameras=((1001, DEVICE, "Front Door"), (1002, OTHER, "Shed")))
     monkeypatch.setattr(talk, "_go2rtc", fake)
     assert sign_in_for_talk(app)["unmatched"] == ["Shed"]
@@ -172,8 +178,10 @@ def test_ring_cameras_not_on_the_dashboard_are_reported(app, talk, front_door, m
 def test_a_go2rtc_failure_is_reported_without_the_token(app, talk, front_door, go2rtc, ring_auth):
     encoded = talk.encode_token("fresh-ring-token", "x")
     go2rtc.ring_status = 500
-    go2rtc.ring_body = (f'auth request failed with status 400: {{"error":"invalid_grant"}} '
-                        f'url=ring:?refresh_token={encoded}&camera_id=1')
+    go2rtc.ring_body = (
+        f'auth request failed with status 400: {{"error":"invalid_grant"}} '
+        f"url=ring:?refresh_token={encoded}&camera_id=1"
+    )
     with pytest.raises(HTTPException) as exc:
         sign_in_for_talk(app)
     assert exc.value.status_code == 502
@@ -190,7 +198,9 @@ def test_an_old_go2rtc_without_the_ring_api_is_explained(app, talk, front_door, 
         sign_in_for_talk(app)
     assert "go2rtc could not use the Ring sign-in" in exc.value.detail
 
+
 # ── Token format ──────────────────────────────────────────────────────────────
+
 
 def test_token_is_in_go2rtcs_format(talk):
     token = talk.encode_token("abc", "hw-1")
@@ -206,14 +216,19 @@ def test_talk_source_round_trips_through_a_url_parser(talk):
     query = parse_qs(urlsplit(src).query)
     assert query == {"camera_id": ["1001"], "device_id": [DEVICE], "refresh_token": [token]}
 
+
 # ── Redaction ────────────────────────────────────────────────────────────────
 
-@pytest.mark.parametrize("text", [
-    "ring:?camera_id=1&refresh_token=SECRET123&device_id=x",
-    '{"refresh_token": "SECRET123"}',
-    '{"access_token":"SECRET123","expires_in":3600}',
-    "failed: SECRET123",
-])
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "ring:?camera_id=1&refresh_token=SECRET123&device_id=x",
+        '{"refresh_token": "SECRET123"}',
+        '{"access_token":"SECRET123","expires_in":3600}',
+        "failed: SECRET123",
+    ],
+)
 def test_redact_masks_tokens(talk, text):
     assert "SECRET123" not in talk.redact(text, "SECRET123")
 
@@ -228,12 +243,19 @@ def test_redact_masks_the_stored_token_without_being_told(app, talk):
 def test_redact_leaves_ordinary_words_alone(talk):
     assert talk.redact("restart=1 start=2") == "restart=1 start=2"
 
+
 # ── What the dashboard sees ───────────────────────────────────────────────────
 
+
 def enable_directly(talk, cameras=None):
-    talk.save_state({"token": talk.encode_token("stored-rt", "hw"), "hardware_id": "hw",
-                     "status": "ok",
-                     "cameras": cameras or {DEVICE: {"camera_id": 1001, "name": "Front"}}})
+    talk.save_state(
+        {
+            "token": talk.encode_token("stored-rt", "hw"),
+            "hardware_id": "hw",
+            "status": "ok",
+            "cameras": cameras or {DEVICE: {"camera_id": 1001, "name": "Front"}},
+        }
+    )
 
 
 def test_cameras_report_talk_and_hide_talk_streams(app, talk, front_door, monkeypatch):
@@ -260,6 +282,7 @@ def test_a_talk_sign_in_ring_rejects_turns_talk_off(app, talk, front_door):
 
 def test_status_never_contains_the_token(app, talk, front_door):
     from fastapi.testclient import TestClient
+
     enable_directly(talk)
     body = TestClient(app.app).get("/api/talk/status").text
     assert "stored-rt" not in body
@@ -272,6 +295,7 @@ def test_status_never_contains_the_token(app, talk, front_door):
 def test_talk_endpoints_need_a_session(app, talk):
     from fastapi.testclient import TestClient
     from starlette.websockets import WebSocketDisconnect
+
     asyncio.run(app.set_password(app.SetPasswordRequest(password="hunter22")))
     client = TestClient(app.app)
     assert client.get("/api/talk/status").status_code == 401
@@ -282,21 +306,27 @@ def test_talk_endpoints_need_a_session(app, talk):
     assert exc.value.code == 1008
 
 
-@pytest.mark.parametrize("path", ["api/ring", "api/ring?refresh_token=x", "api/config",
-                                  "api/streams?src=front_door_talk"])
+@pytest.mark.parametrize(
+    "path",
+    ["api/ring", "api/ring?refresh_token=x", "api/config", "api/streams?src=front_door_talk"],
+)
 def test_go2rtc_api_with_tokens_is_not_proxied(app, path):
     from fastapi.testclient import TestClient
+
     assert TestClient(app.app).get(f"/proxy/go2rtc/{path}").status_code == 404
 
 
 def test_disabling_forgets_the_token(app, talk, go2rtc):
     from fastapi.testclient import TestClient
+
     enable_directly(talk)
     assert TestClient(app.app).delete("/api/talk").json() == {"success": True}
     assert not talk.auth_file().exists()
     assert talk.public_status()["enabled"] is False
 
+
 # ── Token read-back ───────────────────────────────────────────────────────────
+
 
 def test_sync_stores_the_token_go2rtc_rotated_to(app, talk, front_door, go2rtc):
     enable_directly(talk)
@@ -326,7 +356,9 @@ def test_sync_keeps_the_token_when_go2rtc_is_down(app, talk, front_door, monkeyp
     asyncio.run(talk.sync_token())
     assert talk.load_state()["status"] == "ok"
 
+
 # ── The talk WebSocket ────────────────────────────────────────────────────────
+
 
 class FakeUpstream:
     """go2rtc's /api/ws for the talk stream: answers the offer, then idles."""
@@ -371,13 +403,15 @@ def wait_for(predicate, timeout=3.0):
 
 def test_a_talk_session_registers_relays_and_cleans_up(app, talk, front_door, go2rtc, monkeypatch):
     from fastapi.testclient import TestClient
+
     FakeUpstream.instances = []
     monkeypatch.setattr(talk.ws_lib, "connect", FakeUpstream)
     enable_directly(talk)
     token = talk.load_state()["token"]
 
     with TestClient(app.app).websocket_connect(
-            "/ws/talk?src=front_door", headers={"x-forwarded-host": "192.168.1.20:8080"}) as ws:
+        "/ws/talk?src=front_door", headers={"x-forwarded-host": "192.168.1.20:8080"}
+    ) as ws:
         ws.send_text(json.dumps({"type": "webrtc/offer", "value": "v=0"}))
         assert ws.receive_json()["type"] == "webrtc/answer"
         assert "192.168.1.20 8555" in ws.receive_json()["value"]
@@ -399,10 +433,13 @@ def test_a_talk_session_registers_relays_and_cleans_up(app, talk, front_door, go
 
 def test_go2rtc_errors_reach_the_browser_redacted(app, talk, front_door, go2rtc, monkeypatch):
     from fastapi.testclient import TestClient
+
     enable_directly(talk)
     token = talk.load_state()["token"]
-    error = {"type": "error",
-             "value": f"webrtc/offer: streams: ring:?refresh_token={token} invalid_grant"}
+    error = {
+        "type": "error",
+        "value": f"webrtc/offer: streams: ring:?refresh_token={token} invalid_grant",
+    }
     monkeypatch.setattr(talk.ws_lib, "connect", lambda url: FakeUpstream(url, error))
 
     with TestClient(app.app).websocket_connect("/ws/talk?src=front_door") as ws:
@@ -418,6 +455,7 @@ def test_go2rtc_errors_reach_the_browser_redacted(app, talk, front_door, go2rtc,
 
 def test_talk_is_refused_for_a_camera_without_it(app, talk, front_door, go2rtc):
     from fastapi.testclient import TestClient
+
     with TestClient(app.app).websocket_connect("/ws/talk?src=front_door") as ws:
         message = ws.receive_json()
     assert message["type"] == "error" and "not enabled" in message["value"]
@@ -426,6 +464,7 @@ def test_talk_is_refused_for_a_camera_without_it(app, talk, front_door, go2rtc):
 
 def test_talk_is_refused_for_an_unknown_stream(app, talk, front_door, go2rtc):
     from fastapi.testclient import TestClient
+
     enable_directly(talk)
     with TestClient(app.app).websocket_connect("/ws/talk?src=exec:id") as ws:
         assert ws.receive_json()["type"] == "error"
@@ -435,6 +474,7 @@ def test_talk_is_refused_for_an_unknown_stream(app, talk, front_door, go2rtc):
 def test_a_session_is_ended_at_the_time_limit(app, talk, front_door, go2rtc, monkeypatch):
     from fastapi.testclient import TestClient
     from starlette.websockets import WebSocketDisconnect
+
     monkeypatch.setattr(talk.ws_lib, "connect", FakeUpstream)
     monkeypatch.setattr(talk, "TALK_MAX_SECONDS", 0.3)
     enable_directly(talk)

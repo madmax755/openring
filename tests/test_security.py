@@ -9,7 +9,8 @@ from starlette.websockets import WebSocketDisconnect
 
 def client(app):
     from fastapi.testclient import TestClient
-    return TestClient(app.app)      # no context manager: skips lifespan/MQTT
+
+    return TestClient(app.app)  # no context manager: skips lifespan/MQTT
 
 
 def lock(app):
@@ -17,6 +18,7 @@ def lock(app):
 
 
 # ── WebSockets bypass BaseHTTPMiddleware, so they check auth themselves ───────
+
 
 @pytest.mark.parametrize("path", ["/ws/events", "/ws/video?src=front"])
 def test_websockets_are_refused_without_a_session(app, path):
@@ -46,8 +48,10 @@ def test_video_proxy_encodes_the_source(app, monkeypatch):
     class Refuse:
         def __init__(self, url):
             seen.append(url)
+
         async def __aenter__(self):
             raise OSError("no go2rtc in tests")
+
         async def __aexit__(self, *a):
             return False
 
@@ -59,6 +63,7 @@ def test_video_proxy_encodes_the_source(app, monkeypatch):
 
 
 # ── go2rtc proxy ─────────────────────────────────────────────────────────────
+
 
 def test_go2rtc_proxy_requires_a_session(app):
     lock(app)
@@ -75,6 +80,7 @@ def test_go2rtc_proxy_refuses_writes(app):
 
 
 # ── Recordings ───────────────────────────────────────────────────────────────
+
 
 @pytest.fixture
 def clip(app):
@@ -118,6 +124,7 @@ def test_the_video_root_itself_is_off_limits(app):
 
 # ── Settings file ────────────────────────────────────────────────────────────
 
+
 def test_settings_are_written_atomically(app):
     app.save_settings({**app.SETTINGS_DEFAULTS, "record_motion": False})
     assert json.loads(app.SETTINGS_FILE.read_text())["record_motion"] is False
@@ -127,4 +134,4 @@ def test_settings_are_written_atomically(app):
 def test_a_corrupt_settings_file_does_not_break_startup(app):
     app.SETTINGS_FILE.parent.mkdir(parents=True)
     app.SETTINGS_FILE.write_text("{not json")
-    app.adopt_existing_install()      # must not raise
+    app.adopt_existing_install()  # must not raise

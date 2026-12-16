@@ -32,31 +32,31 @@ const SheetContent = React.forwardRef<
 >(({ className, children, ...props }, ref) => {
   const returnFocus = useReturnFocus()
   return (
-  <DialogPrimitive.Portal>
-    <SheetOverlay />
-    <DialogPrimitive.Content
-      ref={ref}
-      {...returnFocus}
-      className={cn(
-        // Clear of a landscape notch on either side (only the right one once the
-        // sheet no longer spans the screen).
-        'fixed inset-y-0 right-0 z-50 flex w-full flex-col bg-background pl-[var(--safe-left)] pr-[var(--safe-right)] shadow-pop sm:max-w-lg sm:rounded-l-2xl sm:border-l sm:pl-0',
-        'data-[state=open]:animate-slide-in-right data-[state=closed]:animate-slide-out-right focus:outline-none',
-        className
-      )}
-      {...props}
-    >
-      {children}
-      {/* 40px target (the icon alone was 16px, hard to hit on a phone) and a
-          name for screen readers, which otherwise announced just "button". */}
-      <DialogPrimitive.Close
-        aria-label="Close"
-        className="absolute right-[calc(0.5rem+var(--safe-right))] top-[calc(0.375rem+var(--safe-top))] flex h-11 w-11 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+    <DialogPrimitive.Portal>
+      <SheetOverlay />
+      <DialogPrimitive.Content
+        ref={ref}
+        {...returnFocus}
+        className={cn(
+          // Clear of a landscape notch on either side (only the right one once the
+          // sheet no longer spans the screen).
+          'fixed inset-y-0 right-0 z-50 flex w-full flex-col bg-background pl-[var(--safe-left)] pr-[var(--safe-right)] shadow-pop sm:max-w-lg sm:rounded-l-2xl sm:border-l sm:pl-0',
+          'data-[state=open]:animate-slide-in-right data-[state=closed]:animate-slide-out-right focus:outline-none',
+          className,
+        )}
+        {...props}
       >
-        <X className="h-5 w-5" />
-      </DialogPrimitive.Close>
-    </DialogPrimitive.Content>
-  </DialogPrimitive.Portal>
+        {children}
+        {/* 40px target (the icon alone was 16px, hard to hit on a phone) and a
+          name for screen readers, which otherwise announced just "button". */}
+        <DialogPrimitive.Close
+          aria-label="Close"
+          className="absolute right-[calc(0.5rem+var(--safe-right))] top-[calc(0.375rem+var(--safe-top))] flex h-11 w-11 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <X className="h-5 w-5" />
+        </DialogPrimitive.Close>
+      </DialogPrimitive.Content>
+    </DialogPrimitive.Portal>
   )
 })
 SheetContent.displayName = DialogPrimitive.Content.displayName
@@ -69,7 +69,11 @@ const SheetTitle = React.forwardRef<
   React.ElementRef<typeof DialogPrimitive.Title>,
   React.ComponentPropsWithoutRef<typeof DialogPrimitive.Title>
 >(({ className, ...props }, ref) => (
-  <DialogPrimitive.Title ref={ref} className={cn('text-lg font-semibold text-foreground', className)} {...props} />
+  <DialogPrimitive.Title
+    ref={ref}
+    className={cn('text-lg font-semibold text-foreground', className)}
+    {...props}
+  />
 ))
 SheetTitle.displayName = DialogPrimitive.Title.displayName
 

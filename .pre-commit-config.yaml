@@ -1,0 +1,16 @@
+# Works with pre-commit or its faster drop-in, prek:  uvx prek install
+repos:
+  - repo: https://github.com/astral-sh/ruff-pre-commit
+    rev: v0.17.7
+    hooks:
+      - id: ruff-check
+        args: [--fix]
+      - id: ruff-format
+  - repo: local
+    hooks:
+      - id: frontend
+        name: frontend format and lint (oxfmt, oxlint)
+        language: system
+        entry: sh -c 'cd webapp/frontend && npx oxfmt --check && npx oxlint --type-aware --deny-warnings'
+        files: ^webapp/frontend/
+        pass_filenames: false

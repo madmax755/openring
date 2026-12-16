@@ -10,6 +10,7 @@ def get(coro):
 
 # ── State ─────────────────────────────────────────────────────────────────────
 
+
 def test_a_fresh_install_needs_setup(app):
     state = get(app.setup_state())
     assert state["complete"] is False
@@ -36,6 +37,7 @@ def test_camera_count_excludes_chimes(app, mqtt_handler):
 
 # ── Adoption of pre-wizard installs ───────────────────────────────────────────
 
+
 def test_an_authenticated_install_is_adopted(app):
     """Upgrading users must not be dragged back through onboarding."""
     app.save_ring_token("TOKEN")
@@ -58,11 +60,17 @@ def test_adoption_never_undoes_a_reset(app):
 
 # ── Preflight ─────────────────────────────────────────────────────────────────
 
+
 def test_preflight_reports_every_service(app, monkeypatch):
     monkeypatch.setattr(app, "_tcp_open", lambda host, port, timeout=2.0: True)
     result = get(app.setup_preflight())
     assert {c["key"] for c in result["checks"]} == {
-        "mqtt", "ring_mqtt", "go2rtc", "config", "videos", "webrtc"
+        "mqtt",
+        "ring_mqtt",
+        "go2rtc",
+        "config",
+        "videos",
+        "webrtc",
     }
 
 
@@ -110,16 +118,18 @@ def test_unwritable_paths_are_reported(app, monkeypatch):
 
 # ── Discovery ─────────────────────────────────────────────────────────────────
 
+
 def test_discovery_is_empty_before_anything_arrives(app):
     found = get(app.setup_discovered())
     assert found["cameras"] == [] and found["chimes"] == []
 
 
 def test_discovered_devices_are_split_by_type(app, mqtt_handler):
-    mqtt_handler("ring/loc/camera/aabbcc112233/info/state",
-                 json.dumps({"batteryLevel": 77, "wirelessSignal": -50}))
-    mqtt_handler("ring/loc/chime/ddeeff445566/info/state",
-                 json.dumps({"wirelessSignal": -40}))
+    mqtt_handler(
+        "ring/loc/camera/aabbcc112233/info/state",
+        json.dumps({"batteryLevel": 77, "wirelessSignal": -50}),
+    )
+    mqtt_handler("ring/loc/chime/ddeeff445566/info/state", json.dumps({"wirelessSignal": -40}))
 
     found = get(app.setup_discovered())
 
@@ -165,7 +175,7 @@ def test_a_reset_survives_a_restart(app):
     get(app.setup_finish())
     get(app.setup_reset())
 
-    app.adopt_existing_install()          # as if the webapp restarted
+    app.adopt_existing_install()  # as if the webapp restarted
 
     assert get(app.setup_state())["complete"] is False
 
@@ -182,9 +192,11 @@ def test_adoption_only_happens_once(app):
 
 # ── Test notifications ────────────────────────────────────────────────────────
 
+
 def test_a_missing_url_is_rejected(app):
     import pytest
     from fastapi import HTTPException
+
     with pytest.raises(HTTPException) as err:
         get(app.setup_test_notification(app.TestNotificationRequest()))
     assert err.value.status_code == 400
@@ -193,19 +205,24 @@ def test_a_missing_url_is_rejected(app):
 def test_a_successful_test_reports_ok(app, monkeypatch):
     async def fake(url, title, body):
         return True, "HTTP 200"
+
     monkeypatch.setattr(app, "post_notification", fake)
-    result = get(app.setup_test_notification(
-        app.TestNotificationRequest(notify_url="https://ntfy.sh/topic")))
+    result = get(
+        app.setup_test_notification(app.TestNotificationRequest(notify_url="https://ntfy.sh/topic"))
+    )
     assert result == {"ok": True, "detail": "HTTP 200"}
 
 
 def test_a_failing_test_surfaces_the_reason(app, monkeypatch):
     """A wrong URL used to fail silently into the log."""
+
     async def fake(url, title, body):
         return False, "HTTP 404 — topic not found"
+
     monkeypatch.setattr(app, "post_notification", fake)
-    result = get(app.setup_test_notification(
-        app.TestNotificationRequest(notify_url="https://ntfy.sh/nope")))
+    result = get(
+        app.setup_test_notification(app.TestNotificationRequest(notify_url="https://ntfy.sh/nope"))
+    )
     assert result["ok"] is False
     assert "404" in result["detail"]
 
@@ -216,9 +233,11 @@ def test_the_saved_url_is_used_when_none_is_supplied(app, monkeypatch):
     app.save_settings(settings)
 
     seen = {}
+
     async def fake(url, title, body):
         seen["url"] = url
         return True, "HTTP 200"
+
     monkeypatch.setattr(app, "post_notification", fake)
 
     get(app.setup_test_notification(app.TestNotificationRequest()))
@@ -233,8 +252,12 @@ def test_gotify_and_ntfy_use_different_shapes(app, monkeypatch):
         text = ""
 
     class Client:
-        async def __aenter__(self): return self
-        async def __aexit__(self, *a): return False
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
         async def post(self, url, **kwargs):
             sent.append(kwargs)
             return Response()
@@ -250,9 +273,14 @@ def test_gotify_and_ntfy_use_different_shapes(app, monkeypatch):
 
 def test_an_unreachable_host_is_reported_not_raised(app, monkeypatch):
     class Client:
-        async def __aenter__(self): return self
-        async def __aexit__(self, *a): return False
-        async def post(self, url, **kwargs): raise OSError("name resolution failed")
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
+        async def post(self, url, **kwargs):
+            raise OSError("name resolution failed")
 
     monkeypatch.setattr(app.httpx, "AsyncClient", lambda **kw: Client())
     ok, detail = get(app.post_notification("https://ntfy.example/topic", "T", "B"))
@@ -264,6 +292,7 @@ def test_setting_a_password_would_lock_setup_completion(app):
     logging straight back in, the very next request is blocked by the password
     just set and setup could never be marked complete."""
     from fastapi.testclient import TestClient
+
     session = TestClient(app.app)
 
     session.post("/api/app/set-password", json={"password": "hunter22"})
@@ -276,8 +305,9 @@ def test_setting_a_password_would_lock_setup_completion(app):
 def test_ring_mqtt_without_a_token_does_not_block_setup(app, monkeypatch):
     """Before sign-in ring-mqtt serves only its web UI; RTSP comes up afterwards."""
     monkeypatch.setattr(app, "_mqtt_connected", True)
-    monkeypatch.setattr(app, "_tcp_open",
-                        lambda host, port, timeout=2.0: str(port) == app.RING_MQTT_UI_PORT)
+    monkeypatch.setattr(
+        app, "_tcp_open", lambda host, port, timeout=2.0: str(port) == app.RING_MQTT_UI_PORT
+    )
     result = get(app.setup_preflight())
     assert next(c for c in result["checks"] if c["key"] == "ring_mqtt")["ok"] is True
     assert result["ok"] is True

@@ -23,8 +23,9 @@ export function useModal(ref: RefObject<HTMLElement | null>, open: boolean, onCl
     const previous = document.activeElement as HTMLElement | null
 
     const focusables = () =>
-      Array.from(container.querySelectorAll<HTMLElement>(FOCUSABLE))
-        .filter(el => el.getClientRects().length > 0)
+      Array.from(container.querySelectorAll<HTMLElement>(FOCUSABLE)).filter(
+        el => el.getClientRects().length > 0,
+      )
 
     const initial = container.querySelector<HTMLElement>('[data-autofocus]') ?? focusables()[0]
     ;(initial ?? container).focus({ preventScroll: true })
@@ -37,7 +38,10 @@ export function useModal(ref: RefObject<HTMLElement | null>, open: boolean, onCl
       }
       if (e.key !== 'Tab') return
       const items = focusables()
-      if (items.length === 0) { e.preventDefault(); return }
+      if (items.length === 0) {
+        e.preventDefault()
+        return
+      }
       const first = items[0]
       const last = items[items.length - 1]
       const active = document.activeElement
@@ -70,14 +74,17 @@ export function useModal(ref: RefObject<HTMLElement | null>, open: boolean, onCl
  */
 export function useReturnFocus() {
   const opener = useRef<HTMLElement | null>(null)
-  return useMemo(() => ({
-    // Fires before Radix moves the focus in, so this is still the opener.
-    onOpenAutoFocus: () => {
-      opener.current = document.activeElement as HTMLElement | null
-    },
-    onCloseAutoFocus: (event: Event) => {
-      event.preventDefault()
-      if (opener.current?.isConnected) opener.current.focus({ preventScroll: true })
-    },
-  }), [])
+  return useMemo(
+    () => ({
+      // Fires before Radix moves the focus in, so this is still the opener.
+      onOpenAutoFocus: () => {
+        opener.current = document.activeElement as HTMLElement | null
+      },
+      onCloseAutoFocus: (event: Event) => {
+        event.preventDefault()
+        if (opener.current?.isConnected) opener.current.focus({ preventScroll: true })
+      },
+    }),
+    [],
+  )
 }

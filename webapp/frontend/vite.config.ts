@@ -34,8 +34,8 @@ function chunkFor(id: string, getModuleInfo: (id: string) => ModuleInfo | null):
     seen.add(current)
     const info = getModuleInfo(current)
     if (!info) continue
-    if (info.isEntry) return 'index'                      // part of the first load
-    if (info.dynamicImporters.length) roots.add(current)  // a lazy() target
+    if (info.isEntry) return 'index' // part of the first load
+    if (info.dynamicImporters.length) roots.add(current) // a lazy() target
     queue.push(...info.importers)
   }
   if (roots.size === 0) return 'index'
@@ -61,7 +61,10 @@ function serviceWorkerBuild(): Plugin {
       outDir = path.resolve(config.root, config.build.outDir)
     },
     generateBundle(_options, bundle) {
-      assets = Object.keys(bundle).filter(name => /\.(js|css)$/.test(name)).map(name => `/${name}`).sort()
+      assets = Object.keys(bundle)
+        .filter(name => /\.(js|css)$/.test(name))
+        .map(name => `/${name}`)
+        .sort()
       const html = bundle['index.html']
       const htmlSource = html && html.type === 'asset' ? String(html.source) : ''
       digest = createHash('sha256').update(assets.join('\n')).update(htmlSource).digest('hex').slice(0, 12)
@@ -70,7 +73,9 @@ function serviceWorkerBuild(): Plugin {
       const file = path.join(outDir, 'sw.js')
       if (!existsSync(file) || !digest) {
         // A worker with placeholders would fail at runtime: fail the build instead.
-        throw new Error(`service worker not finalised: ${file} ${existsSync(file) ? 'had no build digest' : 'is missing'}`)
+        throw new Error(
+          `service worker not finalised: ${file} ${existsSync(file) ? 'had no build digest' : 'is missing'}`,
+        )
       }
       const precache = ['/', '/manifest.webmanifest', '/icons/icon-192.png', '/icons/badge-96.png', ...assets]
       const template = readFileSync(file, 'utf-8')
@@ -99,11 +104,11 @@ export default defineConfig({
   },
   server: {
     proxy: {
-      '/api':        'http://localhost:8080',
-      '/proxy':      'http://localhost:8080',
-      '/stream':     'http://localhost:8080',
+      '/api': 'http://localhost:8080',
+      '/proxy': 'http://localhost:8080',
+      '/stream': 'http://localhost:8080',
       '/recordings': 'http://localhost:8080',
-      '/public':     'http://localhost:8080',
+      '/public': 'http://localhost:8080',
       '/ws': { target: 'ws://localhost:8080', ws: true },
     },
   },

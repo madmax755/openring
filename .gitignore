@@ -12,6 +12,7 @@ docker-compose.override.yml
 data/
 
 # Python
+.ruff_cache/
 __pycache__/
 *.pyc
 *.pyo

@@ -24,9 +24,9 @@ function registerVideoRtc(): Promise<boolean> {
         if (!customElements.get('video-rtc')) customElements.define('video-rtc', VideoRTC)
         return true
       })
-      .catch((err) => {
+      .catch(err => {
         console.error('go2rtc video-rtc.js could not be loaded:', err)
-        registration = null   // allow a retry on the next mount
+        registration = null // allow a retry on the next mount
         return false
       })
   }
@@ -51,16 +51,21 @@ export type VideoRtcState = 'loading' | 'ready' | 'failed'
  * script arrived — and that fallback request outlived the switch to WebRTC.
  */
 export function useVideoRtc(): VideoRtcState {
-  const [state, setState] = useState<VideoRtcState>(
-    () => typeof customElements !== 'undefined' && customElements.get('video-rtc') !== undefined
-      ? 'ready' : 'loading'
+  const [state, setState] = useState<VideoRtcState>(() =>
+    typeof customElements !== 'undefined' && customElements.get('video-rtc') !== undefined
+      ? 'ready'
+      : 'loading',
   )
 
   useEffect(() => {
     if (state !== 'loading') return
     let cancelled = false
-    registerVideoRtc().then(ok => { if (!cancelled) setState(ok ? 'ready' : 'failed') })
-    return () => { cancelled = true }
+    registerVideoRtc().then(ok => {
+      if (!cancelled) setState(ok ? 'ready' : 'failed')
+    })
+    return () => {
+      cancelled = true
+    }
   }, [state])
 
   return state

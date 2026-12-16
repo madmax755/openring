@@ -33,7 +33,9 @@ export default function BootShell({ error, onRetry }: Props) {
           <p className="text-base font-semibold">openring is not reachable</p>
           <p className="max-w-xs text-sm text-muted-foreground">{error} Trying again automatically.</p>
           {onRetry && (
-            <Button variant="outline" className="mt-1 h-11 rounded-full px-5" onClick={onRetry}>Retry now</Button>
+            <Button variant="outline" className="mt-1 h-11 rounded-full px-5" onClick={onRetry}>
+              Retry now
+            </Button>
           )}
         </div>
       ) : (

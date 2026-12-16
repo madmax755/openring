@@ -1,0 +1,18 @@
+[project]
+name = "openring-webapp"
+version = "2.0.0"
+description = "openring backend: API, auth, MQTT events, go2rtc proxy, notifications"
+requires-python = ">=3.11"
+dependencies = [
+    "fastapi>=0.115.0",
+    "uvicorn[standard]>=0.30.0",
+    "ring-doorbell>=0.9.0",
+    "httpx>=0.27.0",
+    "websockets>=13.0",
+    "paho-mqtt>=2.0.0",
+    "pyyaml>=6.0",
+    "bcrypt>=4.0",
+    "pywebpush>=2.0",
+    # Time zone data for quiet hours; slim images may lack /usr/share/zoneinfo.
+    "tzdata>=2024.1",
+]

@@ -36,17 +36,17 @@ from urllib.parse import quote, unquote, urlencode, urlsplit
 
 import paho.mqtt.client as mqtt
 
-MQTT_HOST       = os.getenv("MQTT_HOST",  "mosquitto")
-MQTT_PORT       = int(os.getenv("MQTT_PORT", 1883))
-RTSP_HOST       = os.getenv("RTSP_HOST",  "ring-mqtt")
-RTSP_PORT       = int(os.getenv("RTSP_PORT", 8554))
-RTSP_USER_ENV   = os.getenv("RTSP_USER",  "")
-RTSP_PASS_ENV   = os.getenv("RTSP_PASS",  "")
+MQTT_HOST = os.getenv("MQTT_HOST", "mosquitto")
+MQTT_PORT = int(os.getenv("MQTT_PORT", 1883))
+RTSP_HOST = os.getenv("RTSP_HOST", "ring-mqtt")
+RTSP_PORT = int(os.getenv("RTSP_PORT", 8554))
+RTSP_USER_ENV = os.getenv("RTSP_USER", "")
+RTSP_PASS_ENV = os.getenv("RTSP_PASS", "")
 RING_MQTT_CONFIG = Path(os.getenv("RING_MQTT_CONFIG", "/ring-mqtt-data/config.json"))
-VIDEO_PATH      = Path(os.getenv("VIDEO_PATH", "/videos"))
-SETTINGS_FILE   = Path(os.getenv("SETTINGS_FILE", "/app/data/settings.json"))
-GO2RTC_URL      = os.getenv("GO2RTC_URL", "http://go2rtc:1984")
-GO2RTC_CONFIG   = Path(os.getenv("GO2RTC_CONFIG", "/config/go2rtc.yaml"))
+VIDEO_PATH = Path(os.getenv("VIDEO_PATH", "/videos"))
+SETTINGS_FILE = Path(os.getenv("SETTINGS_FILE", "/app/data/settings.json"))
+GO2RTC_URL = os.getenv("GO2RTC_URL", "http://go2rtc:1984")
+GO2RTC_CONFIG = Path(os.getenv("GO2RTC_CONFIG", "/config/go2rtc.yaml"))
 
 
 def rtsp_credentials() -> tuple[str, str]:
@@ -126,32 +126,32 @@ def rtsp_url(device_id: str) -> str:
 
 
 RECORD_ATTEMPTS = 3
-WAKE_TIMEOUT    = int(os.getenv("STREAM_WAKE_TIMEOUT", "60"))   # seconds
-RETRY_DELAY     = 4                       # Ring needs a moment to bring the stream up
-MIN_CLIP_BYTES  = 32 * 1024               # smaller than this is not real video
-MIN_FREE_BYTES  = 512 * 1024 * 1024       # refuse to fill the disk completely
-MAX_EVICT_CLIPS = 50                      # most clips one event may delete to make room
-STDERR_TAIL     = 4096                    # bytes of ffmpeg output kept for the log
-PART_SUFFIX     = ".part"
-STALE_AFTER     = 15 * 60                 # untouched this long = not being written
-SWEEP_INTERVAL  = 3600
-MAX_FOLLOW_UPS  = 2                       # extra clips one chain of events may add
-MIN_FOLLOW_UP   = 5                       # seconds; less is not worth waking the camera
-STOP_GRACE      = 6                       # seconds for ffmpeg to finalise on shutdown;
-                                          # docker stop sends SIGKILL after 10
+WAKE_TIMEOUT = int(os.getenv("STREAM_WAKE_TIMEOUT", "60"))  # seconds
+RETRY_DELAY = 4  # Ring needs a moment to bring the stream up
+MIN_CLIP_BYTES = 32 * 1024  # smaller than this is not real video
+MIN_FREE_BYTES = 512 * 1024 * 1024  # refuse to fill the disk completely
+MAX_EVICT_CLIPS = 50  # most clips one event may delete to make room
+STDERR_TAIL = 4096  # bytes of ffmpeg output kept for the log
+PART_SUFFIX = ".part"
+STALE_AFTER = 15 * 60  # untouched this long = not being written
+SWEEP_INTERVAL = 3600
+MAX_FOLLOW_UPS = 2  # extra clips one chain of events may add
+MIN_FOLLOW_UP = 5  # seconds; less is not worth waking the camera
+STOP_GRACE = 6  # seconds for ffmpeg to finalise on shutdown;
+# docker stop sends SIGKILL after 10
 
 # Space reserved at the front of each clip for its index (moov), see _mux_args.
 # Measured with ffmpeg 7.0: 0.6 KB/s for 20 fps H.264 + AAC, 2.1 KB/s for a
 # deliberately bad case (60 fps with B-frames, 10 ms Opus, every timestamp
 # jittered). The unused remainder stays in the file as padding.
-MOOV_RESERVE_BASE    = 32 * 1024
+MOOV_RESERVE_BASE = 32 * 1024
 MOOV_RESERVE_PER_SEC = 4 * 1024
 # Set once a reservation turned out too small; from then on clips use
 # +faststart, which cannot overflow.
 _reserve_overflowed = False
 
 _DEVICE_ID = re.compile(r"[A-Za-z0-9_-]+")
-_USERINFO  = re.compile(r"(rtsp://)[^/@\s]+@")
+_USERINFO = re.compile(r"(rtsp://)[^/@\s]+@")
 
 
 def free_bytes(path: Path) -> int:
@@ -210,9 +210,11 @@ def make_room(device_id: str) -> bool:
             if reclaim >= needed:
                 break
         if reclaim < needed:
-            print(f"[{device_id}] only {free // 1024 // 1024} MB free and the "
-                  f"{len(plan)} oldest clips would free just {reclaim // 1024 // 1024} MB"
-                  " — not recording")
+            print(
+                f"[{device_id}] only {free // 1024 // 1024} MB free and the "
+                f"{len(plan)} oldest clips would free just {reclaim // 1024 // 1024} MB"
+                " — not recording"
+            )
             return False
         deleted = 0
         for path in plan:
@@ -221,9 +223,11 @@ def make_room(device_id: str) -> bool:
                 deleted += 1
             except OSError as exc:
                 print(f"[{device_id}] could not delete {path.name}: {exc}")
-        print(f"[{device_id}] only {free // 1024 // 1024} MB free — deleted the "
-              f"{deleted} oldest clips ({reclaim // 1024 // 1024} MB), "
-              f"oldest was {plan[0].parent.name}/{plan[0].name}")
+        print(
+            f"[{device_id}] only {free // 1024 // 1024} MB free — deleted the "
+            f"{deleted} oldest clips ({reclaim // 1024 // 1024} MB), "
+            f"oldest was {plan[0].parent.name}/{plan[0].name}"
+        )
         free = free_bytes(VIDEO_PATH)
         if 0 <= free < MIN_FREE_BYTES:
             print(f"[{device_id}] still only {free // 1024 // 1024} MB free — not recording")
@@ -249,7 +253,7 @@ def _has_front_index(path: Path) -> bool:
         with open(path, "rb") as f:
             size_on_disk = os.fstat(f.fileno()).st_size
             pos = 0
-            for _ in range(8):                      # ftyp, moov, … — never many
+            for _ in range(8):  # ftyp, moov, … — never many
                 f.seek(pos)
                 header = f.read(16)
                 if len(header) < 8:
@@ -284,12 +288,15 @@ def _mux_args(duration: int) -> list[str]:
 
 def _input_args(device_id: str) -> list[str]:
     return [
-        "-rtsp_transport", "tcp",
+        "-rtsp_transport",
+        "tcp",
         # Socket timeout. It also bounds the wait for ring-mqtt's DESCRIBE
         # answer, which comes only once the camera sends video — over 20 s for
         # a waking battery doorbell, so 15 s made every attempt fail.
-        "-timeout", str(WAKE_TIMEOUT * 1_000_000),
-        "-i", rtsp_url(device_id),
+        "-timeout",
+        str(WAKE_TIMEOUT * 1_000_000),
+        "-i",
+        rtsp_url(device_id),
     ]
 
 
@@ -322,8 +329,7 @@ def _note_overflow(stderr: str, device_id: str) -> None:
     global _reserve_overflowed
     if "reserved_moov_size is too small" in stderr and not _reserve_overflowed:
         _reserve_overflowed = True
-        print(f"[{device_id}] index did not fit the reserved space — "
-              "switching to +faststart")
+        print(f"[{device_id}] index did not fit the reserved space — switching to +faststart")
 
 
 def _fsync(path: Path) -> None:
@@ -368,20 +374,27 @@ def run_ffmpeg(device_id: str, out: Path, duration: int) -> tuple[bool, str]:
     """Record one clip. Returns (ok, reason) — the reason is empty on success."""
     part = _part_path(out)
     cmd = [
-        "ffmpeg", "-loglevel", "warning",
+        "ffmpeg",
+        "-loglevel",
+        "warning",
         *_input_args(device_id),
-        "-t", str(duration),
-        "-c", "copy",
+        "-t",
+        str(duration),
+        "-c",
+        "copy",
         *_mux_args(duration),
         # The temporary name has no extension ffmpeg could pick a format from.
-        "-f", "mp4",
-        "-y", str(part),
+        "-f",
+        "mp4",
+        "-y",
+        str(part),
     ]
     try:
         # stdin is /dev/null rather than "-nostdin": ffmpeg 7.0 only notices
         # SIGTERM while it polls stdin, and with -nostdin records on to the end.
-        proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL,
-                                stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+        proc = subprocess.Popen(
+            cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE
+        )
     except Exception as exc:
         return False, f"could not start ffmpeg: {exc}"
 
@@ -469,7 +482,7 @@ def go2rtc_streams() -> dict[str, str]:
     try:
         text = GO2RTC_CONFIG.read_text()
     except (OSError, UnicodeDecodeError):
-        return {}               # not cached: the next event tries again
+        return {}  # not cached: the next event tries again
 
     found: dict[str, str] = {}
     in_streams, indent, name = False, None, None
@@ -477,7 +490,7 @@ def go2rtc_streams() -> dict[str, str]:
         stripped = line.strip()
         if not stripped or stripped.startswith("#"):
             continue
-        if not line[0].isspace():                       # a top-level key
+        if not line[0].isspace():  # a top-level key
             in_streams = re.match(r"streams\s*:\s*(#.*)?$", line) is not None
             indent = name = None
             continue
@@ -489,7 +502,7 @@ def go2rtc_streams() -> dict[str, str]:
             name = m.group(2) or m.group(3) or m.group(4)
             value = m.group(5)
         elif indent is not None and len(line) - len(line.lstrip()) > indent:
-            value = line                               # a list item of `name`
+            value = line  # a list item of `name`
         else:
             continue
         src = _RING_SOURCE.search(value.split(" #")[0])
@@ -512,18 +525,18 @@ class RtspHold:
     battery camera.
     """
 
-    KEEPALIVE_INTERVAL = 2.0        # ring-mqtt drops a client idle for 5 s
-    RETRY_BACKOFF      = 1.0
-    RETRY_BACKOFF_MAX  = 5.0
+    KEEPALIVE_INTERVAL = 2.0  # ring-mqtt drops a client idle for 5 s
+    RETRY_BACKOFF = 1.0
+    RETRY_BACKOFF_MAX = 5.0
 
     def __init__(self, device_id: str):
         self.device_id = device_id
-        self.up_at: float | None = None     # time.monotonic() of the 200 answer
+        self.up_at: float | None = None  # time.monotonic() of the 200 answer
         self.problem = ""
         self._sock: socket.socket | None = None
         self._closed = False
-        self._settled = threading.Event()   # up, or given up
-        self._ended = threading.Event()     # the connection is gone
+        self._settled = threading.Event()  # up, or given up
+        self._ended = threading.Event()  # the connection is gone
         self._sock_lock = threading.Lock()
 
     def start(self) -> "RtspHold":
@@ -556,7 +569,7 @@ class RtspHold:
             sock, self._sock = self._sock, None
         if sock is not None:
             try:
-                sock.shutdown(socket.SHUT_RDWR)     # wakes the thread's recv
+                sock.shutdown(socket.SHUT_RDWR)  # wakes the thread's recv
             except OSError:
                 pass
             sock.close()
@@ -566,13 +579,15 @@ class RtspHold:
 
     def _request(self, method: str, url: str, cseq: int, auth: str) -> bytes:
         extra = "Accept: application/sdp\r\n" if method == "DESCRIBE" else ""
-        return (f"{method} {url} RTSP/1.0\r\nCSeq: {cseq}\r\n"
-                f"User-Agent: ring-off-recorder\r\n{extra}{auth}\r\n").encode()
+        return (
+            f"{method} {url} RTSP/1.0\r\nCSeq: {cseq}\r\n"
+            f"User-Agent: ring-off-recorder\r\n{extra}{auth}\r\n"
+        ).encode()
 
     def _run(self) -> None:
         try:
             self._hold()
-        except Exception as exc:                    # never kill the thread silently
+        except Exception as exc:  # never kill the thread silently
             self.problem = f"{exc!r}"
         finally:
             self._ended.set()
@@ -596,8 +611,12 @@ class RtspHold:
                 break
             attempt += 1
             delay = min(attempt * self.RETRY_BACKOFF, self.RETRY_BACKOFF_MAX)
-            if (not retry or self._closed or _stopping.is_set()
-                    or time.monotonic() + delay >= deadline):
+            if (
+                not retry
+                or self._closed
+                or _stopping.is_set()
+                or time.monotonic() + delay >= deadline
+            ):
                 self.problem = problem
                 return
             # ring-mqtt answers 404 when its stream source failed to start,
@@ -625,13 +644,15 @@ class RtspHold:
                 sock.sendall(self._request("OPTIONS", url, cseq, auth))
                 cseq, last_sent = cseq + 1, time.monotonic()
 
-    def _describe(self, host: str, port: int, url: str, auth: str,
-                  deadline: float) -> tuple[str, bool]:
+    def _describe(
+        self, host: str, port: int, url: str, auth: str, deadline: float
+    ) -> tuple[str, bool]:
         """One DESCRIBE on a fresh connection: ("", _) once the stream is up,
         otherwise (what went wrong, whether trying again could help)."""
         try:
             sock = socket.create_connection(
-                (host, port), timeout=max(0.1, min(5, deadline - time.monotonic())))
+                (host, port), timeout=max(0.1, min(5, deadline - time.monotonic()))
+            )
         except OSError as exc:
             # ring-mqtt itself is not there; waiting will not change that.
             return f"cannot connect: {exc}", False
@@ -668,7 +689,7 @@ class RtspHold:
 # Open holds and go2rtc downloads — what a shutdown has to close.
 _holds: set[RtspHold] = set()
 _downloads: dict[str, socket.socket] = {}
-GO2RTC_CHUNK = 256 * 1024       # few, large writes: kinder to an SD card
+GO2RTC_CHUNK = 256 * 1024  # few, large writes: kinder to an SD card
 
 
 def _trim_to_complete_boxes(path: Path) -> None:
@@ -697,8 +718,9 @@ def _trim_to_complete_boxes(path: Path) -> None:
         pass
 
 
-def run_go2rtc(device_id: str, stream: str, out: Path, duration: int,
-               timing: dict) -> tuple[bool, str] | None:
+def run_go2rtc(
+    device_id: str, stream: str, out: Path, duration: int, timing: dict
+) -> tuple[bool, str] | None:
     """Record one clip from go2rtc's MP4 endpoint.
 
     Returns (ok, reason) like run_ffmpeg, or None when go2rtc cannot serve the
@@ -707,10 +729,14 @@ def run_go2rtc(device_id: str, stream: str, out: Path, duration: int,
     needs the socket, to end a download that is blocked in recv.
     """
     target = urlsplit(GO2RTC_URL)
-    conn_cls = (http.client.HTTPSConnection if target.scheme == "https"
-                else http.client.HTTPConnection)
-    path = (target.path.rstrip("/") + "/api/stream.mp4?"
-            + urlencode({"src": stream, "duration": duration}))
+    conn_cls = (
+        http.client.HTTPSConnection if target.scheme == "https" else http.client.HTTPConnection
+    )
+    path = (
+        target.path.rstrip("/")
+        + "/api/stream.mp4?"
+        + urlencode({"src": stream, "duration": duration})
+    )
     conn = conn_cls(target.hostname or "go2rtc", target.port, timeout=5)
     try:
         conn.request("GET", path)
@@ -735,8 +761,10 @@ def run_go2rtc(device_id: str, stream: str, out: Path, duration: int,
     try:
         if resp.status != 200:
             body = resp.read(200).decode(errors="replace").strip()
-            print(f"[{device_id}] go2rtc answered {resp.status} for '{stream}'"
-                  f" ({body}) — using ffmpeg")
+            print(
+                f"[{device_id}] go2rtc answered {resp.status} for '{stream}'"
+                f" ({body}) — using ffmpeg"
+            )
             return None
         deadline = time.monotonic() + duration + WAKE_TIMEOUT + 15
         with open(part, "wb", buffering=GO2RTC_CHUNK) as f:
@@ -791,8 +819,9 @@ def capture(device_id: str, out: Path, duration: int, job: dict) -> tuple[bool, 
                 timing["via"] = "go2rtc"
                 return result
         elif not _stopping.is_set():
-            print(f"[{device_id}] camera did not wake ({hold.problem or 'timeout'})"
-                  " — trying ffmpeg")
+            print(
+                f"[{device_id}] camera did not wake ({hold.problem or 'timeout'}) — trying ffmpeg"
+            )
     if _stopping.is_set():
         return False, "shutting down"
     # No go2rtc stream for this camera: ffmpeg starts at once, so its slow
@@ -817,8 +846,7 @@ def _log_latency(device_id: str, job: dict) -> None:
         up_text = f"stream up +{up - event_at:.1f}s"
     first = timing.get("first_byte")
     first_text = f"first byte +{first - event_at:.1f}s" if first else "first byte: unknown"
-    print(f"[{device_id}] latency from event: {up_text}, {first_text}"
-          f" ({timing.get('via', '?')})")
+    print(f"[{device_id}] latency from event: {up_text}, {first_text} ({timing.get('via', '?')})")
 
 
 # ── Remux of go2rtc clips ─────────────────────────────────────────────────────
@@ -848,13 +876,27 @@ def remux(out: Path, duration: int) -> bool:
     try:
         before = out.stat()
     except OSError:
-        return False                # deleted meanwhile
+        return False  # deleted meanwhile
     tmp = out.with_name(f".{out.name}.remux{PART_SUFFIX}")
-    cmd = [*_low_priority(), "ffmpeg", "-loglevel", "error", "-i", str(out),
-           "-c", "copy", *_mux_args(duration), "-f", "mp4", "-y", str(tmp)]
+    cmd = [
+        *_low_priority(),
+        "ffmpeg",
+        "-loglevel",
+        "error",
+        "-i",
+        str(out),
+        "-c",
+        "copy",
+        *_mux_args(duration),
+        "-f",
+        "mp4",
+        "-y",
+        str(tmp),
+    ]
     try:
-        proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL,
-                                stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+        proc = subprocess.Popen(
+            cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE
+        )
     except Exception as exc:
         print(f"remux of {out.name} not possible: {exc}")
         return False
@@ -895,7 +937,10 @@ def remux(out: Path, duration: int) -> bool:
         try:
             now = out.stat()
             if (now.st_ino, now.st_size, now.st_mtime_ns) != (
-                    before.st_ino, before.st_size, before.st_mtime_ns):
+                before.st_ino,
+                before.st_size,
+                before.st_mtime_ns,
+            ):
                 problem = "clip changed meanwhile"
             else:
                 os.utime(tmp, ns=(before.st_atime_ns, before.st_mtime_ns))
@@ -993,8 +1038,7 @@ def _follow_up(device_id: str, duration: int, saved: bool, done: int) -> tuple[i
         return None
 
 
-def _record_job(device_id: str, kind: str, duration: int,
-                hold: RtspHold, event_at: float) -> None:
+def _record_job(device_id: str, kind: str, duration: int, hold: RtspHold, event_at: float) -> None:
     """Worker thread: one clip, plus follow-ups for events that arrive meanwhile.
 
     All disk work happens here rather than in the MQTT callback — a USB disk
@@ -1081,13 +1125,13 @@ def record(device_id: str, kind: str) -> None:
         # First thing once the event is accepted: Ring's wake-up takes seconds,
         # and it should not wait for anything on this side.
         hold = RtspHold(device_id).start()
-        threading.Thread(target=_record_job,
-                         args=(device_id, kind, duration, hold, event_at),
-                         daemon=True).start()
+        threading.Thread(
+            target=_record_job, args=(device_id, kind, duration, hold, event_at), daemon=True
+        ).start()
     except Exception:
         if hold is not None:
             hold.close()
-        _release(device_id)     # e.g. out of threads/memory: do not stay "busy"
+        _release(device_id)  # e.g. out of threads/memory: do not stay "busy"
         raise
 
 
@@ -1215,7 +1259,7 @@ def on_connect(client: mqtt.Client, userdata, flags, reason_code, properties=Non
 
 def on_connect_fail(client: mqtt.Client, userdata) -> None:
     global _connect_failed
-    if not _connect_failed:         # once per outage, not once per retry
+    if not _connect_failed:  # once per outage, not once per retry
         print(f"MQTT broker {MQTT_HOST}:{MQTT_PORT} not reachable — retrying")
     _connect_failed = True
 
@@ -1290,16 +1334,20 @@ def main() -> None:
     client = build_client()
     # The network loop runs beside the main thread so that the main thread is
     # free to act on a signal.
-    loop = threading.Thread(target=client.loop_forever,
-                            kwargs={"retry_first_connection": True}, daemon=True)
+    loop = threading.Thread(
+        target=client.loop_forever, kwargs={"retry_first_connection": True}, daemon=True
+    )
     loop.start()
 
     while not _shutdown_signal and loop.is_alive():
         time.sleep(0.5)
 
     crashed = not _shutdown_signal
-    print("MQTT loop died — exiting so the container restarts" if crashed
-          else f"Signal {_shutdown_signal} — stopping")
+    print(
+        "MQTT loop died — exiting so the container restarts"
+        if crashed
+        else f"Signal {_shutdown_signal} — stopping"
+    )
     stop_recordings()
     try:
         client.disconnect()

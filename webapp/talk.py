@@ -58,10 +58,12 @@ TALK_CONNECT_TIMEOUT = float(os.getenv("TALK_CONNECT_TIMEOUT", "90"))
 def _main():
     """The webapp module. Imported lazily: main imports this module."""
     import main
+
     return main
 
 
 # ── Token format and redaction ────────────────────────────────────────────────
+
 
 def encode_token(refresh_token: str, hardware_id: str) -> str:
     """go2rtc's refresh-token format: base64 of {"rt": …, "hid": …}.
@@ -106,6 +108,7 @@ def _known_secrets() -> list[str]:
 
 # ── State: talk-auth.json ─────────────────────────────────────────────────────
 
+
 def auth_file() -> Path:
     env = os.getenv("TALK_AUTH_FILE")
     return Path(env) if env else _main().SETTINGS_FILE.parent / "talk-auth.json"
@@ -141,8 +144,11 @@ def available(device_id: str | None) -> bool:
     if not device_id:
         return False
     state = load_state()
-    return (bool(state.get("token")) and state.get("status") == "ok"
-            and device_id in (state.get("cameras") or {}))
+    return (
+        bool(state.get("token"))
+        and state.get("status") == "ok"
+        and device_id in (state.get("cameras") or {})
+    )
 
 
 def is_talk_stream(name: str) -> bool:
@@ -153,28 +159,33 @@ def talk_source(device_id: str, camera_id: int, token: str) -> str:
     # urlencode() percent-encodes the token; go2rtc's Dial unescapes it again
     # (pkg/ring/client.go:51). camera_id is the one go2rtc really uses: it is
     # Ring's numeric doorbot id. device_id is only checked for presence.
-    return "ring:?" + urlencode({"camera_id": str(camera_id), "device_id": device_id,
-                                 "refresh_token": token})
+    return "ring:?" + urlencode(
+        {"camera_id": str(camera_id), "device_id": device_id, "refresh_token": token}
+    )
 
 
 def public_status() -> dict:
     """Talk status for the settings sheet — never the token."""
     state = load_state()
-    names = (_main().load_settings().get("camera_names") or {})
+    names = _main().load_settings().get("camera_names") or {}
     cameras = state.get("cameras") or {}
     return {
-        "enabled":          bool(state.get("token")),
-        "status":           state.get("status") or ("ok" if state.get("token") else "off"),
-        "cameras":          [{"device_id": d, "name": names.get(d) or c.get("name") or d}
-                             for d, c in sorted(cameras.items())],
-        "unmatched":        state.get("unmatched") or [],
-        "error":            state.get("error"),
-        "enabled_at":       state.get("enabled_at"),
+        "enabled": bool(state.get("token")),
+        "status": state.get("status") or ("ok" if state.get("token") else "off"),
+        "cameras": [
+            {"device_id": d, "name": names.get(d) or c.get("name") or d}
+            for d, c in sorted(cameras.items())
+        ],
+        "unmatched": state.get("unmatched") or [],
+        "error": state.get("error"),
+        "enabled_at": state.get("enabled_at"),
         "token_updated_at": state.get("token_updated_at"),
-        "secure_hint":      "Talking needs the dashboard to be opened over HTTPS.",
+        "secure_hint": "Talking needs the dashboard to be opened over HTTPS.",
     }
 
+
 # ── go2rtc API ────────────────────────────────────────────────────────────────
+
 
 class TalkError(Exception):
     def __init__(self, message: str, auth_failed: bool = False):
@@ -185,13 +196,11 @@ class TalkError(Exception):
 async def _go2rtc(method: str, path: str, params: dict) -> tuple[int, str]:
     """One request to go2rtc's API. A seam for the tests."""
     m = _main()
-    resp = await m.http_client().request(method, f"{m.GO2RTC_URL}{path}", params=params,
-                                         timeout=60)
+    resp = await m.http_client().request(method, f"{m.GO2RTC_URL}{path}", params=params, timeout=60)
     return resp.status_code, resp.text
 
 
-_AUTH_FAILURE = re.compile(r"invalid_grant|status 40[13]|2FA required|refresh token",
-                           re.IGNORECASE)
+_AUTH_FAILURE = re.compile(r"invalid_grant|status 40[13]|2FA required|refresh token", re.IGNORECASE)
 
 
 async def discover(token: str) -> tuple[str, list[dict]]:
@@ -211,19 +220,23 @@ async def discover(token: str) -> tuple[str, list[dict]]:
         raise TalkError("Ring reports no cameras for this account.")
     if status >= 300:
         message = redact(text.strip(), token)[:300] or f"HTTP {status}"
-        raise TalkError(f"go2rtc could not use the Ring sign-in: {message}",
-                        auth_failed=bool(_AUTH_FAILURE.search(text)))
+        raise TalkError(
+            f"go2rtc could not use the Ring sign-in: {message}",
+            auth_failed=bool(_AUTH_FAILURE.search(text)),
+        )
     try:
         sources = json.loads(text).get("sources") or []
     except Exception:
-        raise TalkError("go2rtc answered /api/ring with something unexpected. "
-                        "Is this go2rtc older than 1.9.13?")
+        raise TalkError(
+            "go2rtc answered /api/ring with something unexpected. Is this go2rtc older than 1.9.13?"
+        )
 
     current, cameras = token, []
     for source in sources:
         url = source.get("url") or ""
-        if not url.startswith("ring:") or "snapshot" in parse_qs(urlsplit(url).query,
-                                                                  keep_blank_values=True):
+        if not url.startswith("ring:") or "snapshot" in parse_qs(
+            urlsplit(url).query, keep_blank_values=True
+        ):
             continue
         query = parse_qs(urlsplit(url).query)
         rotated = (query.get("refresh_token") or [""])[0]
@@ -233,9 +246,13 @@ async def discover(token: str) -> tuple[str, list[dict]]:
             camera_id = int((query.get("camera_id") or [""])[0])
         except ValueError:
             continue
-        cameras.append({"camera_id": camera_id,
-                        "device_id": (query.get("device_id") or [""])[0],
-                        "name": source.get("name") or ""})
+        cameras.append(
+            {
+                "camera_id": camera_id,
+                "device_id": (query.get("device_id") or [""])[0],
+                "name": source.get("name") or "",
+            }
+        )
     return current, cameras
 
 
@@ -286,14 +303,24 @@ async def enable(refresh_token: str, hw_id: str) -> dict:
     matched, unmatched = _match_cameras(found)
     now = time.time()
     state = load_state()
-    state.update({
-        "version": 1, "hardware_id": hw_id, "token": current, "status": "ok",
-        "error": None, "cameras": matched, "unmatched": unmatched,
-        "enabled_at": now, "token_updated_at": now,
-    })
+    state.update(
+        {
+            "version": 1,
+            "hardware_id": hw_id,
+            "token": current,
+            "status": "ok",
+            "error": None,
+            "cameras": matched,
+            "unmatched": unmatched,
+            "enabled_at": now,
+            "token_updated_at": now,
+        }
+    )
     save_state(state)
-    print(f"Talk enabled for {len(matched)} camera(s)"
-          + (f"; {len(unmatched)} Ring camera(s) not on this dashboard" if unmatched else ""))
+    print(
+        f"Talk enabled for {len(matched)} camera(s)"
+        + (f"; {len(unmatched)} Ring camera(s) not on this dashboard" if unmatched else "")
+    )
     return {"success": True, "cameras": len(matched), "unmatched": unmatched}
 
 
@@ -331,7 +358,9 @@ async def sync_token() -> None:
     state["status"], state["error"] = "ok", None
     save_state(state)
 
+
 # ── Session bookkeeping ───────────────────────────────────────────────────────
+
 
 class _Sessions:
     """Talk connections on this event loop. All talk streams share the one
@@ -360,7 +389,9 @@ def sessions() -> _Sessions:
         _sessions = _Sessions()
     return _sessions
 
+
 # ── Routes ────────────────────────────────────────────────────────────────────
+
 
 @router.get("/api/talk/status")
 async def talk_status():
@@ -405,15 +436,17 @@ async def talk_proxy(websocket: WebSocket, src: str):
     state = load_state()
     camera = (state.get("cameras") or {}).get(device_id or "")
     if not camera or not available(device_id):
-        await _send_error(websocket, "Talk is not enabled for this camera. "
-                                     "Enable it in Settings → Two-way talk.")
+        await _send_error(
+            websocket, "Talk is not enabled for this camera. Enable it in Settings → Two-way talk."
+        )
         await websocket.close()
         return
 
     s = sessions()
     name = f"{src}{TALK_SUFFIX}"
-    host_header = (websocket.headers.get("x-forwarded-host", "").split(",")[0]
-                   or websocket.headers.get("host", ""))
+    host_header = websocket.headers.get("x-forwarded-host", "").split(",")[
+        0
+    ] or websocket.headers.get("host", "")
     s.active += 1
     dialing = False
     started = time.monotonic()
@@ -428,14 +461,16 @@ async def talk_proxy(websocket: WebSocket, src: str):
         token = load_state().get("token") or ""
         if name not in s.registered or s.active == 1:
             if not await _register(name, talk_source(device_id, camera["camera_id"], token)):
-                await _send_error(websocket, "go2rtc refused the talk stream. "
-                                             "Is go2rtc 1.9.13 or newer running?")
+                await _send_error(
+                    websocket, "go2rtc refused the talk stream. Is go2rtc 1.9.13 or newer running?"
+                )
                 return
             s.registered.add(name)
         print(f"Talk session started on {src}")
 
         upstream_url = f"{m.GO2RTC_WS}/api/ws?src={quote(name, safe='')}"
         async with ws_lib.connect(upstream_url) as upstream:
+
             async def to_upstream():
                 try:
                     while True:
@@ -461,14 +496,18 @@ async def talk_proxy(websocket: WebSocket, src: str):
                                 s.dial_lock.release()
                         if '"webrtc/answer"' in message:
                             for candidate in await asyncio.to_thread(
-                                    m.webrtc_candidates, host_header):
-                                await websocket.send_text(json.dumps(
-                                    {"type": "webrtc/candidate", "value": candidate}))
+                                m.webrtc_candidates, host_header
+                            ):
+                                await websocket.send_text(
+                                    json.dumps({"type": "webrtc/candidate", "value": candidate})
+                                )
                         elif '"type":"error"' in message:
                             print(f"Talk on {src}: go2rtc reported {redact(message, token)[:300]}")
                             if _AUTH_FAILURE.search(message):
-                                _mark("reauth", "Ring no longer accepts the talk sign-in. "
-                                                "Enable talk again.")
+                                _mark(
+                                    "reauth",
+                                    "Ring no longer accepts the talk sign-in. Enable talk again.",
+                                )
                 except Exception:
                     pass
 
@@ -481,8 +520,9 @@ async def talk_proxy(websocket: WebSocket, src: str):
 
             tasks = [asyncio.create_task(to_upstream()), asyncio.create_task(to_client())]
             watchdog = asyncio.create_task(dial_timeout())
-            done, _ = await asyncio.wait(tasks, timeout=TALK_MAX_SECONDS,
-                                         return_when=asyncio.FIRST_COMPLETED)
+            done, _ = await asyncio.wait(
+                tasks, timeout=TALK_MAX_SECONDS, return_when=asyncio.FIRST_COMPLETED
+            )
             if not done:
                 await _send_error(websocket, "Talk session reached its time limit.")
             for task in [*tasks, watchdog]:

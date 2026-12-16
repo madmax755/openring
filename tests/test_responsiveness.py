@@ -19,7 +19,8 @@ import pytest
 
 def client(app):
     from fastapi.testclient import TestClient
-    return TestClient(app.app)      # no context manager: skips lifespan/MQTT
+
+    return TestClient(app.app)  # no context manager: skips lifespan/MQTT
 
 
 def lock(app):
@@ -79,6 +80,7 @@ def off_loop_probe(monkeypatch, target, name, result=None):
 
 # ── Camera list ───────────────────────────────────────────────────────────────
 
+
 def test_cameras_are_listed_while_go2rtc_is_down(app, monkeypatch):
     """The list came from go2rtc's API and was empty ("No cameras found")
     whenever go2rtc was slow or stopped, though go2rtc.yaml had it all along."""
@@ -87,8 +89,7 @@ def test_cameras_are_listed_while_go2rtc_is_down(app, monkeypatch):
 
     cameras = asyncio.run(app.get_cameras())
 
-    assert [(c["id"], c["stream"], c["device_id"]) for c in cameras] == [
-        ("front", "front", "abc")]
+    assert [(c["id"], c["stream"], c["device_id"]) for c in cameras] == [("front", "front", "abc")]
 
 
 def test_a_hanging_go2rtc_never_delays_a_list_that_has_cameras(app, monkeypatch):
@@ -103,7 +104,7 @@ def test_a_hanging_go2rtc_never_delays_a_list_that_has_cameras(app, monkeypatch)
         started = time.monotonic()
         cameras = await app.get_cameras()
         took = time.monotonic() - started
-        await asyncio.sleep(0)              # let the background query start
+        await asyncio.sleep(0)  # let the background query start
         await app.get_cameras()
         return cameras, took
 
@@ -153,11 +154,17 @@ def test_an_empty_config_waits_for_go2rtc_once_and_briefly(app, monkeypatch):
 def test_hand_registered_streams_are_merged_in(app, monkeypatch):
     streams(app)
     monkeypatch.setattr(app, "_go2rtc_runtime", (time.monotonic() - 3600, {}))  # stale
-    fake_http(app, monkeypatch, lambda url: FakeResponse({
-        "front": {"producers": None},                 # idle: go2rtc sends null
-        "garage": {"producers": [{"url": "rtsp://ring-mqtt:8554/zzz_live"}]},
-        "shed": {"producers": []},
-    }))
+    fake_http(
+        app,
+        monkeypatch,
+        lambda url: FakeResponse(
+            {
+                "front": {"producers": None},  # idle: go2rtc sends null
+                "garage": {"producers": [{"url": "rtsp://ring-mqtt:8554/zzz_live"}]},
+                "shed": {"producers": []},
+            }
+        ),
+    )
 
     async def run():
         await app.get_cameras()
@@ -173,14 +180,22 @@ def test_hand_registered_streams_are_merged_in(app, monkeypatch):
 
 
 def test_foreign_yaml_streams_are_listed_without_go2rtc(app, monkeypatch):
-    streams(app, "streams:\n  front: rtsp://ring-mqtt:8554/abc_live\n"
-                 "  garage: rtsp://192.168.1.50/stream\n")
+    streams(
+        app,
+        "streams:\n  front: rtsp://ring-mqtt:8554/abc_live\n  garage: rtsp://192.168.1.50/stream\n",
+    )
     fake_http(app, monkeypatch, lambda url: OSError("down"))
 
     cameras = {c["id"]: c for c in asyncio.run(app.get_cameras())}
 
-    assert cameras["garage"] == {"id": "garage", "name": "Garage", "stream": "garage",
-                                 "device_id": None, "has_snapshot": False, "talk": False}
+    assert cameras["garage"] == {
+        "id": "garage",
+        "name": "Garage",
+        "stream": "garage",
+        "device_id": None,
+        "has_snapshot": False,
+        "talk": False,
+    }
     assert app.go2rtc_streams() == {"front": "abc"}, "only Ring cameras have a device id"
 
 
@@ -204,7 +219,7 @@ def test_the_camera_list_does_not_wait_for_the_credential_sync(app, monkeypatch,
 def test_an_unchanged_config_is_not_synced_again(app, monkeypatch):
     streams(app)
     app.sync_go2rtc_credentials()
-    monkeypatch.setattr(app.asyncio, "to_thread", None)   # any use would raise
+    monkeypatch.setattr(app.asyncio, "to_thread", None)  # any use would raise
 
     async def run():
         app.refresh_go2rtc_credentials()
@@ -214,6 +229,7 @@ def test_an_unchanged_config_is_not_synced_again(app, monkeypatch):
 
 
 # ── go2rtc.yaml cache ─────────────────────────────────────────────────────────
+
 
 def test_the_stream_config_is_parsed_once_until_it_changes(app, monkeypatch):
     streams(app)
@@ -225,8 +241,11 @@ def test_the_stream_config_is_parsed_once_until_it_changes(app, monkeypatch):
         assert app.go2rtc_streams() == {"front": "abc"}
     assert len(parses) == 1
 
-    streams(app, "streams:\n  front: rtsp://ring-mqtt:8554/abc_live\n"
-                 "  back: rtsp://ring-mqtt:8554/def_live\n")
+    streams(
+        app,
+        "streams:\n  front: rtsp://ring-mqtt:8554/abc_live\n"
+        "  back: rtsp://ring-mqtt:8554/def_live\n",
+    )
     assert app.go2rtc_streams() == {"front": "abc", "back": "def"}
     assert len(parses) == 2
 
@@ -246,6 +265,7 @@ def test_callers_cannot_corrupt_the_cached_streams(app):
 
 
 # ── Blocking work leaves the event loop ───────────────────────────────────────
+
 
 def test_recordings_are_listed_off_the_event_loop(app, monkeypatch):
     on_loop = off_loop_probe(monkeypatch, app, "list_recordings", list)
@@ -296,9 +316,9 @@ def test_password_checks_run_off_the_event_loop(app, monkeypatch):
     async def run():
         from starlette.requests import Request
         from starlette.responses import Response
+
         request = Request({"type": "http", "headers": [], "client": ("1.2.3.4", 1)})
-        return await app.app_login(app.AppLoginRequest(password="hunter22"),
-                                   request, Response())
+        return await app.app_login(app.AppLoginRequest(password="hunter22"), request, Response())
 
     assert asyncio.run(run()) == {"success": True}
     assert on_loop == [False]
@@ -322,7 +342,7 @@ def test_an_overlong_password_is_refused_cleanly(app):
     """bcrypt 5 raises for more than 72 bytes instead of truncating; that was
     an unhandled 500."""
     response = client(app).post("/api/app/set-password", json={"password": "x" * 100})
-    assert response.status_code in (200, 400)       # 200 on bcrypt < 5
+    assert response.status_code in (200, 400)  # 200 on bcrypt < 5
     if response.status_code == 200:
         return
     assert app.load_settings()["app_password_hash"] == ""
@@ -332,8 +352,9 @@ def test_an_overlong_password_is_refused_cleanly(app):
 
 def test_saving_cameras_talks_to_go2rtc_off_the_event_loop(app, monkeypatch):
     on_loop = off_loop_probe(monkeypatch, app, "_go2rtc_put_stream", True)
-    request = app.CameraSelectionRequest(cameras=[
-        app.CameraSelection(device_id="aabbcc112233", name="Front Door")])
+    request = app.CameraSelectionRequest(
+        cameras=[app.CameraSelection(device_id="aabbcc112233", name="Front Door")]
+    )
 
     assert asyncio.run(app.save_camera_config(request)) == {"enabled": 1, "disabled": 0}
     assert on_loop == [False]
@@ -350,8 +371,7 @@ def test_ring_mqtt_is_restarted_off_the_event_loop(app, monkeypatch):
         async def async_close(self):
             pass
 
-    monkeypatch.setattr(app, "_capture_token",
-                        lambda: (FakeAuth(), {"refresh_token": "tok"}))
+    monkeypatch.setattr(app, "_capture_token", lambda: (FakeAuth(), {"refresh_token": "tok"}))
     result = asyncio.run(app.ring_login(app.RingLoginRequest(email="a@b.c", password="p")))
 
     assert result == {"success": True}
@@ -360,6 +380,7 @@ def test_ring_mqtt_is_restarted_off_the_event_loop(app, monkeypatch):
 
 def test_a_failed_ring_login_closes_its_http_session(app, monkeypatch):
     from fastapi import HTTPException
+
     closed = []
 
     class FakeAuth:
@@ -388,22 +409,36 @@ def test_the_docker_sdk_is_not_loaded_at_startup(app):
     code = "import sys; sys.path.insert(0, 'webapp'); import main; print('docker' in sys.modules)"
     import sys
     from pathlib import Path
-    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True,
-                         cwd=Path(__file__).resolve().parents[1])
+
+    out = subprocess.run(
+        [sys.executable, "-c", code],
+        capture_output=True,
+        text=True,
+        cwd=Path(__file__).resolve().parents[1],
+    )
     assert out.stdout.strip().splitlines()[-1] == "False", out.stderr
 
 
 # ── Middleware ────────────────────────────────────────────────────────────────
 
+
 def test_the_auth_middleware_is_plain_asgi(app):
     from starlette.middleware.base import BaseHTTPMiddleware
+
     assert not issubclass(app.AuthMiddleware, BaseHTTPMiddleware)
     assert not any(issubclass(m.cls, BaseHTTPMiddleware) for m in app.app.user_middleware)
 
 
-@pytest.mark.parametrize("path", [
-    "/api/settings", "/api/snapshot/abc", "/stream/front", "/recordings/files/a/b.mp4",
-    "/proxy/go2rtc/video-rtc.js"])
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/api/settings",
+        "/api/snapshot/abc",
+        "/stream/front",
+        "/recordings/files/a/b.mp4",
+        "/proxy/go2rtc/video-rtc.js",
+    ],
+)
 def test_protected_paths_need_a_session(app, path):
     lock(app)
     response = client(app).get(path)
@@ -420,14 +455,22 @@ def test_the_login_screen_can_still_load_its_state(app, path):
 def test_unprotected_paths_are_not_refused_when_locked(app):
     """Anything outside the protected prefixes is the static frontend."""
     lock(app)
-    assert client(app).get("/index.html").status_code == 404    # no build here
+    assert client(app).get("/index.html").status_code == 404  # no build here
 
 
 # ── Compression ───────────────────────────────────────────────────────────────
 
+
 def fill_events(app, n=60):
-    app.events.extend({"id": str(i), "device_id": "cam", "kind": "motion",
-                       "timestamp": "2026-01-01T00:00:00+00:00"} for i in range(n))
+    app.events.extend(
+        {
+            "id": str(i),
+            "device_id": "cam",
+            "kind": "motion",
+            "timestamp": "2026-01-01T00:00:00+00:00",
+        }
+        for i in range(n)
+    )
 
 
 def test_json_is_gzipped(app):
@@ -451,7 +494,7 @@ def test_small_responses_are_left_alone(app):
 
 
 def test_snapshots_are_not_gzipped(app):
-    app.snapshots["abc"] = b"\xff\xd8" + b"a" * 20000      # compressible on purpose
+    app.snapshots["abc"] = b"\xff\xd8" + b"a" * 20000  # compressible on purpose
     response = client(app).get("/api/snapshot/abc", headers={"accept-encoding": "gzip"})
     assert "content-encoding" not in response.headers
     assert response.content == app.snapshots["abc"]
@@ -461,19 +504,23 @@ def test_recordings_are_not_gzipped(app):
     folder = app.VIDEO_PATH / "cam"
     folder.mkdir(parents=True)
     (folder / "a_motion.mp4").write_bytes(b"x" * 20000)
-    response = client(app).get("/recordings/files/cam/a_motion.mp4",
-                               headers={"accept-encoding": "gzip"})
+    response = client(app).get(
+        "/recordings/files/cam/a_motion.mp4", headers={"accept-encoding": "gzip"}
+    )
     assert "content-encoding" not in response.headers
     assert response.headers["content-length"] == "20000"
 
 
-@pytest.mark.parametrize("path,compressed", [
-    ("/stream/front", False),
-    ("/recordings/files/cam/a.mp4", False),
-    ("/api/snapshot/abc", False),
-    ("/api/recordings", True),
-    ("/assets/index-abc.js", True),
-])
+@pytest.mark.parametrize(
+    "path,compressed",
+    [
+        ("/stream/front", False),
+        ("/recordings/files/cam/a.mp4", False),
+        ("/api/snapshot/abc", False),
+        ("/api/recordings", True),
+        ("/assets/index-abc.js", True),
+    ],
+)
 def test_compression_is_decided_by_path(app, path, compressed):
     """Checked against a stand-in app, so it holds whatever the real route
     would have answered (the MJPEG route needs ffmpeg and a camera)."""
@@ -500,8 +547,7 @@ def test_static_assets_are_gzipped_and_keep_their_cache_headers(app, tmp_path):
     site.add_middleware(app.CompressionMiddleware, minimum_size=1024, compresslevel=5)
     site.mount("/", app.FrontendFiles(directory=str(tmp_path), html=True))
 
-    response = TestClient(site).get("/assets/index-abc123.js",
-                                    headers={"accept-encoding": "gzip"})
+    response = TestClient(site).get("/assets/index-abc123.js", headers={"accept-encoding": "gzip"})
     assert response.headers["content-encoding"] == "gzip"
     assert "immutable" in response.headers["cache-control"]
     assert response.text == script
@@ -509,8 +555,10 @@ def test_static_assets_are_gzipped_and_keep_their_cache_headers(app, tmp_path):
 
 # ── JSON routes skip FastAPI's encoder ────────────────────────────────────────
 
+
 def test_plain_json_routes_bypass_the_slow_encoder(app, monkeypatch):
     import fastapi.routing
+
     fill_events(app, 5)
     app.device_states["abc"] = {"id": "abc", "type": "camera"}
 
@@ -537,8 +585,13 @@ SCRIPT = b"export class VideoRTC extends HTMLElement {}\n" * 50
 
 
 def test_the_player_script_is_fetched_once_and_cacheable(app, monkeypatch):
-    calls = fake_http(app, monkeypatch, lambda url: FakeResponse(
-        content=SCRIPT, headers={"content-type": "application/javascript"}))
+    calls = fake_http(
+        app,
+        monkeypatch,
+        lambda url: FakeResponse(
+            content=SCRIPT, headers={"content-type": "application/javascript"}
+        ),
+    )
     session = client(app)
 
     first = session.get("/proxy/go2rtc/video-rtc.js")
@@ -595,8 +648,7 @@ def test_one_http_client_is_shared(app, monkeypatch):
         async def aclose(self):
             created.append("closed")
 
-    monkeypatch.setattr(app.httpx, "AsyncClient",
-                        lambda **kw: created.append(kw) or Client())
+    monkeypatch.setattr(app.httpx, "AsyncClient", lambda **kw: created.append(kw) or Client())
 
     async def run():
         first, second = app.http_client(), app.http_client()
@@ -610,12 +662,13 @@ def test_one_http_client_is_shared(app, monkeypatch):
 
 # ── Recordings ────────────────────────────────────────────────────────────────
 
+
 @pytest.fixture
 def clip(app):
     folder = app.VIDEO_PATH / "cam"
     folder.mkdir(parents=True)
     path = folder / "20260101_120000_motion.mp4"
-    path.write_bytes(bytes(range(256)) * 40)        # 10240 distinct-ish bytes
+    path.write_bytes(bytes(range(256)) * 40)  # 10240 distinct-ish bytes
     return path
 
 
@@ -634,8 +687,7 @@ def test_a_whole_clip_arrives_intact_across_chunks(app, clip, monkeypatch):
 
 def test_a_range_spanning_chunks_is_exact(app, clip, monkeypatch):
     monkeypatch.setattr(app, "CLIP_CHUNK_SIZE", 1000)
-    r = client(app).get(f"/recordings/files/cam/{clip.name}",
-                        headers={"range": "bytes=500-3499"})
+    r = client(app).get(f"/recordings/files/cam/{clip.name}", headers={"range": "bytes=500-3499"})
     assert r.status_code == 206
     assert r.content == clip.read_bytes()[500:3500]
     assert r.headers["content-range"] == "bytes 500-3499/10240"
@@ -655,6 +707,7 @@ def test_a_range_past_the_end_is_still_a_416(app, clip):
 
 
 # ── Snapshots ─────────────────────────────────────────────────────────────────
+
 
 def test_an_unchanged_snapshot_is_a_304(app, mqtt_handler):
     mqtt_handler("ring/loc/camera/abc/snapshot/image", b"\xff\xd8first")
@@ -750,6 +803,7 @@ def test_a_republished_identical_snapshot_is_not_announced(app, mqtt_handler, br
 def test_the_snapshot_message_reaches_a_connected_browser(app, mqtt_handler):
     """End to end: MQTT thread → event loop → /ws/events."""
     from fastapi.testclient import TestClient
+
     with TestClient(app.app).websocket_connect("/ws/events") as ws:
         assert ws.receive_json()["type"] == "history"
         assert ws.receive_json()["type"] == "stream_statuses"
@@ -766,6 +820,7 @@ def test_the_snapshot_message_reaches_a_connected_browser(app, mqtt_handler):
 
 
 # ── MJPEG fallback ────────────────────────────────────────────────────────────
+
 
 def test_the_mjpeg_defaults_are_light(app):
     assert app.MJPEG_FPS <= 5
@@ -802,11 +857,29 @@ def test_ffmpeg_accepts_the_filter_and_produces_small_slow_frames(app, tmp_path)
     filters = command[command.index("-vf") + 1]
     out = tmp_path / "out.mjpeg"
     result = subprocess.run(
-        ["ffmpeg", "-loglevel", "error", "-f", "lavfi",
-         "-i", "testsrc=size=1280x720:rate=15", "-t", "2",
-         "-an", "-vf", filters, "-f", "mpjpeg",
-         "-q:v", str(app.MJPEG_QUALITY), str(out)],
-        capture_output=True, text=True, timeout=60)
+        [
+            "ffmpeg",
+            "-loglevel",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc=size=1280x720:rate=15",
+            "-t",
+            "2",
+            "-an",
+            "-vf",
+            filters,
+            "-f",
+            "mpjpeg",
+            "-q:v",
+            str(app.MJPEG_QUALITY),
+            str(out),
+        ],
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
     assert result.returncode == 0, result.stderr
 
     data = out.read_bytes()
@@ -815,8 +888,8 @@ def test_ffmpeg_accepts_the_filter_and_produces_small_slow_frames(app, tmp_path)
 
     # Frame size from the first JPEG's SOF0 marker: FF C0, length, precision, h, w.
     sof = data.index(b"\xff\xc0")
-    height = int.from_bytes(data[sof + 5:sof + 7], "big")
-    width = int.from_bytes(data[sof + 7:sof + 9], "big")
+    height = int.from_bytes(data[sof + 5 : sof + 7], "big")
+    width = int.from_bytes(data[sof + 7 : sof + 9], "big")
     assert (width, height) == (854, 480)
 
 
@@ -825,17 +898,33 @@ def test_small_sources_are_not_scaled_up(app, tmp_path):
     command = app.mjpeg_command("unused")
     out = tmp_path / "out.mjpeg"
     subprocess.run(
-        ["ffmpeg", "-loglevel", "error", "-f", "lavfi",
-         "-i", "testsrc=size=320x240:rate=15", "-t", "1",
-         "-vf", command[command.index("-vf") + 1], "-f", "mpjpeg", str(out)],
-        check=True, timeout=60)
+        [
+            "ffmpeg",
+            "-loglevel",
+            "error",
+            "-f",
+            "lavfi",
+            "-i",
+            "testsrc=size=320x240:rate=15",
+            "-t",
+            "1",
+            "-vf",
+            command[command.index("-vf") + 1],
+            "-f",
+            "mpjpeg",
+            str(out),
+        ],
+        check=True,
+        timeout=60,
+    )
     data = out.read_bytes()
     sof = data.index(b"\xff\xc0")
-    assert int.from_bytes(data[sof + 5:sof + 7], "big") == 240
+    assert int.from_bytes(data[sof + 5 : sof + 7], "big") == 240
 
 
 class FakeFfmpeg:
     """Stands in for the ffmpeg process: a few chunks, then end of stream."""
+
     started: list = []
 
     def __init__(self, chunks):
@@ -909,8 +998,9 @@ def test_the_caps_can_be_lifted(app, ffmpeg, monkeypatch):
 
 def test_a_slot_is_freed_even_if_the_stream_never_starts(app):
     """A viewer gone before the first chunk never runs the generator."""
+
     async def never():
-        yield b""       # pragma: no cover
+        yield b""  # pragma: no cover
 
     async def run():
         assert app._mjpeg_acquire("front")
@@ -938,6 +1028,7 @@ def test_an_unknown_stream_is_a_404_without_a_slot(app, monkeypatch):
 # ── Notification wording ──────────────────────────────────────────────────────
 # (The full notification behaviour is covered in test_notifications.py.)
 
+
 @pytest.fixture
 def notifications(app, monkeypatch):
     sent = []
@@ -947,15 +1038,22 @@ def notifications(app, monkeypatch):
         return True, "HTTP 200"
 
     monkeypatch.setattr(app, "post_notification", post)
-    app.save_settings({**app.SETTINGS_DEFAULTS, "notify_url": "https://ntfy.sh/t",
-                       "camera_names": {"5c475e": "Front Door"}})
+    app.save_settings(
+        {
+            **app.SETTINGS_DEFAULTS,
+            "notify_url": "https://ntfy.sh/t",
+            "camera_names": {"5c475e": "Front Door"},
+        }
+    )
     return sent
 
 
 def test_notifications_use_the_cameras_name(app, notifications):
-    for event in ({"id": "e1", "kind": "motion", "device_id": "5c475e"},
-                  {"id": "e2", "kind": "motion", "device_id": "5c475e", "person_detected": True},
-                  {"id": "e3", "kind": "ding", "device_id": "5c475e"}):
+    for event in (
+        {"id": "e1", "kind": "motion", "device_id": "5c475e"},
+        {"id": "e2", "kind": "motion", "device_id": "5c475e", "person_detected": True},
+        {"id": "e3", "kind": "ding", "device_id": "5c475e"},
+    ):
         asyncio.run(app.notify_url_event(event))
 
     assert notifications == [
@@ -1000,6 +1098,7 @@ def test_device_alerts_use_the_cameras_name(app, notifications):
 
 # ── Sessions survive a restart ────────────────────────────────────────────────
 
+
 def restart(app):
     app.app_sessions.clear()
     app.load_sessions()
@@ -1025,8 +1124,10 @@ def test_the_session_file_holds_no_usable_token(app):
     assert token not in stored
     assert token not in app.app_sessions
     assert list(json.loads(stored)["sessions"]) == [app.hashlib.sha256(token.encode()).hexdigest()]
-    assert app.hashlib.sha256(app.load_settings()["app_password_hash"].encode()).hexdigest()[:16] \
+    assert (
+        app.hashlib.sha256(app.load_settings()["app_password_hash"].encode()).hexdigest()[:16]
         == json.loads(stored)["password"]
+    )
     assert app.SESSIONS_FILE.stat().st_mode & 0o777 == 0o600
 
     # Presenting what is on disk as a cookie must not work.
@@ -1039,14 +1140,25 @@ def test_the_session_file_is_written_atomically(app):
     lock(app)
     client(app).post("/api/app/login", json={"password": "hunter22"})
     assert sorted(p.name for p in app.SESSIONS_FILE.parent.iterdir()) == [
-        "sessions.json", "settings.json"]
+        "sessions.json",
+        "settings.json",
+    ]
 
 
 def test_expired_sessions_are_not_restored(app):
     app.SESSIONS_FILE.parent.mkdir(parents=True, exist_ok=True)
-    app.SESSIONS_FILE.write_text(json.dumps({
-        "password": app._password_fingerprint(),
-        "sessions": {"a" * 64: time.time() - 1, "b" * 64: time.time() + 60, "c" * 64: "soon"}}))
+    app.SESSIONS_FILE.write_text(
+        json.dumps(
+            {
+                "password": app._password_fingerprint(),
+                "sessions": {
+                    "a" * 64: time.time() - 1,
+                    "b" * 64: time.time() + 60,
+                    "c" * 64: "soon",
+                },
+            }
+        )
+    )
     app.load_sessions()
     assert list(app.app_sessions) == ["b" * 64]
 
@@ -1068,6 +1180,7 @@ def test_sessions_do_not_survive_a_password_reset_by_hand(app):
 
 def test_concurrent_session_saves_never_lose_a_login(app):
     import threading
+
     app.app_sessions.clear()
     barrier = threading.Barrier(8)
 
@@ -1109,8 +1222,9 @@ def test_a_password_change_clears_stored_sessions(app):
     lock(app)
     session = client(app)
     session.post("/api/app/login", json={"password": "hunter22"})
-    asyncio.run(app.set_password(
-        app.SetPasswordRequest(password="different", current_password="hunter22")))
+    asyncio.run(
+        app.set_password(app.SetPasswordRequest(password="different", current_password="hunter22"))
+    )
 
     restart(app)
     assert session.get("/api/settings").status_code == 401
@@ -1121,7 +1235,7 @@ def test_checking_a_session_does_not_sweep_the_table(app):
     lock(app)
     session = client(app)
     session.post("/api/app/login", json={"password": "hunter22"})
-    app.app_sessions["other"] = time.time() - 1         # expired, someone else's
+    app.app_sessions["other"] = time.time() - 1  # expired, someone else's
 
     assert session.get("/api/settings").status_code == 200
     assert "other" in app.app_sessions, "sweeping belongs to login, not every request"
@@ -1139,12 +1253,14 @@ def test_old_login_failures_do_not_accumulate(app):
 
 # ── Disk writes leave the MQTT thread ─────────────────────────────────────────
 
+
 def test_an_event_is_not_written_on_the_mqtt_thread(app, mqtt_handler, monkeypatch):
     monkeypatch.setattr(app._writer, "delay", 60)
     writes = []
     real = app._atomic_write
-    monkeypatch.setattr(app, "_atomic_write",
-                        lambda path, text: writes.append(path.name) or real(path, text))
+    monkeypatch.setattr(
+        app, "_atomic_write", lambda path, text: writes.append(path.name) or real(path, text)
+    )
 
     for _ in range(20):
         mqtt_handler("ring/loc/camera/cam1/motion/state", "ON")
@@ -1173,7 +1289,8 @@ def test_queued_writes_happen_on_their_own_shortly_after(app, mqtt_handler, monk
 
     deadline = time.monotonic() + 5
     while time.monotonic() < deadline and not (
-            app.EVENTS_FILE.exists() and (app.SNAPSHOT_DIR / "cam1.jpg").exists()):
+        app.EVENTS_FILE.exists() and (app.SNAPSHOT_DIR / "cam1.jpg").exists()
+    ):
         time.sleep(0.02)
 
     assert json.loads(app.EVENTS_FILE.read_text())[0]["device_id"] == "cam1"
@@ -1205,6 +1322,7 @@ def test_a_failing_write_does_not_stop_the_others(app, capsys):
 def test_shutdown_flushes_what_is_still_queued(app, mqtt_handler, monkeypatch):
     import paho.mqtt.client as mqtt
     from fastapi.testclient import TestClient
+
     monkeypatch.setattr(mqtt.Client, "connect_async", lambda self, *a, **kw: None)
     monkeypatch.setattr(mqtt.Client, "loop_start", lambda self: None)
     monkeypatch.setattr(mqtt.Client, "loop_stop", lambda self: None)
@@ -1218,6 +1336,7 @@ def test_shutdown_flushes_what_is_still_queued(app, mqtt_handler, monkeypatch):
 
 
 # ── Less work per MQTT message ────────────────────────────────────────────────
+
 
 def test_an_unchanged_device_state_is_not_rebroadcast(app, mqtt_handler, broadcasts):
     state = json.dumps({"batteryLevel": 80, "wirelessSignal": -50})
@@ -1305,6 +1424,7 @@ def test_a_stalled_browser_does_not_block_the_others(app, monkeypatch):
 
 def test_a_refused_broker_connection_is_not_reported_as_connected(app, monkeypatch):
     import paho.mqtt.client as mqtt
+
     monkeypatch.setattr(mqtt.Client, "connect_async", lambda self, *a, **kw: None)
     monkeypatch.setattr(mqtt.Client, "loop_start", lambda self: None)
     subscribed = []
@@ -1325,7 +1445,6 @@ def test_a_refused_broker_connection_is_not_reported_as_connected(app, monkeypat
     assert app._mqtt_connected is True and subscribed == ["ring/#"]
 
 
-
 def test_a_broken_ring_config_does_not_leak_mjpeg_slots(app, monkeypatch):
     """rtsp_url() raised on a half-written ring-mqtt config.json after a slot
     was taken; two such requests left the camera's MJPEG answering 503 for good."""
@@ -1336,7 +1455,11 @@ def test_a_broken_ring_config_does_not_leak_mjpeg_slots(app, monkeypatch):
     assert app.load_ring_config() == {}
 
     calls = []
-    monkeypatch.setattr(app, "mjpeg_command", lambda url: calls.append(url) or (_ for _ in ()).throw(RuntimeError("boom")))
+    monkeypatch.setattr(
+        app,
+        "mjpeg_command",
+        lambda url: calls.append(url) or (_ for _ in ()).throw(RuntimeError("boom")),
+    )
     c = client(app)
     for _ in range(4):
         try:

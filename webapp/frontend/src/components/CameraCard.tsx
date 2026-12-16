@@ -1,5 +1,20 @@
 import { memo, useCallback, useEffect, useRef, useState } from 'react'
-import { Battery, BatteryFull, BatteryLow, BatteryMedium, Loader2, Maximize2, Play, Square, VideoOff, Volume2, VolumeX, Wifi, WifiLow, X } from 'lucide-react'
+import {
+  Battery,
+  BatteryFull,
+  BatteryLow,
+  BatteryMedium,
+  Loader2,
+  Maximize2,
+  Play,
+  Square,
+  VideoOff,
+  Volume2,
+  VolumeX,
+  Wifi,
+  WifiLow,
+  X,
+} from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import TalkButton from '@/components/TalkButton'
 import { useBackToClose } from '@/hooks/useBackToClose'
@@ -14,10 +29,7 @@ declare global {
   // eslint-disable-next-line @typescript-eslint/no-namespace -- augmenting the global JSX namespace
   namespace JSX {
     interface IntrinsicElements {
-      'video-rtc': React.DetailedHTMLProps<
-        React.HTMLAttributes<HTMLElement> & { src?: string },
-        HTMLElement
-      >
+      'video-rtc': React.DetailedHTMLProps<React.HTMLAttributes<HTMLElement> & { src?: string }, HTMLElement>
     }
   }
 }
@@ -57,7 +69,13 @@ const STILL_WATCHING_GRACE_MS = 60_000
 
 type StreamPhase = 'connecting' | 'waking' | 'failed'
 
-function VideoPlayer({ streamName, label, status, snapshotUrl, onPictureChange }: {
+function VideoPlayer({
+  streamName,
+  label,
+  status,
+  snapshotUrl,
+  onPictureChange,
+}: {
   streamName: string
   label: string
   /** Told when the first frame is on screen, and when a new attempt starts over. */
@@ -111,10 +129,12 @@ function VideoPlayer({ streamName, label, status, snapshotUrl, onPictureChange }
   // playing must not be declared failed 75 s in.
   useEffect(() => {
     if (hasPicture) return
-    const hint = setTimeout(() => setPhase(p => (p === 'connecting' ? 'waking' : p)),
-      WAKING_HINT_AFTER_MS)
+    const hint = setTimeout(() => setPhase(p => (p === 'connecting' ? 'waking' : p)), WAKING_HINT_AFTER_MS)
     const giveUp = setTimeout(() => setPhase('failed'), GIVE_UP_AFTER_MS)
-    return () => { clearTimeout(hint); clearTimeout(giveUp) }
+    return () => {
+      clearTimeout(hint)
+      clearTimeout(giveUp)
+    }
   }, [streamName, mode, attempt, hasPicture])
 
   // `src` must be assigned as a *property*, not a JSX attribute. VideoRTC starts
@@ -131,7 +151,11 @@ function VideoPlayer({ streamName, label, status, snapshotUrl, onPictureChange }
       // leaves the DOM (DISCONNECT_TIMEOUT, meant for elements that are being
       // moved). Here it is never coming back, and those 5 s overlapped with
       // whatever replaced it: the MJPEG fallback, or the retry's connection.
-      try { el.ondisconnect?.() } catch { /* never connected — nothing to close */ }
+      try {
+        el.ondisconnect?.()
+      } catch {
+        /* never connected — nothing to close */
+      }
     }
   }, [wsUrl, rtcReady, mode, attempt, gaveUp])
 
@@ -145,11 +169,15 @@ function VideoPlayer({ streamName, label, status, snapshotUrl, onPictureChange }
     // button and offered play/pause and a seek bar that mean nothing for a
     // live feed; sound has its own button below. Re-applied on every load in
     // case the player resets them when it reconnects.
-    const noControls = () => { video.controls = false }
+    const noControls = () => {
+      video.controls = false
+    }
     noControls()
     video.playsInline = true
     const update = () => reportAspect(streamName, video.videoWidth, video.videoHeight)
-    const picture = () => { if (video.videoWidth > 0) setHasPicture(true) }
+    const picture = () => {
+      if (video.videoWidth > 0) setHasPicture(true)
+    }
     const sound = () => setMuted(video.muted)
     update()
     picture()
@@ -176,16 +204,26 @@ function VideoPlayer({ streamName, label, status, snapshotUrl, onPictureChange }
     video.muted = !video.muted
     // Unmuting is a user gesture, which is what lets a muted autoplay start
     // its sound; resume in case the browser paused it on the way.
-    if (!video.muted) video.play().catch(() => { /* still playing muted */ })
+    if (!video.muted)
+      video.play().catch(() => {
+        /* still playing muted */
+      })
   }
 
   const markPicture = useCallback(() => setHasPicture(true), [])
 
-  useEffect(() => { onPictureChange?.(hasPicture) }, [hasPicture, onPictureChange])
+  useEffect(() => {
+    onPictureChange?.(hasPicture)
+  }, [hasPicture, onPictureChange])
 
   const waiting = !hasPicture && (
-    <StreamStatus phase={phase} status={status} startedAt={startedAt} snapshotUrl={snapshotUrl}
-      onRetry={() => setAttempt(n => n + 1)} />
+    <StreamStatus
+      phase={phase}
+      status={status}
+      startedAt={startedAt}
+      snapshotUrl={snapshotUrl}
+      onRetry={() => setAttempt(n => n + 1)}
+    />
   )
 
   if (gaveUp) {
@@ -219,15 +257,22 @@ function VideoPlayer({ streamName, label, status, snapshotUrl, onPictureChange }
             {muted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
           </button>
         )}
-        <TransportSwitch label="MJPEG" title="Switch to the MJPEG fallback"
-          onClick={() => setMode('mjpeg')} />
+        <TransportSwitch
+          label="MJPEG"
+          title="Switch to the MJPEG fallback"
+          onClick={() => setMode('mjpeg')}
+        />
       </div>
     )
   }
 
   if (mode === 'webrtc' && rtcState === 'loading') {
     return (
-      <div className="w-full h-full flex items-center justify-center" role="status" aria-label="Loading player">
+      <div
+        className="w-full h-full flex items-center justify-center"
+        role="status"
+        aria-label="Loading player"
+      >
         <Loader2 className="h-6 w-6 animate-spin text-white/40" />
       </div>
     )
@@ -240,16 +285,13 @@ function VideoPlayer({ streamName, label, status, snapshotUrl, onPictureChange }
       {/* Only offered when the user chose MJPEG; if the player script failed
           to load there is nothing to switch back to. */}
       {rtcReady && (
-        <TransportSwitch label="WebRTC" title="Switch back to WebRTC"
-          onClick={() => setMode('webrtc')} />
+        <TransportSwitch label="WebRTC" title="Switch back to WebRTC" onClick={() => setMode('webrtc')} />
       )}
     </div>
   )
 }
 
-function TransportSwitch({ label, title, onClick }: {
-  label: string; title: string; onClick: () => void
-}) {
+function TransportSwitch({ label, title, onClick }: { label: string; title: string; onClick: () => void }) {
   return (
     <button
       type="button"
@@ -278,10 +320,20 @@ function Elapsed({ since }: { since: number }) {
     return () => clearInterval(timer)
   }, [since])
   // Hidden from screen readers — a live region that changes every second is noise.
-  return <span aria-hidden className="tabular-nums">{Math.max(0, Math.round((now - since) / 1000))} s</span>
+  return (
+    <span aria-hidden className="tabular-nums">
+      {Math.max(0, Math.round((now - since) / 1000))} s
+    </span>
+  )
 }
 
-function StreamStatus({ phase, status, startedAt, snapshotUrl, onRetry }: {
+function StreamStatus({
+  phase,
+  status,
+  startedAt,
+  snapshotUrl,
+  onRetry,
+}: {
   phase: StreamPhase
   status?: RingStreamStatus
   startedAt: number
@@ -290,10 +342,8 @@ function StreamStatus({ phase, status, startedAt, snapshotUrl, onRetry }: {
 }) {
   // With a backend that reports no status, fall back on time: a few seconds
   // in, the camera waking up is the only thing left to be waiting for.
-  const stage = status === 'active' ? 2
-    : status === 'activating' ? 1
-    : status === undefined && phase === 'waking' ? 1
-    : 0
+  const stage =
+    status === 'active' ? 2 : status === 'activating' ? 1 : status === undefined && phase === 'waking' ? 1 : 0
   return (
     <div
       role="status"
@@ -303,8 +353,12 @@ function StreamStatus({ phase, status, startedAt, snapshotUrl, onRetry }: {
       className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center bg-black px-4 text-center text-white"
     >
       {snapshotUrl && (
-        <img src={snapshotUrl} alt="" decoding="async"
-          className="absolute inset-0 h-full w-full object-cover opacity-45" />
+        <img
+          src={snapshotUrl}
+          alt=""
+          decoding="async"
+          className="absolute inset-0 h-full w-full object-cover opacity-45"
+        />
       )}
       <div aria-hidden className="absolute inset-0 bg-gradient-to-t from-black/70 via-black/10 to-black/40" />
       {/* Compact: on a phone the card's picture is only ~200 px tall, and the
@@ -326,14 +380,19 @@ function StreamStatus({ phase, status, startedAt, snapshotUrl, onRetry }: {
           <>
             <p className="flex items-center gap-2 text-sm font-medium">
               <Loader2 className="h-4 w-4 shrink-0 animate-spin text-white/80" />
-              {STAGES[stage]} <span className="text-white/60"><Elapsed since={startedAt} /></span>
+              {STAGES[stage]}{' '}
+              <span className="text-white/60">
+                <Elapsed since={startedAt} />
+              </span>
             </p>
             <div className="flex w-full gap-1.5" aria-hidden>
               {STAGES.map((name, i) => (
-                <span key={name}
+                <span
+                  key={name}
                   className={`h-1 flex-1 rounded-full ${
                     i < stage ? 'bg-primary' : i === stage ? 'bg-primary animate-breathe' : 'bg-white/20'
-                  }`} />
+                  }`}
+                />
               ))}
             </div>
             {phase === 'waking' && stage < 2 && (
@@ -355,7 +414,11 @@ const BLANK_IMAGE = 'data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABA
  * livestream open — so "Stop" left the doorbell streaming (and draining its
  * battery). Pointing src elsewhere before unmount aborts the request.
  */
-function MjpegStream({ streamName, label, onPicture }: {
+function MjpegStream({
+  streamName,
+  label,
+  onPicture,
+}: {
   streamName: string
   label: string
   onPicture: () => void
@@ -364,7 +427,9 @@ function MjpegStream({ streamName, label, onPicture }: {
 
   useEffect(() => {
     const img = imgRef.current
-    return () => { if (img) img.src = BLANK_IMAGE }
+    return () => {
+      if (img) img.src = BLANK_IMAGE
+    }
   }, [streamName])
 
   // 'load' is not reliably fired for the first part of a multipart stream, so
@@ -400,15 +465,22 @@ const TONE = {
   poor: 'text-destructive',
 } as const
 
-function Chip({ icon: Icon, tone, title, children }: {
+function Chip({
+  icon: Icon,
+  tone,
+  title,
+  children,
+}: {
   icon: typeof Battery
   tone: keyof typeof TONE
   title: string
   children: React.ReactNode
 }) {
   return (
-    <span title={title}
-      className="inline-flex h-7 items-center gap-1.5 rounded-full bg-muted px-2.5 text-xs font-medium tabular-nums text-foreground">
+    <span
+      title={title}
+      className="inline-flex h-7 items-center gap-1.5 rounded-full bg-muted px-2.5 text-xs font-medium tabular-nums text-foreground"
+    >
       <Icon className={`h-3.5 w-3.5 ${TONE[tone]}`} aria-hidden />
       {children}
     </span>
@@ -420,7 +492,8 @@ function BatteryIndicator({ level }: { level: number }) {
   const icon = level <= 20 ? BatteryLow : level <= 60 ? BatteryMedium : BatteryFull
   return (
     <Chip icon={icon} tone={tone} title={`Battery ${level}%`}>
-      <span className="sr-only">Battery </span>{level}%
+      <span className="sr-only">Battery </span>
+      {level}%
     </Chip>
   )
 }
@@ -430,7 +503,8 @@ function WifiIndicator({ signal }: { signal: number }) {
   const label = tone === 'good' ? 'Strong' : tone === 'fair' ? 'Fair' : 'Weak'
   return (
     <Chip icon={tone === 'good' ? Wifi : WifiLow} tone={tone} title={`Wi-Fi signal ${signal} dBm`}>
-      <span className="sr-only">Wi-Fi </span>{label}
+      <span className="sr-only">Wi-Fi </span>
+      {label}
     </Chip>
   )
 }
@@ -460,7 +534,10 @@ function LastActivity({ event }: { event?: RingEvent }) {
   if (!event) return <p className="mt-0.5 text-[13px] text-muted-foreground">No activity yet</p>
   const kind = event.kind === 'ding' ? 'ding' : event.person_detected ? 'person' : 'motion'
   return (
-    <p className="mt-0.5 truncate text-[13px] text-muted-foreground" title={formatAbsoluteTime(event.timestamp)}>
+    <p
+      className="mt-0.5 truncate text-[13px] text-muted-foreground"
+      title={formatAbsoluteTime(event.timestamp)}
+    >
       {ACTIVITY_VERB[kind]} {formatRelativeTime(event.timestamp, now)}
     </p>
   )
@@ -487,16 +564,19 @@ function CameraCard({ camera, deviceState, snapshot, streamStatus, expandRequest
   // A snapshot that arrives while the tab is hidden is fetched when the tab is
   // looked at again, not on arrival — only the newest one matters by then.
   const [shown, setShown] = useState(snapshot)
-  useEffect(() => { if (visible) setShown(snapshot) }, [visible, snapshot])
+  useEffect(() => {
+    if (visible) setShown(snapshot)
+  }, [visible, snapshot])
 
   // Only request a snapshot the backend actually has cached. Requesting one
   // unconditionally makes every card without a snapshot log a 404 (PR #1).
   // A snapshot message is itself proof that one exists now, whatever
   // /api/cameras said when the page loaded.
   const version = shown?.version ?? camera.snapshot_version
-  const candidateUrl = camera.device_id && (camera.has_snapshot || shown)
-    ? `/api/snapshot/${encodeURIComponent(camera.device_id)}${version != null ? `?v=${version}` : ''}`
-    : null
+  const candidateUrl =
+    camera.device_id && (camera.has_snapshot || shown)
+      ? `/api/snapshot/${encodeURIComponent(camera.device_id)}${version != null ? `?v=${version}` : ''}`
+      : null
   // Remembered per URL, so one failed load does not also hide the next snapshot.
   const snapshotUrl = candidateUrl !== failedSnapshot ? candidateUrl : null
 
@@ -553,7 +633,9 @@ function CameraCard({ camera, deviceState, snapshot, streamStatus, expandRequest
     const root = document.documentElement
     const previous = root.style.overflow
     root.style.overflow = 'hidden'
-    return () => { root.style.overflow = previous }
+    return () => {
+      root.style.overflow = previous
+    }
   }, [expanded])
 
   // The expand button is not rendered while expanded, so useModal has nothing
@@ -578,10 +660,12 @@ function CameraCard({ camera, deviceState, snapshot, streamStatus, expandRequest
       return !!pip && !!cardRef.current?.contains(pip)
     }
     const halt = () => {
-      if (inPip()) return   // re-armed when the PiP window closes
+      if (inPip()) return // re-armed when the PiP window closes
       stop('Stream stopped while this tab was in the background.')
     }
-    const arm = () => { timer = setTimeout(halt, HIDDEN_STOP_AFTER_MS) }
+    const arm = () => {
+      timer = setTimeout(halt, HIDDEN_STOP_AFTER_MS)
+    }
     const onVisibility = () => {
       clearTimeout(timer)
       if (document.hidden) {
@@ -630,7 +714,8 @@ function CameraCard({ camera, deviceState, snapshot, streamStatus, expandRequest
     if (!stillWatching) return
     const timeout = setTimeout(
       () => stop('Stream stopped to save the camera battery.'),
-      STILL_WATCHING_GRACE_MS)
+      STILL_WATCHING_GRACE_MS,
+    )
     return () => clearTimeout(timeout)
   }, [stillWatching, stop])
 
@@ -638,9 +723,14 @@ function CameraCard({ camera, deviceState, snapshot, streamStatus, expandRequest
   // or a ring, another viewer, or the backend keeping it warm for a moment
   // after "Stop". Starting now skips the wake-up, and that is worth saying.
   const liveNow = streamStatus === 'active'
-  const startLabel = liveNow
-    ? <><span className="mr-1.5 inline-block h-2 w-2 rounded-full bg-red-500 align-[1px] animate-breathe" />Live now · starts instantly</>
-    : 'Watch live'
+  const startLabel = liveNow ? (
+    <>
+      <span className="mr-1.5 inline-block h-2 w-2 rounded-full bg-red-500 align-[1px] animate-breathe" />
+      Live now · starts instantly
+    </>
+  ) : (
+    'Watch live'
+  )
 
   const keepWatching = () => {
     setStillWatching(false)
@@ -649,21 +739,26 @@ function CameraCard({ camera, deviceState, snapshot, streamStatus, expandRequest
 
   const liveBadge = (
     <span className="pointer-events-none flex items-center gap-1.5 rounded-full bg-red-600 px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wider text-white shadow">
-      <span className="h-1.5 w-1.5 rounded-full bg-white animate-breathe" />Live
+      <span className="h-1.5 w-1.5 rounded-full bg-white animate-breathe" />
+      Live
     </span>
   )
 
   return (
-    <article ref={cardRef}
-      className="group relative w-full overflow-hidden rounded-2xl border border-border bg-card shadow-card">
+    <article
+      ref={cardRef}
+      className="group relative w-full overflow-hidden rounded-2xl border border-border bg-card shadow-card"
+    >
       {/* These two wrappers are always rendered so the player keeps its place
           in the tree; expanded, they become the backdrop and the dialog. No
           transform or filter may sit on them or above them: either would make
           the `fixed` dialog position against the card instead of the screen. */}
       <div
-        className={expanded
-          ? 'fixed inset-0 z-50 flex bg-black animate-fade-in roomy:items-center roomy:justify-center roomy:bg-black/85 roomy:p-6'
-          : undefined}
+        className={
+          expanded
+            ? 'fixed inset-0 z-50 flex bg-black animate-fade-in roomy:items-center roomy:justify-center roomy:bg-black/85 roomy:p-6'
+            : undefined
+        }
         onClick={expanded ? collapse : undefined}
       >
         <div
@@ -672,25 +767,29 @@ function CameraCard({ camera, deviceState, snapshot, streamStatus, expandRequest
           aria-modal={expanded ? true : undefined}
           aria-label={expanded ? `${camera.name} live view` : undefined}
           tabIndex={expanded ? -1 : undefined}
-          className={expanded
-            // Full screen on a phone (either orientation); a framed dialog
-            // where there is room around it. --avail-h is the height the
-            // picture may use, so a portrait feed never overflows. --ctl-b lifts
-            // the controls on the picture clear of the home indicator where the
-            // picture reaches the bottom of the screen (a phone in landscape).
-            ? `relative flex h-full w-full flex-col bg-black text-white focus:outline-none
+          className={
+            expanded
+              ? // Full screen on a phone (either orientation); a framed dialog
+                // where there is room around it. --avail-h is the height the
+                // picture may use, so a portrait feed never overflows. --ctl-b lifts
+                // the controls on the picture clear of the home indicator where the
+                // picture reaches the bottom of the screen (a phone in landscape).
+                `relative flex h-full w-full flex-col bg-black text-white focus:outline-none
                [--avail-h:calc(100dvh_-_3.5rem_-_var(--safe-top)_-_var(--safe-bottom))]
                short:[--avail-h:100dvh]
                short:[--ctl-b:max(0.75rem,var(--safe-bottom))]
                roomy:h-auto roomy:max-w-6xl roomy:overflow-hidden roomy:rounded-2xl roomy:shadow-pop roomy:ring-1 roomy:ring-white/10 roomy:[--avail-h:calc(100dvh_-_9rem)]`
-            : undefined}
+              : undefined
+          }
           onClick={expanded ? e => e.stopPropagation() : undefined}
         >
           {expanded && (
             // Over the picture in landscape on a phone, above it otherwise.
-            <div className="z-10 flex shrink-0 items-center gap-2 pb-2 pl-[max(0.75rem,var(--safe-left))] pr-[max(0.75rem,var(--safe-right))] pt-[max(0.5rem,var(--safe-top))]
+            <div
+              className="z-10 flex shrink-0 items-center gap-2 pb-2 pl-[max(0.75rem,var(--safe-left))] pr-[max(0.75rem,var(--safe-right))] pt-[max(0.5rem,var(--safe-top))]
               short:absolute short:inset-x-0 short:top-0 short:bg-gradient-to-b short:from-black/70 short:to-transparent
-              roomy:pt-2">
+              roomy:pt-2"
+            >
               <span className="min-w-0 truncate pl-1 text-[15px] font-semibold">{camera.name}</span>
               {active && hasPicture && liveBadge}
               <span className="flex-1" />
@@ -699,112 +798,158 @@ function CameraCard({ camera, deviceState, snapshot, streamStatus, expandRequest
                   <Square className="h-3.5 w-3.5 fill-current" /> Stop
                 </Button>
               )}
-              <Button size="icon" variant="glass" className="h-11 w-11 rounded-full" data-autofocus
-                aria-label="Close large view" title="Close" onClick={collapse}>
+              <Button
+                size="icon"
+                variant="glass"
+                className="h-11 w-11 rounded-full"
+                data-autofocus
+                aria-label="Close large view"
+                title="Close"
+                onClick={collapse}
+              >
                 <X className="h-5 w-5" />
               </Button>
             </div>
           )}
 
           {/* Video area */}
-          <div className={expanded ? 'flex min-h-0 flex-1 items-center justify-center pb-[var(--safe-bottom)] roomy:pb-0' : undefined}>
           <div
-            className={`relative overflow-hidden bg-black ${expanded
-              ? 'mx-auto w-[min(100%,calc(var(--avail-h)_*_var(--aspect)))] max-w-full' : ''}`}
-            style={{ aspectRatio: aspect, ['--aspect' as string]: aspect }}
+            className={
+              expanded
+                ? 'flex min-h-0 flex-1 items-center justify-center pb-[var(--safe-bottom)] roomy:pb-0'
+                : undefined
+            }
           >
-            {active ? (
-              <VideoPlayer streamName={camera.stream} label={camera.name}
-                status={streamStatus} snapshotUrl={snapshotUrl} onPictureChange={setHasPicture} />
-            ) : (
-              <button
-                type="button"
-                className="group/play relative block h-full w-full text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-                aria-label={`Start live stream: ${camera.name}${liveNow ? ' (live now, starts at once)' : ''}`}
-                onClick={start}
-              >
-                {snapshotUrl ? (
-                  <img
-                    src={snapshotUrl}
-                    className="absolute inset-0 h-full w-full object-cover"
-                    alt=""
-                    decoding="async"
-                    onLoad={e => reportAspect(camera.stream,
-                      e.currentTarget.naturalWidth, e.currentTarget.naturalHeight)}
-                    onError={() => setFailedSnapshot(snapshotUrl)}
-                  />
-                ) : (
-                  <span aria-hidden
-                    className="absolute inset-0 flex items-start justify-center bg-[radial-gradient(ellipse_at_50%_30%,#2a2c33,#0b0c0e_70%)] pt-[12%]">
-                    <VideoOff className="h-8 w-8 text-white/25" />
-                  </span>
-                )}
-                <span aria-hidden className="absolute inset-0 bg-gradient-to-t from-black/60 via-transparent to-black/30" />
-                <span className="absolute inset-0 flex flex-col items-center justify-center gap-3">
-                  <span className="flex h-16 w-16 items-center justify-center rounded-full bg-white/95 text-neutral-900 shadow-[0_10px_30px_-6px_rgba(0,0,0,0.6)] transition-transform duration-150 group-hover/play:scale-105 group-active/play:scale-95">
-                    <Play className="h-7 w-7 translate-x-0.5 fill-current" />
-                  </span>
-                  <span className="rounded-full bg-black/55 px-3 py-1 text-xs font-medium ring-1 ring-white/10">
-                    {startLabel}
-                  </span>
-                </span>
-                {snapshotUrl && shown?.takenAt != null && <SnapshotAge takenAt={shown.takenAt} />}
-                {!snapshotUrl && (
-                  <span className="absolute bottom-3 left-3 text-[11px] font-medium text-white/60">No snapshot yet</span>
-                )}
-              </button>
-            )}
-
-            {!expanded && (
-              <div className="absolute right-3 top-3 flex items-center gap-2">
-                {active && (
-                  <Button size="sm" variant="glass" className="h-11 rounded-full px-3.5" onClick={() => stop()}>
-                    <Square className="h-3 w-3 fill-current" /> Stop
-                  </Button>
-                )}
-                {/* Visible where there is no hover; on touch screens a hover-only
-                    button was invisible, so phones never found the large view. */}
-                <Button
-                  ref={expandButtonRef}
-                  size="icon"
-                  variant="glass"
-                  className="h-11 w-11 rounded-full opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100"
-                  aria-label={`Open large view: ${camera.name}`}
-                  title="Large view"
-                  onClick={expand}
+            <div
+              className={`relative overflow-hidden bg-black ${
+                expanded ? 'mx-auto w-[min(100%,calc(var(--avail-h)_*_var(--aspect)))] max-w-full' : ''
+              }`}
+              style={{ aspectRatio: aspect, ['--aspect' as string]: aspect }}
+            >
+              {active ? (
+                <VideoPlayer
+                  streamName={camera.stream}
+                  label={camera.name}
+                  status={streamStatus}
+                  snapshotUrl={snapshotUrl}
+                  onPictureChange={setHasPicture}
+                />
+              ) : (
+                <button
+                  type="button"
+                  className="group/play relative block h-full w-full text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                  aria-label={`Start live stream: ${camera.name}${liveNow ? ' (live now, starts at once)' : ''}`}
+                  onClick={start}
                 >
-                  <Maximize2 className="h-4 w-4" />
-                </Button>
-              </div>
-            )}
+                  {snapshotUrl ? (
+                    <img
+                      src={snapshotUrl}
+                      className="absolute inset-0 h-full w-full object-cover"
+                      alt=""
+                      decoding="async"
+                      onLoad={e =>
+                        reportAspect(
+                          camera.stream,
+                          e.currentTarget.naturalWidth,
+                          e.currentTarget.naturalHeight,
+                        )
+                      }
+                      onError={() => setFailedSnapshot(snapshotUrl)}
+                    />
+                  ) : (
+                    <span
+                      aria-hidden
+                      className="absolute inset-0 flex items-start justify-center bg-[radial-gradient(ellipse_at_50%_30%,#2a2c33,#0b0c0e_70%)] pt-[12%]"
+                    >
+                      <VideoOff className="h-8 w-8 text-white/25" />
+                    </span>
+                  )}
+                  <span
+                    aria-hidden
+                    className="absolute inset-0 bg-gradient-to-t from-black/60 via-transparent to-black/30"
+                  />
+                  <span className="absolute inset-0 flex flex-col items-center justify-center gap-3">
+                    <span className="flex h-16 w-16 items-center justify-center rounded-full bg-white/95 text-neutral-900 shadow-[0_10px_30px_-6px_rgba(0,0,0,0.6)] transition-transform duration-150 group-hover/play:scale-105 group-active/play:scale-95">
+                      <Play className="h-7 w-7 translate-x-0.5 fill-current" />
+                    </span>
+                    <span className="rounded-full bg-black/55 px-3 py-1 text-xs font-medium ring-1 ring-white/10">
+                      {startLabel}
+                    </span>
+                  </span>
+                  {snapshotUrl && shown?.takenAt != null && <SnapshotAge takenAt={shown.takenAt} />}
+                  {!snapshotUrl && (
+                    <span className="absolute bottom-3 left-3 text-[11px] font-medium text-white/60">
+                      No snapshot yet
+                    </span>
+                  )}
+                </button>
+              )}
 
-            {!expanded && active && hasPicture && (
-              <div className="absolute left-3 top-3">{liveBadge}</div>
-            )}
+              {!expanded && (
+                <div className="absolute right-3 top-3 flex items-center gap-2">
+                  {active && (
+                    <Button
+                      size="sm"
+                      variant="glass"
+                      className="h-11 rounded-full px-3.5"
+                      onClick={() => stop()}
+                    >
+                      <Square className="h-3 w-3 fill-current" /> Stop
+                    </Button>
+                  )}
+                  {/* Visible where there is no hover; on touch screens a hover-only
+                    button was invisible, so phones never found the large view. */}
+                  <Button
+                    ref={expandButtonRef}
+                    size="icon"
+                    variant="glass"
+                    className="h-11 w-11 rounded-full opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100"
+                    aria-label={`Open large view: ${camera.name}`}
+                    title="Large view"
+                    onClick={expand}
+                  >
+                    <Maximize2 className="h-4 w-4" />
+                  </Button>
+                </div>
+              )}
 
-            {/* Only once the picture is up: the camera is awake then, so the
+              {!expanded && active && hasPicture && <div className="absolute left-3 top-3">{liveBadge}</div>}
+
+              {/* Only once the picture is up: the camera is awake then, so the
                 talk session does not start a second wake-up in parallel.
                 Rendered in the card and the large view alike — it is the same
                 element, so expanding or collapsing mid-sentence keeps talking. */}
-            {active && hasPicture && camera.talk && (
-              <TalkButton stream={camera.stream} label={camera.name} mediaRoot={dialogRef}
-                compact={!expanded} />
-            )}
+              {active && hasPicture && camera.talk && (
+                <TalkButton
+                  stream={camera.stream}
+                  label={camera.name}
+                  mediaRoot={dialogRef}
+                  compact={!expanded}
+                />
+              )}
 
-            {active && stillWatching && (
-              <div role="alertdialog" aria-label="Still watching?"
-                className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-black/80 px-6 text-center text-white animate-fade-in">
-                <p className="text-base font-semibold">Still watching?</p>
-                <p className="max-w-xs text-sm text-white/70">
-                  Live view keeps the camera awake and drains its battery. It stops in a minute unless you keep it.
-                </p>
-                <div className="flex gap-2">
-                  <Button className="rounded-full" onClick={keepWatching}>Keep watching</Button>
-                  <Button variant="glass" className="rounded-full" onClick={() => stop()}>Stop</Button>
+              {active && stillWatching && (
+                <div
+                  role="alertdialog"
+                  aria-label="Still watching?"
+                  className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-black/80 px-6 text-center text-white animate-fade-in"
+                >
+                  <p className="text-base font-semibold">Still watching?</p>
+                  <p className="max-w-xs text-sm text-white/70">
+                    Live view keeps the camera awake and drains its battery. It stops in a minute unless you
+                    keep it.
+                  </p>
+                  <div className="flex gap-2">
+                    <Button className="rounded-full" onClick={keepWatching}>
+                      Keep watching
+                    </Button>
+                    <Button variant="glass" className="rounded-full" onClick={() => stop()}>
+                      Stop
+                    </Button>
+                  </div>
                 </div>
-              </div>
-            )}
-          </div>
+              )}
+            </div>
           </div>
         </div>
       </div>
@@ -826,7 +971,9 @@ function CameraCard({ camera, deviceState, snapshot, streamStatus, expandRequest
         </div>
       </div>
       {notice && !active && (
-        <p className="-mt-1 px-4 pb-3.5 text-xs text-muted-foreground" role="status">{notice}</p>
+        <p className="-mt-1 px-4 pb-3.5 text-xs text-muted-foreground" role="status">
+          {notice}
+        </p>
       )}
     </article>
   )

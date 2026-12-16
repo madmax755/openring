@@ -3,6 +3,7 @@
 
 # ── RTSP URLs ─────────────────────────────────────────────────────────────────
 
+
 def test_no_credentials_produces_no_userinfo(app):
     """ring-mqtt runs its RTSP server unauthenticated unless configured."""
     assert app.rtsp_url("abc123") == "rtsp://ring-mqtt:8554/abc123_live"
@@ -19,9 +20,7 @@ def test_env_fallback_encodes_the_at_sign(app, monkeypatch):
     """An unescaped '@' put a second one in the URL, making it unparseable."""
     monkeypatch.setattr(app, "RTSP_USER", "me@example.com")
     monkeypatch.setattr(app, "RTSP_PASS", "hunter2")
-    assert app.rtsp_url("abc123") == (
-        "rtsp://me%40example.com:hunter2@ring-mqtt:8554/abc123_live"
-    )
+    assert app.rtsp_url("abc123") == ("rtsp://me%40example.com:hunter2@ring-mqtt:8554/abc123_live")
 
 
 def test_go2rtc_host_can_differ_from_the_webapp_host(app, monkeypatch):
@@ -32,6 +31,7 @@ def test_go2rtc_host_can_differ_from_the_webapp_host(app, monkeypatch):
 
 
 # ── go2rtc config ─────────────────────────────────────────────────────────────
+
 
 def test_config_is_created_when_missing(app):
     """A file bind-mount over a missing file makes Docker create a directory."""
@@ -51,9 +51,7 @@ def test_created_config_leaves_8555_to_webrtc(app):
 
 def test_streams_are_parsed_from_the_config(app):
     app.GO2RTC_CONFIG.parent.mkdir(parents=True)
-    app.GO2RTC_CONFIG.write_text(
-        "streams:\n  front_door: rtsp://ring-mqtt:8554/aabbcc_live\n"
-    )
+    app.GO2RTC_CONFIG.write_text("streams:\n  front_door: rtsp://ring-mqtt:8554/aabbcc_live\n")
     assert app.go2rtc_streams() == {"front_door": "aabbcc"}
 
 
@@ -83,9 +81,7 @@ def test_wrong_host_is_corrected(app, monkeypatch):
     """
     monkeypatch.setattr(app, "RTSP_HOST", "localhost")
     app.GO2RTC_CONFIG.parent.mkdir(parents=True)
-    app.GO2RTC_CONFIG.write_text(
-        "streams:\n  cam: rtsp://localhost:8554/aabbcc_live\n"
-    )
+    app.GO2RTC_CONFIG.write_text("streams:\n  cam: rtsp://localhost:8554/aabbcc_live\n")
     app.sync_go2rtc_credentials()
     assert "rtsp://ring-mqtt:8554/aabbcc_live" in app.GO2RTC_CONFIG.read_text()
 
@@ -93,14 +89,13 @@ def test_wrong_host_is_corrected(app, monkeypatch):
 def test_foreign_streams_are_left_alone(app):
     """Hand-added streams pointing elsewhere must not be rewritten."""
     app.GO2RTC_CONFIG.parent.mkdir(parents=True)
-    app.GO2RTC_CONFIG.write_text(
-        "streams:\n  garage: rtsp://192.168.1.50:554/some_live\n"
-    )
+    app.GO2RTC_CONFIG.write_text("streams:\n  garage: rtsp://192.168.1.50:554/some_live\n")
     app.sync_go2rtc_credentials()
     assert "rtsp://192.168.1.50:554/some_live" in app.GO2RTC_CONFIG.read_text()
 
 
 # ── Auto-discovery ────────────────────────────────────────────────────────────
+
 
 def test_new_camera_is_added(app):
     app._check_auto_discovery("ddeeff112233")
@@ -111,7 +106,7 @@ def test_new_camera_is_added(app):
 def test_known_camera_is_not_added_twice(app):
     app._check_auto_discovery("ddeeff112233")
     before = app.GO2RTC_CONFIG.read_text()
-    app._discovered_devices.clear()          # forget the in-memory shortcut
+    app._discovered_devices.clear()  # forget the in-memory shortcut
     app._check_auto_discovery("ddeeff112233")
     assert app.GO2RTC_CONFIG.read_text() == before
 
@@ -127,11 +122,12 @@ def test_api_success_avoids_a_container_restart(app, monkeypatch):
 
 def test_restart_is_the_fallback_when_the_api_fails(app, monkeypatch):
     import threading
+
     restarts = []
     monkeypatch.setattr(app, "restart_go2rtc", lambda: restarts.append(1))
     monkeypatch.setattr(app, "_go2rtc_put_stream", lambda name, src: False)
     app._check_auto_discovery("aabbccddeeff")
-    for t in threading.enumerate():          # discovery restarts on a thread
+    for t in threading.enumerate():  # discovery restarts on a thread
         if t is not threading.current_thread():
             t.join(timeout=2)
     assert restarts == [1]
@@ -177,14 +173,13 @@ def test_several_candidate_hosts_can_be_configured(app, monkeypatch):
     candidates = app.webrtc_candidates("pi.does-not-exist.invalid:8080")
 
     assert addresses(candidates) == ["192.168.1.20", "100.64.0.7", "fd7a::1"]
-    assert len(candidates) == 6                         # udp + tcp each
+    assert len(candidates) == 6  # udp + tcp each
     assert len({c.split()[0] for c in candidates}) == 6, "foundations must be distinct"
 
 
 def test_the_browsers_host_is_added_to_the_configured_ones(app, monkeypatch):
     monkeypatch.setattr(app, "WEBRTC_CANDIDATE_HOST", "100.64.0.7")
-    assert addresses(app.webrtc_candidates("192.168.1.20:8080")) == [
-        "100.64.0.7", "192.168.1.20"]
+    assert addresses(app.webrtc_candidates("192.168.1.20:8080")) == ["100.64.0.7", "192.168.1.20"]
     assert addresses(app.webrtc_candidates("localhost:8080"))[0] == "100.64.0.7"
     assert "127.0.0.1" in addresses(app.webrtc_candidates("localhost:8080"))
 
@@ -220,8 +215,13 @@ def test_an_unresolvable_host_is_reported_by_the_preflight(app, monkeypatch, cap
     assert capsys.readouterr().out.count("cannot resolve") == 1, "logged once, not per viewer"
 
     app.webrtc_candidates("192.168.1.20:8080")
-    assert check()[1] == {"key": "webrtc", "label": "WebRTC address", "ok": True,
-                          "required": False, "hint": None}
+    assert check()[1] == {
+        "key": "webrtc",
+        "label": "WebRTC address",
+        "ok": True,
+        "required": False,
+        "hint": None,
+    }
 
 
 def test_a_configured_host_silences_the_report(app, monkeypatch):
@@ -231,7 +231,7 @@ def test_a_configured_host_silences_the_report(app, monkeypatch):
 
 
 def test_mdns_names_are_left_to_the_browser(app, monkeypatch):
-    def no_mdns(*args, **kwargs):           # as inside a container
+    def no_mdns(*args, **kwargs):  # as inside a container
         raise OSError("Name or service not known")
 
     monkeypatch.setattr(app.socket, "getaddrinfo", no_mdns)
@@ -264,16 +264,18 @@ class FakeUpstream:
         while not self.sent:
             await _asyncio.sleep(0.01)
         yield _json.dumps({"type": "webrtc/answer", "value": "v=0"})
-        await _asyncio.Event().wait()          # silent forever, like go2rtc
+        await _asyncio.Event().wait()  # silent forever, like go2rtc
 
 
 def test_proxy_adds_candidates_after_the_answer(app, monkeypatch):
     from fastapi.testclient import TestClient
+
     monkeypatch.setattr(app.ws_lib, "connect", FakeUpstream)
     # websocket_connect always uses "testserver" as Host, so the browser's
     # address arrives the way a reverse proxy would pass it.
     with TestClient(app.app).websocket_connect(
-            "/ws/video?src=front", headers={"x-forwarded-host": "192.168.1.20:8080"}) as ws:
+        "/ws/video?src=front", headers={"x-forwarded-host": "192.168.1.20:8080"}
+    ) as ws:
         ws.send_text(_json.dumps({"type": "webrtc/offer", "value": "v=0"}))
         assert ws.receive_json()["type"] == "webrtc/answer"
         candidate = ws.receive_json()
@@ -285,6 +287,7 @@ def test_leaving_closes_the_go2rtc_session(app, monkeypatch):
     """Otherwise the Ring livestream keeps running with nobody watching."""
     from fastapi.testclient import TestClient
     import time
+
     monkeypatch.setattr(app.ws_lib, "connect", FakeUpstream)
     with TestClient(app.app).websocket_connect("/ws/video?src=front") as ws:
         ws.send_text(_json.dumps({"type": "webrtc/offer", "value": "v=0"}))

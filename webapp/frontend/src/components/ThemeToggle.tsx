@@ -4,7 +4,11 @@ import { cn } from '@/lib/utils'
 import { setThemePreference, useThemePreference, type ThemePreference } from '@/lib/theme'
 
 const NEXT: Record<ThemePreference, ThemePreference> = { system: 'light', light: 'dark', dark: 'system' }
-const LABEL: Record<ThemePreference, string> = { system: 'System theme', light: 'Light theme', dark: 'Dark theme' }
+const LABEL: Record<ThemePreference, string> = {
+  system: 'System theme',
+  light: 'Light theme',
+  dark: 'Dark theme',
+}
 const ICON = { system: Monitor, light: Sun, dark: Moon }
 
 /** One button that cycles system → light → dark. Settings has the explicit choice. */
@@ -12,10 +16,14 @@ export function ThemeToggle({ className }: { className?: string }) {
   const pref = useThemePreference()
   const Icon = ICON[pref]
   return (
-    <Button size="icon" variant="ghost" className={cn('h-11 w-11 rounded-full lg:h-9 lg:w-9', className)}
+    <Button
+      size="icon"
+      variant="ghost"
+      className={cn('h-11 w-11 rounded-full lg:h-9 lg:w-9', className)}
       title={`${LABEL[pref]} — switch to ${LABEL[NEXT[pref]].toLowerCase()}`}
       aria-label={`${LABEL[pref]}. Switch to ${LABEL[NEXT[pref]].toLowerCase()}`}
-      onClick={() => setThemePreference(NEXT[pref])}>
+      onClick={() => setThemePreference(NEXT[pref])}
+    >
       <Icon className="h-[18px] w-[18px]" />
     </Button>
   )
@@ -29,11 +37,19 @@ export function ThemeSegmented() {
       {(['system', 'light', 'dark'] as const).map(option => {
         const Icon = ICON[option]
         return (
-          <button key={option} type="button" role="radio" aria-checked={pref === option}
+          <button
+            key={option}
+            type="button"
+            role="radio"
+            aria-checked={pref === option}
             onClick={() => setThemePreference(option)}
             className={cn(
-              'relative flex h-10 flex-1 items-center after:absolute after:-inset-y-1 after:inset-x-0 after:content-[\'\'] justify-center gap-2 rounded-lg text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
-              pref === option ? 'bg-card text-foreground shadow-card' : 'text-muted-foreground hover:text-foreground')}>
+              "relative flex h-10 flex-1 items-center after:absolute after:-inset-y-1 after:inset-x-0 after:content-[''] justify-center gap-2 rounded-lg text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+              pref === option
+                ? 'bg-card text-foreground shadow-card'
+                : 'text-muted-foreground hover:text-foreground',
+            )}
+          >
             <Icon className="h-4 w-4" />
             {option[0].toUpperCase() + option.slice(1)}
           </button>

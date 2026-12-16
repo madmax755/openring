@@ -17,14 +17,15 @@ function read(): ThemePreference {
   try {
     const stored = localStorage.getItem(STORAGE_KEY)
     if (stored === 'light' || stored === 'dark') return stored
-  } catch { /* storage blocked: fall back to the system */ }
+  } catch {
+    /* storage blocked: fall back to the system */
+  }
   return 'system'
 }
 
 let preference: ThemePreference = typeof window === 'undefined' ? 'system' : read()
 
-const systemQuery = typeof window === 'undefined'
-  ? null : window.matchMedia('(prefers-color-scheme: light)')
+const systemQuery = typeof window === 'undefined' ? null : window.matchMedia('(prefers-color-scheme: light)')
 
 export function resolvedTheme(pref: ThemePreference = preference): 'light' | 'dark' {
   if (pref !== 'system') return pref
@@ -35,8 +36,7 @@ function apply() {
   const root = document.documentElement
   if (preference === 'system') delete root.dataset.theme
   else root.dataset.theme = preference
-  document.querySelector('meta[name="theme-color"]')
-    ?.setAttribute('content', THEME_COLOR[resolvedTheme()])
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', THEME_COLOR[resolvedTheme()])
 }
 
 systemQuery?.addEventListener('change', () => {
@@ -49,14 +49,18 @@ export function setThemePreference(next: ThemePreference) {
   try {
     if (next === 'system') localStorage.removeItem(STORAGE_KEY)
     else localStorage.setItem(STORAGE_KEY, next)
-  } catch { /* the choice still holds for this visit */ }
+  } catch {
+    /* the choice still holds for this visit */
+  }
   apply()
   listeners.forEach(notify => notify())
 }
 
 function subscribe(notify: () => void) {
   listeners.add(notify)
-  return () => { listeners.delete(notify) }
+  return () => {
+    listeners.delete(notify)
+  }
 }
 
 export function useThemePreference(): ThemePreference {

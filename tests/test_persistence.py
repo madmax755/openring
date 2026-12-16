@@ -5,10 +5,11 @@ import json
 
 # ── Events ────────────────────────────────────────────────────────────────────
 
+
 def test_events_survive_a_restart(app, mqtt_handler):
     """The feed was memory-only, so every container update emptied it."""
     mqtt_handler("ring/loc/camera/cam1/motion/state", "ON")
-    app.flush_pending_writes()          # what a clean shutdown does
+    app.flush_pending_writes()  # what a clean shutdown does
     assert app.EVENTS_FILE.exists()
 
     app.events.clear()
@@ -39,6 +40,7 @@ def test_loading_events_without_a_file_is_harmless(app):
 
 # ── Snapshots ─────────────────────────────────────────────────────────────────
 
+
 def test_snapshots_survive_a_restart(app, mqtt_handler):
     """Thumbnails 404'd after a restart until MQTT happened to republish."""
     jpeg = b"\xff\xd8\xff\xe0 image data"
@@ -63,6 +65,7 @@ def test_a_newer_snapshot_replaces_the_stored_one(app, mqtt_handler):
 
 
 # ── Forgetting a device ───────────────────────────────────────────────────────
+
 
 def test_disabling_a_camera_clears_its_state(app, mqtt_handler):
     mqtt_handler("ring/loc/camera/cam1/info/state", json.dumps({"batteryLevel": 10}))

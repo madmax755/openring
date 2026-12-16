@@ -5,10 +5,7 @@
  *   #/event/<event_id>   that event in the activity timeline
  *   #/activity           the timeline (home-screen shortcut)
  */
-export type Route =
-  | { type: 'live'; id: string }
-  | { type: 'event'; id: string }
-  | { type: 'activity' }
+export type Route = { type: 'live'; id: string } | { type: 'event'; id: string } | { type: 'activity' }
 
 export function parseRoute(hash: string): Route | null {
   const match = /^#\/(live|event|activity)(?:\/([^/?#]+))?\/?$/.exec(hash)
@@ -17,7 +14,11 @@ export function parseRoute(hash: string): Route | null {
   if (type === 'activity') return { type }
   if (!raw) return null
   let id: string
-  try { id = decodeURIComponent(raw) } catch { return null }
+  try {
+    id = decodeURIComponent(raw)
+  } catch {
+    return null
+  }
   return type === 'live' ? { type, id } : { type: 'event', id }
 }
 

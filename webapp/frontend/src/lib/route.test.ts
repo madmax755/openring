@@ -12,6 +12,6 @@ describe('parseRoute', () => {
     expect(parseRoute('')).toBeNull()
     expect(parseRoute('#/live')).toBeNull()
     expect(parseRoute('#/settings')).toBeNull()
-    expect(parseRoute('#/live/%E0%A4%A')).toBeNull()   // malformed escape
+    expect(parseRoute('#/live/%E0%A4%A')).toBeNull() // malformed escape
   })
 })

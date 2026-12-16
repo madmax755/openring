@@ -6,13 +6,14 @@ import json
 
 def select(app, *cameras):
     """cameras: (device_id, name, enabled) tuples."""
-    request = app.CameraSelectionRequest(cameras=[
-        {"device_id": d, "name": n, "enabled": e} for d, n, e in cameras
-    ])
+    request = app.CameraSelectionRequest(
+        cameras=[{"device_id": d, "name": n, "enabled": e} for d, n, e in cameras]
+    )
     return asyncio.run(app.save_camera_config(request))
 
 
 # ── Slugs ─────────────────────────────────────────────────────────────────────
+
 
 def test_friendly_names_become_safe_stream_names(app):
     assert app._stream_slug("Front Door", "abc", set()) == "front_door"
@@ -35,6 +36,7 @@ def test_duplicate_names_are_disambiguated(app):
 
 # ── Applying a selection ──────────────────────────────────────────────────────
 
+
 def test_named_cameras_are_written_to_go2rtc(app):
     select(app, ("aabbcc112233", "Front Door", True))
     assert app.go2rtc_streams() == {"front_door": "aabbcc112233"}
@@ -55,9 +57,14 @@ def test_the_dashboard_shows_the_friendly_name(app, monkeypatch):
             return {"vordertur": {"producers": []}}
 
     class Client:
-        async def __aenter__(self): return self
-        async def __aexit__(self, *a): return False
-        async def get(self, url): return Response()
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
+        async def get(self, url):
+            return Response()
 
     monkeypatch.setattr(app.httpx, "AsyncClient", lambda **kw: Client())
     cameras = asyncio.run(app.get_cameras())
@@ -92,9 +99,7 @@ def test_re_enabling_brings_it_back(app):
 
 
 def test_multiple_cameras_keep_distinct_streams(app):
-    select(app,
-           ("aaaaaa111111", "Front Door", True),
-           ("bbbbbb222222", "Back Door", True))
+    select(app, ("aaaaaa111111", "Front Door", True), ("bbbbbb222222", "Back Door", True))
     assert app.go2rtc_streams() == {
         "front_door": "aaaaaa111111",
         "back_door": "bbbbbb222222",
@@ -132,13 +137,12 @@ def test_stream_urls_use_the_go2rtc_host(app, monkeypatch):
 
 
 def test_the_selection_is_reported_back(app):
-    result = select(app,
-                    ("aaaaaa111111", "Front", True),
-                    ("bbbbbb222222", "Back", False))
+    result = select(app, ("aaaaaa111111", "Front", True), ("bbbbbb222222", "Back", False))
     assert result == {"enabled": 1, "disabled": 1}
 
 
 # ── Discovery reflects the saved selection ────────────────────────────────────
+
 
 def test_discovery_shows_saved_names_and_toggles(app, mqtt_handler):
     mqtt_handler("ring/loc/camera/aabbcc112233/info/state", json.dumps({}))
@@ -153,6 +157,7 @@ def test_discovery_shows_saved_names_and_toggles(app, mqtt_handler):
 
 
 # ── Managing cameras outside setup ────────────────────────────────────────────
+
 
 def test_camera_config_is_readable_without_the_wizard(app, mqtt_handler):
     """Settings needs the same list the wizard shows."""

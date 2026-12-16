@@ -23,8 +23,14 @@ const set = (patch: Partial<SnoozeState>) => {
 
 export function useSnooze(): SnoozeState {
   return useSyncExternalStore(
-    notify => { listeners.add(notify); return () => { listeners.delete(notify) } },
-    () => state)
+    notify => {
+      listeners.add(notify)
+      return () => {
+        listeners.delete(notify)
+      }
+    },
+    () => state,
+  )
 }
 
 /** Takes the value from a settings response that was fetched anyway. */
@@ -38,10 +44,15 @@ export function seedSnooze(settings: Partial<Settings>) {
 
 let loading: Promise<void> | null = null
 export function loadSnooze(): Promise<void> {
-  loading ??= api.get<Settings>('/api/settings')
+  loading ??= api
+    .get<Settings>('/api/settings')
     .then(seedSnooze)
-    .catch(() => { /* unknown: the control stays hidden */ })
-    .finally(() => { loading = null })
+    .catch(() => {
+      /* unknown: the control stays hidden */
+    })
+    .finally(() => {
+      loading = null
+    })
   return loading
 }
 

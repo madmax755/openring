@@ -9,10 +9,10 @@ import { getRegistration, isIos, isStandalone, swSupported } from '@/lib/pwa'
 
 export type PushSupport =
   | 'ok'
-  | 'insecure'        // plain http: no service worker, no push
-  | 'ios-install'     // iOS Safari: push only for an app added to the Home Screen
-  | 'unsupported'     // this browser has no Push API
-  | 'no-worker'       // development server, or the worker failed to register
+  | 'insecure' // plain http: no service worker, no push
+  | 'ios-install' // iOS Safari: push only for an app added to the Home Screen
+  | 'unsupported' // this browser has no Push API
+  | 'no-worker' // development server, or the worker failed to register
 
 export function pushSupport(): PushSupport {
   if (!window.isSecureContext) return 'insecure'
@@ -27,14 +27,20 @@ const META_DEVICE = '/__ring-off/push-device'
 
 /** The server's id for this device's subscription, if this device subscribed. */
 export function thisDeviceId(): string | null {
-  try { return localStorage.getItem(ID_KEY) } catch { return null }
+  try {
+    return localStorage.getItem(ID_KEY)
+  } catch {
+    return null
+  }
 }
 
 function remember(id: string | null) {
   try {
     if (id) localStorage.setItem(ID_KEY, id)
     else localStorage.removeItem(ID_KEY)
-  } catch { /* only the "This device" badge depends on it */ }
+  } catch {
+    /* only the "This device" badge depends on it */
+  }
 }
 
 export function base64UrlToBytes(value: string): Uint8Array<ArrayBuffer> {
@@ -58,16 +64,31 @@ export function guessDeviceName(): string {
     const model = /Android [\d.]+; ([^;)]+)\)/.exec(ua)?.[1]?.trim()
     return model && model !== 'K' ? model : 'Android phone'
   }
-  const browser = /Edg\//.test(ua) ? 'Edge' : /Firefox\//.test(ua) ? 'Firefox'
-    : /Chrome\//.test(ua) ? 'Chrome' : /Safari\//.test(ua) ? 'Safari' : 'Browser'
-  const os = /Windows/.test(ua) ? 'Windows' : /Mac OS X/.test(ua) ? 'Mac'
-    : /CrOS/.test(ua) ? 'ChromeOS' : /Linux/.test(ua) ? 'Linux' : ''
+  const browser = /Edg\//.test(ua)
+    ? 'Edge'
+    : /Firefox\//.test(ua)
+      ? 'Firefox'
+      : /Chrome\//.test(ua)
+        ? 'Chrome'
+        : /Safari\//.test(ua)
+          ? 'Safari'
+          : 'Browser'
+  const os = /Windows/.test(ua)
+    ? 'Windows'
+    : /Mac OS X/.test(ua)
+      ? 'Mac'
+      : /CrOS/.test(ua)
+        ? 'ChromeOS'
+        : /Linux/.test(ua)
+          ? 'Linux'
+          : ''
   return os ? `${browser} on ${os}` : browser
 }
 
 async function registration(): Promise<ServiceWorkerRegistration> {
   const reg = await getRegistration()
-  if (!reg) throw new Error('The app is not fully installed in this browser yet. Reload the page and try again.')
+  if (!reg)
+    throw new Error('The app is not fully installed in this browser yet. Reload the page and try again.')
   return reg
 }
 
@@ -84,9 +105,11 @@ export async function currentSubscription(): Promise<PushSubscription | null> {
 export async function enablePush(deviceName: string): Promise<PushSubscription> {
   const permission = await Notification.requestPermission()
   if (permission !== 'granted') {
-    throw new Error(permission === 'denied'
-      ? 'Notifications are blocked for this site. Allow them in the browser or system settings, then try again.'
-      : 'Notifications were not allowed.')
+    throw new Error(
+      permission === 'denied'
+        ? 'Notifications are blocked for this site. Allow them in the browser or system settings, then try again.'
+        : 'Notifications were not allowed.',
+    )
   }
   const reg = await registration()
   const { public_key } = await api.get<{ public_key: string }>('/api/push/key')
@@ -109,9 +132,15 @@ export async function enablePush(deviceName: string): Promise<PushSubscription> 
   // For the service worker, should the push service rotate the subscription.
   try {
     const cache = await caches.open(META_CACHE)
-    await cache.put(META_DEVICE, new Response(JSON.stringify({ device_name: name }),
-      { headers: { 'Content-Type': 'application/json' } }))
-  } catch { /* it falls back to a generic name */ }
+    await cache.put(
+      META_DEVICE,
+      new Response(JSON.stringify({ device_name: name }), {
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    )
+  } catch {
+    /* it falls back to a generic name */
+  }
   return subscription
 }
 

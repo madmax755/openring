@@ -27,7 +27,8 @@ STREAMS = "streams:\n  front: rtsp://ring-mqtt:8554/abc_live\n"
 
 def client(app):
     from fastapi.testclient import TestClient
-    return TestClient(app.app)      # no context manager: skips lifespan/MQTT
+
+    return TestClient(app.app)  # no context manager: skips lifespan/MQTT
 
 
 def lock(app):
@@ -45,6 +46,7 @@ def streams(app, text=STREAMS):
 
 # ── Local fake servers ────────────────────────────────────────────────────────
 
+
 class FakeServer:
     """A small HTTP server recording every request. `status` maps a path to
     the status to answer with (default 201); `answers`, if not empty, gives
@@ -61,10 +63,19 @@ class FakeServer:
             def _handle(self):
                 length = int(self.headers.get("content-length") or 0)
                 body = self.rfile.read(length) if length else b""
-                outer.requests.append({"method": self.command, "path": self.path,
-                                       "headers": dict(self.headers), "body": body})
-                code = (outer.answers.pop(0) if outer.answers
-                        else outer.status.get(urlsplit(self.path).path, 201))
+                outer.requests.append(
+                    {
+                        "method": self.command,
+                        "path": self.path,
+                        "headers": dict(self.headers),
+                        "body": body,
+                    }
+                )
+                code = (
+                    outer.answers.pop(0)
+                    if outer.answers
+                    else outer.status.get(urlsplit(self.path).path, 201)
+                )
                 self.send_response(code)
                 self.send_header("content-length", "2")
                 self.end_headers()
@@ -111,10 +122,12 @@ class Browser:
     def __init__(self, endpoint):
         from cryptography.hazmat.primitives import serialization
         from cryptography.hazmat.primitives.asymmetric import ec
+
         self.key = ec.generate_private_key(ec.SECP256R1())
         self.auth = secrets.token_bytes(16)
         public = self.key.public_key().public_bytes(
-            serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint)
+            serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint
+        )
         self.subscription = {
             "endpoint": endpoint,
             "expirationTime": None,
@@ -123,8 +136,10 @@ class Browser:
 
     def decrypt(self, body: bytes) -> dict:
         import http_ece
-        return json.loads(http_ece.decrypt(body, private_key=self.key,
-                                           auth_secret=self.auth, version="aes128gcm"))
+
+        return json.loads(
+            http_ece.decrypt(body, private_key=self.key, auth_secret=self.auth, version="aes128gcm")
+        )
 
 
 def b64url(data: bytes) -> str:
@@ -136,8 +151,9 @@ def unb64url(text: str) -> bytes:
 
 
 def subscribe(app, browser, name="Pixel 8"):
-    r = client(app).post("/api/push/subscribe",
-                         json={"subscription": browser.subscription, "device_name": name})
+    r = client(app).post(
+        "/api/push/subscribe", json={"subscription": browser.subscription, "device_name": name}
+    )
     assert r.status_code == 200, r.text
     return r.json()["id"]
 
@@ -165,9 +181,15 @@ def test_an_unknown_kind_never_alerts(app):
     assert allowed(app, "fire") is False
 
 
-@pytest.mark.parametrize("kind,setting", [
-    ("ding", "notify_on_ding"), ("motion", "notify_on_motion"),
-    ("battery", "notify_on_low_battery"), ("offline", "notify_on_connection_lost")])
+@pytest.mark.parametrize(
+    "kind,setting",
+    [
+        ("ding", "notify_on_ding"),
+        ("motion", "notify_on_motion"),
+        ("battery", "notify_on_low_battery"),
+        ("offline", "notify_on_connection_lost"),
+    ],
+)
 def test_each_kind_has_its_switch(app, kind, setting):
     assert allowed(app, kind, **{setting: False}) is False
 
@@ -198,17 +220,35 @@ def test_snooze_silences_everything_including_the_doorbell(app, kind):
 
 def test_a_test_notification_ignores_every_rule(app):
     now = at(23)
-    assert allowed(app, "test", now=now, notify_snooze_until=now.timestamp() + 60,
-                   notify_muted_cameras=["cam1"], quiet_hours_enabled=True) is True
+    assert (
+        allowed(
+            app,
+            "test",
+            now=now,
+            notify_snooze_until=now.timestamp() + 60,
+            notify_muted_cameras=["cam1"],
+            quiet_hours_enabled=True,
+        )
+        is True
+    )
 
 
-QUIET = {"quiet_hours_enabled": True, "quiet_hours_start": "22:00",
-         "quiet_hours_end": "07:00"}
+QUIET = {"quiet_hours_enabled": True, "quiet_hours_start": "22:00", "quiet_hours_end": "07:00"}
 
 
-@pytest.mark.parametrize("hour,minute,quiet", [
-    (22, 0, True), (23, 30, True), (0, 0, True), (3, 0, True), (6, 59, True),
-    (7, 0, False), (12, 0, False), (21, 59, False)])
+@pytest.mark.parametrize(
+    "hour,minute,quiet",
+    [
+        (22, 0, True),
+        (23, 30, True),
+        (0, 0, True),
+        (3, 0, True),
+        (6, 59, True),
+        (7, 0, False),
+        (12, 0, False),
+        (21, 59, False),
+    ],
+)
 def test_quiet_hours_wrap_midnight(app, hour, minute, quiet):
     assert allowed(app, "motion", now=at(hour, minute), **QUIET) is (not quiet)
     assert app.in_quiet_hours({**app.SETTINGS_DEFAULTS, **QUIET}, at(hour, minute)) is quiet
@@ -239,8 +279,10 @@ def test_quiet_hours_hold_back_everything_else(app, kind):
     assert allowed(app, kind, now=at(23), **QUIET) is False
 
 
-@pytest.mark.parametrize("start,end", [("07:00", "07:00"), ("25:00", "07:00"), ("", "07:00"),
-                                       (None, "07:00"), ("7", "8")])
+@pytest.mark.parametrize(
+    "start,end",
+    [("07:00", "07:00"), ("25:00", "07:00"), ("", "07:00"), (None, "07:00"), ("7", "8")],
+)
 def test_empty_or_broken_quiet_hours_are_no_quiet_hours(app, start, end):
     rules = {**QUIET, "quiet_hours_start": start, "quiet_hours_end": end}
     assert allowed(app, "motion", now=at(23), **rules) is True
@@ -258,8 +300,10 @@ def test_motion_cooldown(app):
     assert allowed(app, "person", now=now, last=four_min) is False
     assert allowed(app, "motion", now=now, last=five_min) is True
     assert allowed(app, "motion", now=now, last=four_min, notify_motion_cooldown=0) is True
-    assert allowed(app, "motion", now=now, last=now.timestamp() - 3000,
-                   notify_motion_cooldown=60) is False
+    assert (
+        allowed(app, "motion", now=now, last=now.timestamp() - 3000, notify_motion_cooldown=60)
+        is False
+    )
     assert allowed(app, "motion", now=now, last=None) is True
 
 
@@ -271,8 +315,10 @@ def test_the_cooldown_is_for_motion_only(app, kind):
 
 def test_a_broken_cooldown_setting_falls_back_to_the_default(app):
     now = at(12)
-    assert allowed(app, "motion", now=now, last=now.timestamp() - 60,
-                   notify_motion_cooldown="soon") is False
+    assert (
+        allowed(app, "motion", now=now, last=now.timestamp() - 60, notify_motion_cooldown="soon")
+        is False
+    )
 
 
 def test_the_cooldown_is_per_camera_and_starts_only_when_alerting(app):
@@ -293,9 +339,15 @@ def test_the_cooldown_is_per_camera_and_starts_only_when_alerting(app):
 # ── Settings and snooze ───────────────────────────────────────────────────────
 
 NEW_KEYS = {
-    "notify_on_person": True, "notify_motion_cooldown": 5, "quiet_hours_enabled": False,
-    "quiet_hours_start": "22:00", "quiet_hours_end": "07:00", "quiet_hours_allow_ding": True,
-    "notify_muted_cameras": [], "notify_snooze_until": 0, "dashboard_url": "",
+    "notify_on_person": True,
+    "notify_motion_cooldown": 5,
+    "quiet_hours_enabled": False,
+    "quiet_hours_start": "22:00",
+    "quiet_hours_end": "07:00",
+    "quiet_hours_allow_ding": True,
+    "notify_muted_cameras": [],
+    "notify_snooze_until": 0,
+    "dashboard_url": "",
     "quiet_hours_tz": "",
 }
 
@@ -307,27 +359,41 @@ def test_new_settings_are_returned_with_their_defaults(app):
 
 def test_new_settings_can_be_saved(app):
     session = client(app)
-    r = session.post("/api/settings", json={
-        "notify_on_person": False, "notify_motion_cooldown": 10,
-        "quiet_hours_enabled": True, "quiet_hours_start": "23:15", "quiet_hours_end": "06:30",
-        "quiet_hours_allow_ding": False, "notify_muted_cameras": ["b", "a", "a", ""],
-        "notify_snooze_until": 1800000000, "quiet_hours_tz": "Europe/Berlin",
-        "dashboard_url": " https://ringoff.tail1234.ts.net/ "})
+    r = session.post(
+        "/api/settings",
+        json={
+            "notify_on_person": False,
+            "notify_motion_cooldown": 10,
+            "quiet_hours_enabled": True,
+            "quiet_hours_start": "23:15",
+            "quiet_hours_end": "06:30",
+            "quiet_hours_allow_ding": False,
+            "notify_muted_cameras": ["b", "a", "a", ""],
+            "notify_snooze_until": 1800000000,
+            "quiet_hours_tz": "Europe/Berlin",
+            "dashboard_url": " https://ringoff.tail1234.ts.net/ ",
+        },
+    )
     assert r.status_code == 200
     body = session.get("/api/settings").json()
     assert {k: body[k] for k in NEW_KEYS} == {
-        "notify_on_person": False, "notify_motion_cooldown": 10,
-        "quiet_hours_enabled": True, "quiet_hours_start": "23:15", "quiet_hours_end": "06:30",
-        "quiet_hours_allow_ding": False, "notify_muted_cameras": ["a", "b"],
-        "notify_snooze_until": 1800000000, "dashboard_url": "https://ringoff.tail1234.ts.net",
-        "quiet_hours_tz": "Europe/Berlin"}
+        "notify_on_person": False,
+        "notify_motion_cooldown": 10,
+        "quiet_hours_enabled": True,
+        "quiet_hours_start": "23:15",
+        "quiet_hours_end": "06:30",
+        "quiet_hours_allow_ding": False,
+        "notify_muted_cameras": ["a", "b"],
+        "notify_snooze_until": 1800000000,
+        "dashboard_url": "https://ringoff.tail1234.ts.net",
+        "quiet_hours_tz": "Europe/Berlin",
+    }
 
 
 def test_missing_new_settings_are_left_unchanged(app):
     """An older client posts only the keys it knows."""
     session = client(app)
-    session.post("/api/settings", json={"quiet_hours_enabled": True,
-                                        "notify_muted_cameras": ["x"]})
+    session.post("/api/settings", json={"quiet_hours_enabled": True, "notify_muted_cameras": ["x"]})
     session.post("/api/settings", json={"notify_url": "https://ntfy.sh/t"})
     body = session.get("/api/settings").json()
     assert body["quiet_hours_enabled"] is True
@@ -345,8 +411,7 @@ def test_the_cooldown_is_clamped(app):
 
 @pytest.mark.parametrize("value", ["24:00", "7:00", "07:60", "noon"])
 def test_bad_times_are_refused(app, value):
-    assert client(app).post("/api/settings",
-                            json={"quiet_hours_start": value}).status_code == 422
+    assert client(app).post("/api/settings", json={"quiet_hours_start": value}).status_code == 422
 
 
 @pytest.mark.parametrize("value", ["ringoff.ts.net", "ftp://x", "https://x/?a=1"])
@@ -387,6 +452,7 @@ def test_the_new_routes_need_a_session(app):
 
 
 # ── Event thumbnails ──────────────────────────────────────────────────────────
+
 
 class Go2rtc:
     """Stands in for the HTTP client towards go2rtc's /api/frame.jpeg."""
@@ -437,10 +503,16 @@ def updates(app, monkeypatch):
 
 
 def new_event(app, kind="motion", device_id="abc", seconds_ago=0, **extra):
-    event = {"id": app.uuid.uuid4().__str__(), "device_id": device_id, "location_id": "loc",
-             "kind": kind, "person_detected": False, "thumbnail": False,
-             "timestamp": datetime.fromtimestamp(time.time() - seconds_ago,
-                                                 timezone.utc).isoformat(), **extra}
+    event = {
+        "id": app.uuid.uuid4().__str__(),
+        "device_id": device_id,
+        "location_id": "loc",
+        "kind": kind,
+        "person_detected": False,
+        "thumbnail": False,
+        "timestamp": datetime.fromtimestamp(time.time() - seconds_ago, timezone.utc).isoformat(),
+        **extra,
+    }
     app.events.insert(0, event)
     return event
 
@@ -462,8 +534,7 @@ def test_a_frame_is_taken_once_the_stream_is_active(app, fast, updates, monkeypa
         task = asyncio.create_task(app.capture_thumbnail(event))
         await asyncio.sleep(0.2)
         assert go2rtc.calls == [], "no frame before the stream is up"
-        mqtt_handler("ring/loc/camera/abc/stream/attributes",
-                     json.dumps({"status": "activating"}))
+        mqtt_handler("ring/loc/camera/abc/stream/attributes", json.dumps({"status": "activating"}))
         await asyncio.sleep(0.1)
         assert go2rtc.calls == []
         mqtt_handler("ring/loc/camera/abc/stream/attributes", json.dumps({"status": "active"}))
@@ -481,7 +552,7 @@ def test_a_frame_is_taken_once_the_stream_is_active(app, fast, updates, monkeypa
 
 def test_an_already_active_stream_is_used_at_once(app, fast, updates, monkeypatch):
     streams(app)
-    settings(app, record_motion=False)       # a viewer is watching instead
+    settings(app, record_motion=False)  # a viewer is watching instead
     app._stream_statuses["abc"] = "active"
     go2rtc = Go2rtc(app, monkeypatch)
     event = new_event(app)
@@ -532,7 +603,7 @@ def test_without_a_wake_a_fresh_snapshot_is_used(app, fast, updates, monkeypatch
     async def run():
         task = asyncio.create_task(app.capture_thumbnail(event))
         await asyncio.sleep(0.1)
-        mqtt_handler("ring/loc/camera/abc/snapshot/image", JPEG)   # arrives after the event
+        mqtt_handler("ring/loc/camera/abc/snapshot/image", JPEG)  # arrives after the event
         return await task
 
     monkeypatch.setattr(app, "schedule", lambda coro: coro.close())
@@ -556,8 +627,9 @@ def test_a_snapshot_from_just_before_the_event_counts(app, fast, updates):
     assert asyncio.run(app.capture_thumbnail(event)) is True
 
 
-def test_a_stream_that_never_comes_up_falls_back_to_a_fresh_snapshot(app, fast, updates,
-                                                                    monkeypatch):
+def test_a_stream_that_never_comes_up_falls_back_to_a_fresh_snapshot(
+    app, fast, updates, monkeypatch
+):
     streams(app)
     go2rtc = Go2rtc(app, monkeypatch)
     app.snapshots["abc"] = JPEG
@@ -570,8 +642,9 @@ def test_a_stream_that_never_comes_up_falls_back_to_a_fresh_snapshot(app, fast, 
     assert go2rtc.calls == []
 
 
-def test_a_stream_that_never_comes_up_and_no_snapshot_means_no_thumbnail(app, fast, updates,
-                                                                         monkeypatch):
+def test_a_stream_that_never_comes_up_and_no_snapshot_means_no_thumbnail(
+    app, fast, updates, monkeypatch
+):
     streams(app)
     Go2rtc(app, monkeypatch)
     event = new_event(app)
@@ -579,11 +652,14 @@ def test_a_stream_that_never_comes_up_and_no_snapshot_means_no_thumbnail(app, fa
     assert event["thumbnail"] is False
 
 
-@pytest.mark.parametrize("answer", [
-    lambda: (500, b"error"),
-    lambda: (200, b"<html>not a picture</html>"),
-    lambda: OSError("go2rtc down"),
-])
+@pytest.mark.parametrize(
+    "answer",
+    [
+        lambda: (500, b"error"),
+        lambda: (200, b"<html>not a picture</html>"),
+        lambda: OSError("go2rtc down"),
+    ],
+)
 def test_go2rtc_failures_fall_back_to_a_fresh_snapshot(app, fast, updates, monkeypatch, answer):
     streams(app)
     app._stream_statuses["abc"] = "active"
@@ -625,7 +701,7 @@ def test_an_event_that_left_the_feed_keeps_no_picture(app, fast, updates):
     app.snapshots["abc"] = JPEG
     app._snapshot_times["abc"] = time.time()
     event = new_event(app)
-    app.events.clear()                          # pushed out meanwhile
+    app.events.clear()  # pushed out meanwhile
     assert asyncio.run(app.capture_thumbnail(event)) is False
     assert not app.thumb_path(event["id"]).exists()
     assert updates == []
@@ -671,12 +747,14 @@ def test_startup_removes_orphans_and_repairs_the_feed(app):
     app.init_notifications()
 
     assert sorted(p.name for p in app.THUMB_DIR.iterdir()) == sorted(
-        [f"{with_file['id']}.jpg", young_tmp.name])
+        [f"{with_file['id']}.jpg", young_tmp.name]
+    )
     assert with_file["thumbnail_url"] == app.thumbnail_url(with_file["id"])
     assert without_file["thumbnail"] is False and "thumbnail_url" not in without_file
 
 
 # ── Thumbnail routes ──────────────────────────────────────────────────────────
+
 
 @pytest.fixture
 def picture(app):
@@ -689,15 +767,15 @@ def picture(app):
 
 def test_the_thumbnail_is_served_with_long_caching_and_an_etag(app, picture):
     session = client(app)
-    r = session.get(f"/api/events/{picture['id']}/thumbnail",
-                    headers={"accept-encoding": "gzip"})
+    r = session.get(f"/api/events/{picture['id']}/thumbnail", headers={"accept-encoding": "gzip"})
     assert r.status_code == 200
     assert r.content == JPEG
     assert r.headers["content-type"] == "image/jpeg"
     assert r.headers["cache-control"] == "private, max-age=86400"
     assert "content-encoding" not in r.headers
-    again = session.get(f"/api/events/{picture['id']}/thumbnail",
-                        headers={"if-none-match": r.headers["etag"]})
+    again = session.get(
+        f"/api/events/{picture['id']}/thumbnail", headers={"if-none-match": r.headers["etag"]}
+    )
     assert again.status_code == 304 and again.content == b""
 
 
@@ -724,13 +802,16 @@ def test_the_signed_url_works_without_a_session(app, picture):
 def test_the_signature_has_the_specified_form(app, picture):
     import hashlib
     import hmac
-    expected = hmac.new(app.SECRET_FILE.read_bytes(), picture["id"].encode(),
-                        hashlib.sha256).hexdigest()[:32]
+
+    expected = hmac.new(
+        app.SECRET_FILE.read_bytes(), picture["id"].encode(), hashlib.sha256
+    ).hexdigest()[:32]
     assert picture["thumbnail_url"] == f"/public/thumb/{picture['id']}.jpg?sig={expected}"
 
 
-@pytest.mark.parametrize("query", ["", "?sig=", "?sig=0123456789abcdef0123456789abcdef",
-                                   "?other=1"])
+@pytest.mark.parametrize(
+    "query", ["", "?sig=", "?sig=0123456789abcdef0123456789abcdef", "?other=1"]
+)
 def test_a_bad_or_missing_signature_is_refused(app, picture, query):
     lock(app)
     assert client(app).get(f"/public/thumb/{picture['id']}.jpg{query}").status_code == 403
@@ -757,8 +838,13 @@ def test_public_is_the_only_new_hole(app, picture):
     """/public/ needs no session; everything around it still does."""
     lock(app)
     session = client(app)
-    for path in ("/api/events", "/api/settings", "/api/push/devices",
-                 f"/api/events/{picture['id']}/thumbnail", "/api/public/thumb/x.jpg"):
+    for path in (
+        "/api/events",
+        "/api/settings",
+        "/api/push/devices",
+        f"/api/events/{picture['id']}/thumbnail",
+        "/api/public/thumb/x.jpg",
+    ):
         assert session.get(path).status_code == 401, path
     assert session.get(picture["thumbnail_url"]).status_code == 200
 
@@ -767,7 +853,7 @@ def test_the_secret_is_private_and_stable(app, picture):
     assert len(app.SECRET_FILE.read_bytes()) == 32
     assert stat.S_IMODE(app.SECRET_FILE.stat().st_mode) == 0o600
     url = app.thumbnail_url(picture["id"])
-    app._secret = None                              # a restart
+    app._secret = None  # a restart
     assert app.thumbnail_url(picture["id"]) == url
 
 
@@ -779,6 +865,7 @@ def test_a_damaged_secret_is_replaced(app):
 
 
 # ── Web Push: keys and subscriptions ──────────────────────────────────────────
+
 
 def test_the_public_key_is_an_uncompressed_p256_point(app):
     key = client(app).get("/api/push/key").json()["public_key"]
@@ -804,9 +891,16 @@ def test_subscribing_lists_the_device_without_its_secrets(app):
     browser = Browser("https://fcm.googleapis.com/fcm/send/abc123")
     sub_id = subscribe(app, browser)
     devices = client(app).get("/api/push/devices").json()
-    assert devices == [{"id": sub_id, "device_name": "Pixel 8", "created": devices[0]["created"],
-                        "last_success": None, "last_error": None,
-                        "endpoint_host": "fcm.googleapis.com"}]
+    assert devices == [
+        {
+            "id": sub_id,
+            "device_name": "Pixel 8",
+            "created": devices[0]["created"],
+            "last_success": None,
+            "last_error": None,
+            "endpoint_host": "fcm.googleapis.com",
+        }
+    ]
     assert "abc123" not in json.dumps(devices)
     assert stat.S_IMODE(app.PUSH_FILE.stat().st_mode) == 0o600
     assert json.loads(app.PUSH_FILE.read_text())[0]["keys"] == browser.subscription["keys"]
@@ -828,15 +922,20 @@ def test_subscriptions_survive_a_restart(app):
     assert [d["id"] for d in client(app).get("/api/push/devices").json()] == [sub_id]
 
 
-@pytest.mark.parametrize("subscription", [
-    {},
-    {"endpoint": "https://push.example/x"},
-    {"endpoint": "ftp://push.example/x", "keys": {"p256dh": "AA", "auth": "AA"}},
-    {"endpoint": "https://push.example/x", "keys": {"p256dh": b64url(b"\x04" + b"a" * 10),
-                                                    "auth": b64url(b"a" * 16)}},
-    {"endpoint": "https://push.example/x", "keys": {"p256dh": "!!!", "auth": "!!!"}},
-    {"endpoint": "https://" + "a" * 3000, "keys": {}},
-])
+@pytest.mark.parametrize(
+    "subscription",
+    [
+        {},
+        {"endpoint": "https://push.example/x"},
+        {"endpoint": "ftp://push.example/x", "keys": {"p256dh": "AA", "auth": "AA"}},
+        {
+            "endpoint": "https://push.example/x",
+            "keys": {"p256dh": b64url(b"\x04" + b"a" * 10), "auth": b64url(b"a" * 16)},
+        },
+        {"endpoint": "https://push.example/x", "keys": {"p256dh": "!!!", "auth": "!!!"}},
+        {"endpoint": "https://" + "a" * 3000, "keys": {}},
+    ],
+)
 def test_invalid_subscriptions_are_refused(app, subscription):
     r = client(app).post("/api/push/subscribe", json={"subscription": subscription})
     assert r.status_code == 400
@@ -848,15 +947,20 @@ def test_unsubscribe_and_delete(app):
     subscribe(app, a)
     b_id = subscribe(app, b)
     session = client(app)
-    assert session.post("/api/push/unsubscribe",
-                        json={"endpoint": a.subscription["endpoint"]}).json() == {"success": True}
+    assert session.post(
+        "/api/push/unsubscribe", json={"endpoint": a.subscription["endpoint"]}
+    ).json() == {"success": True}
     assert [d["id"] for d in session.get("/api/push/devices").json()] == [b_id]
     assert session.delete(f"/api/push/devices/{b_id}").json() == {"success": True}
     assert session.get("/api/push/devices").json() == []
     assert session.delete(f"/api/push/devices/{b_id}").status_code == 404
     # Unsubscribing twice is harmless.
-    assert session.post("/api/push/unsubscribe",
-                        json={"endpoint": a.subscription["endpoint"]}).status_code == 200
+    assert (
+        session.post(
+            "/api/push/unsubscribe", json={"endpoint": a.subscription["endpoint"]}
+        ).status_code
+        == 200
+    )
 
 
 def test_subscriptions_are_capped(app, monkeypatch):
@@ -866,6 +970,7 @@ def test_subscriptions_are_capped(app, monkeypatch):
 
 
 # ── Web Push: delivery ────────────────────────────────────────────────────────
+
 
 def decode_jwt(token):
     return json.loads(unb64url(token.split(".")[1]))
@@ -989,13 +1094,16 @@ def test_pushing_happens_off_the_event_loop(app, server, monkeypatch):
         return real(*args)
 
     monkeypatch.setattr(app, "_send_one_push", probe)
-    asyncio.run(app.send_push(app.push_payload(kind="test", title="t", body="b", tag="t",
-                                               url="/", camera_id=None)))
+    asyncio.run(
+        app.send_push(
+            app.push_payload(kind="test", title="t", body="b", tag="t", url="/", camera_id=None)
+        )
+    )
     assert threads == [False]
 
 
 def test_no_subscribers_means_no_work(app, monkeypatch):
-    monkeypatch.setattr(app, "_send_one_push", None)     # would raise if used
+    monkeypatch.setattr(app, "_send_one_push", None)  # would raise if used
     result = asyncio.run(app.send_push({"kind": "test"}))
     assert result == {"sent": 0, "failed": 0, "errors": []}
 
@@ -1009,6 +1117,7 @@ def test_the_payload_stays_small(app):
 
 # ── Event alerts end to end ───────────────────────────────────────────────────
 
+
 @pytest.fixture
 def push_service(app, server):
     push = server()
@@ -1018,11 +1127,13 @@ def push_service(app, server):
 
     def received():
         return [browser.decrypt(r["body"]) for r in push.requests]
+
     return received
 
 
-def test_a_ding_pushes_at_once_then_updates_with_its_picture(app, fast, push_service,
-                                                             updates, monkeypatch):
+def test_a_ding_pushes_at_once_then_updates_with_its_picture(
+    app, fast, push_service, updates, monkeypatch
+):
     streams(app)
     Go2rtc(app, monkeypatch)
     event = new_event(app, kind="ding")
@@ -1044,22 +1155,32 @@ def test_a_ding_pushes_at_once_then_updates_with_its_picture(app, fast, push_ser
     assert len(pushes) == 2
     alert, update = pushes
     assert alert == {
-        "v": 1, "title": "Front Door", "body": "Someone rang the doorbell",
-        "tag": f"event-{event['id']}", "url": "/#/live/abc", "image": None,
-        "kind": "ding", "camera_id": "abc", "timestamp": event["timestamp"],
+        "v": 1,
+        "title": "Front Door",
+        "body": "Someone rang the doorbell",
+        "tag": f"event-{event['id']}",
+        "url": "/#/live/abc",
+        "image": None,
+        "kind": "ding",
+        "camera_id": "abc",
+        "timestamp": event["timestamp"],
         "actions": [{"action": "event", "title": "See event", "url": f"/#/event/{event['id']}"}],
-        "renotify": True, "require_interaction": True}
+        "renotify": True,
+        "require_interaction": True,
+    }
     assert update == {**alert, "image": event["thumbnail_url"], "renotify": False}
     assert update["image"].startswith(f"/public/thumb/{event['id']}.jpg?sig=")
     assert [u["type"] for u in updates] == ["event_update"]
 
 
-@pytest.mark.parametrize("person,kind,body", [(False, "motion", "Motion detected"),
-                                              (True, "person", "Person at the door")])
+@pytest.mark.parametrize(
+    "person,kind,body",
+    [(False, "motion", "Motion detected"), (True, "person", "Person at the door")],
+)
 def test_motion_and_person_payloads(app, fast, push_service, updates, person, kind, body):
     event = new_event(app, person_detected=person)
     asyncio.run(app.process_event(event))
-    (alert,) = push_service()                   # no picture, so no update
+    (alert,) = push_service()  # no picture, so no update
     assert (alert["kind"], alert["body"]) == (kind, body)
     assert alert["require_interaction"] is False and alert["renotify"] is True
 
@@ -1099,12 +1220,14 @@ def test_device_alerts_follow_the_rules(app, push_service):
 
 # ── ntfy and Gotify ───────────────────────────────────────────────────────────
 
+
 def header(request, name):
     return {k.lower(): v for k, v in request["headers"].items()}.get(name.lower())
 
 
 def rfc2047(value):
     import email.header
+
     return str(email.header.make_header(email.header.decode_header(value)))
 
 
@@ -1112,14 +1235,18 @@ def rfc2047(value):
 def ntfy(app, server):
     service = server()
     service.status["/topic"] = 200
-    settings(app, notify_url=f"{service.url}/topic", camera_names={"abc": "Front Door"},
-             dashboard_url="https://ringoff.tail1234.ts.net")
+    settings(
+        app,
+        notify_url=f"{service.url}/topic",
+        camera_names={"abc": "Front Door"},
+        dashboard_url="https://ringoff.tail1234.ts.net",
+    )
     return service
 
 
 def test_a_ding_goes_to_ntfy_at_once_with_links(app, ntfy):
     event = new_event(app, kind="ding")
-    never = asyncio.Future   # a thumbnail that would never arrive
+    never = asyncio.Future  # a thumbnail that would never arrive
 
     async def run():
         await app.notify_url_event(event, never())
@@ -1160,8 +1287,9 @@ def test_motion_waits_for_its_picture_and_links_it(app, ntfy, fast, monkeypatch)
     (request,) = ntfy.requests
     assert request["method"] == "POST"
     assert request["body"] == b"Motion detected"
-    assert header(request, "Attach") == ("https://ringoff.tail1234.ts.net"
-                                         + app.thumbnail_url(event["id"]))
+    assert header(request, "Attach") == (
+        "https://ringoff.tail1234.ts.net" + app.thumbnail_url(event["id"])
+    )
     assert header(request, "Filename") == f"{event['id']}.jpg"
     assert header(request, "Message") is None
     assert header(request, "Title") == "Front Door"
@@ -1174,8 +1302,9 @@ def test_motion_waits_for_its_picture_and_links_it(app, ntfy, fast, monkeypatch)
 
 
 @pytest.mark.parametrize("dashboard", ["", "http://pi:8080"])
-def test_without_an_https_dashboard_the_picture_is_uploaded(app, ntfy, fast, monkeypatch,
-                                                            dashboard):
+def test_without_an_https_dashboard_the_picture_is_uploaded(
+    app, ntfy, fast, monkeypatch, dashboard
+):
     settings(app, dashboard_url=dashboard)
     event = motion_with_picture(app, monkeypatch)
 
@@ -1188,10 +1317,12 @@ def test_without_an_https_dashboard_the_picture_is_uploaded(app, ntfy, fast, mon
     assert header(request, "Title") == "Front Door"
 
 
-@pytest.mark.parametrize("dashboard,method", [("", "PUT"),
-                                              ("https://ringoff.tail1234.ts.net", "POST")])
-def test_a_refused_picture_still_delivers_the_alert(app, ntfy, fast, monkeypatch, capsys,
-                                                    dashboard, method):
+@pytest.mark.parametrize(
+    "dashboard,method", [("", "PUT"), ("https://ringoff.tail1234.ts.net", "POST")]
+)
+def test_a_refused_picture_still_delivers_the_alert(
+    app, ntfy, fast, monkeypatch, capsys, dashboard, method
+):
     """Self-hosted ntfy answers 400 "attachments not allowed" by default."""
     settings(app, dashboard_url=dashboard)
     ntfy.answers = [400]
@@ -1280,8 +1411,12 @@ def test_rules_apply_to_ntfy_too(app, ntfy, fast, monkeypatch):
 def gotify(app, server):
     service = server()
     service.status["/message"] = 200
-    settings(app, notify_url=f"{service.url}/message?token=t", camera_names={"abc": "Front Door"},
-             dashboard_url="https://ringoff.tail1234.ts.net")
+    settings(
+        app,
+        notify_url=f"{service.url}/message?token=t",
+        camera_names={"abc": "Front Door"},
+        dashboard_url="https://ringoff.tail1234.ts.net",
+    )
     return service
 
 
@@ -1317,6 +1452,7 @@ def test_gotify_without_a_dashboard_url_stays_plain(app, gotify):
 
 # Low battery: only marked as notified once the alert actually went out.
 
+
 def run_scheduled(app, monkeypatch):
     """Collects what the MQTT handler schedules; run() executes it."""
     pending = []
@@ -1329,10 +1465,12 @@ def run_scheduled(app, monkeypatch):
                     await coro
                 else:
                     coro.close()
+
         asyncio.run(drain())
         names = [c.__name__ for c in pending]
         pending.clear()
         return names
+
     return run
 
 
@@ -1347,7 +1485,7 @@ def test_a_held_back_battery_alert_follows_later(app, mqtt_handler, push_service
     assert "abc" not in app._low_battery_notified, "a snoozed alert must not count as sent"
 
     settings(app, notify_snooze_until=0)
-    mqtt_handler("ring/loc/camera/abc/info/state", low)   # ring-mqtt republishes
+    mqtt_handler("ring/loc/camera/abc/info/state", low)  # ring-mqtt republishes
     run()
     assert [p["body"] for p in push_service()] == ["Battery at 5%"]
     assert "abc" in app._low_battery_notified
@@ -1357,10 +1495,13 @@ def test_a_held_back_battery_alert_follows_later(app, mqtt_handler, push_service
     assert len(push_service()) == 1
 
 
-@pytest.mark.parametrize("block", [
-    {"quiet_hours_enabled": True, "quiet_hours_start": "00:00", "quiet_hours_end": "23:59"},
-    {"notify_muted_cameras": ["abc"]},
-])
+@pytest.mark.parametrize(
+    "block",
+    [
+        {"quiet_hours_enabled": True, "quiet_hours_start": "00:00", "quiet_hours_end": "23:59"},
+        {"notify_muted_cameras": ["abc"]},
+    ],
+)
 def test_quiet_hours_and_mute_do_not_use_up_the_battery_alert(app, push_service, block):
     settings(app, **block)
     asyncio.run(app.send_device_alert("battery", "abc", "camera", 5))
@@ -1372,47 +1513,57 @@ def test_quiet_hours_and_mute_do_not_use_up_the_battery_alert(app, push_service,
 
 def test_two_quick_battery_reports_alert_once(app, push_service):
     async def run():
-        await asyncio.gather(app.send_device_alert("battery", "abc", "camera", 5),
-                             app.send_device_alert("battery", "abc", "camera", 5))
+        await asyncio.gather(
+            app.send_device_alert("battery", "abc", "camera", 5),
+            app.send_device_alert("battery", "abc", "camera", 5),
+        )
+
     asyncio.run(run())
     assert len(push_service()) == 1
 
 
 # Quiet hours in the user's time zone.
 
-BERLIN = {"quiet_hours_enabled": True, "quiet_hours_start": "22:00",
-          "quiet_hours_end": "07:00", "quiet_hours_tz": "Europe/Berlin"}
+BERLIN = {
+    "quiet_hours_enabled": True,
+    "quiet_hours_start": "22:00",
+    "quiet_hours_end": "07:00",
+    "quiet_hours_tz": "Europe/Berlin",
+}
 
 
 def utc(*args):
     return datetime(*args, tzinfo=timezone.utc)
 
 
-@pytest.mark.parametrize("instant,quiet", [
-    # Winter (CET, UTC+1)
-    (utc(2026, 1, 15, 5, 30), True),     # 06:30
-    (utc(2026, 1, 15, 6, 0), False),     # 07:00
-    (utc(2026, 1, 15, 20, 59), False),   # 21:59
-    (utc(2026, 1, 15, 21, 0), True),     # 22:00
-    # Summer (CEST, UTC+2): the same UTC times mean something else
-    (utc(2026, 7, 15, 5, 30), False),    # 07:30
-    (utc(2026, 7, 15, 4, 59), True),     # 06:59
-    (utc(2026, 7, 15, 20, 0), True),     # 22:00
-    (utc(2026, 7, 15, 19, 59), False),   # 21:59
-    # Spring forward, 29 Mar 2026: 02:00 CET jumps to 03:00 CEST at 01:00 UTC
-    (utc(2026, 3, 29, 0, 59), True),     # 01:59 CET
-    (utc(2026, 3, 29, 1, 0), True),      # 03:00 CEST
-    (utc(2026, 3, 29, 4, 59), True),     # 06:59 CEST
-    (utc(2026, 3, 29, 5, 0), False),     # 07:00 CEST
-    (utc(2026, 3, 28, 21, 0), True),     # 22:00 CET, the evening before
-    # Fall back, 25 Oct 2026: 03:00 CEST returns to 02:00 CET at 01:00 UTC
-    (utc(2026, 10, 25, 0, 30), True),    # 02:30 CEST
-    (utc(2026, 10, 25, 1, 30), True),    # 02:30 CET, the repeated hour
-    (utc(2026, 10, 25, 5, 59), True),    # 06:59 CET
-    (utc(2026, 10, 25, 6, 0), False),    # 07:00 CET
-    (utc(2026, 10, 24, 19, 59), False),  # 21:59 CEST, the evening before
-    (utc(2026, 10, 24, 20, 0), True),    # 22:00 CEST
-])
+@pytest.mark.parametrize(
+    "instant,quiet",
+    [
+        # Winter (CET, UTC+1)
+        (utc(2026, 1, 15, 5, 30), True),  # 06:30
+        (utc(2026, 1, 15, 6, 0), False),  # 07:00
+        (utc(2026, 1, 15, 20, 59), False),  # 21:59
+        (utc(2026, 1, 15, 21, 0), True),  # 22:00
+        # Summer (CEST, UTC+2): the same UTC times mean something else
+        (utc(2026, 7, 15, 5, 30), False),  # 07:30
+        (utc(2026, 7, 15, 4, 59), True),  # 06:59
+        (utc(2026, 7, 15, 20, 0), True),  # 22:00
+        (utc(2026, 7, 15, 19, 59), False),  # 21:59
+        # Spring forward, 29 Mar 2026: 02:00 CET jumps to 03:00 CEST at 01:00 UTC
+        (utc(2026, 3, 29, 0, 59), True),  # 01:59 CET
+        (utc(2026, 3, 29, 1, 0), True),  # 03:00 CEST
+        (utc(2026, 3, 29, 4, 59), True),  # 06:59 CEST
+        (utc(2026, 3, 29, 5, 0), False),  # 07:00 CEST
+        (utc(2026, 3, 28, 21, 0), True),  # 22:00 CET, the evening before
+        # Fall back, 25 Oct 2026: 03:00 CEST returns to 02:00 CET at 01:00 UTC
+        (utc(2026, 10, 25, 0, 30), True),  # 02:30 CEST
+        (utc(2026, 10, 25, 1, 30), True),  # 02:30 CET, the repeated hour
+        (utc(2026, 10, 25, 5, 59), True),  # 06:59 CET
+        (utc(2026, 10, 25, 6, 0), False),  # 07:00 CET
+        (utc(2026, 10, 24, 19, 59), False),  # 21:59 CEST, the evening before
+        (utc(2026, 10, 24, 20, 0), True),  # 22:00 CEST
+    ],
+)
 def test_quiet_hours_follow_berlin_through_dst(app, instant, quiet):
     rules = {**app.SETTINGS_DEFAULTS, **BERLIN}
     assert app.in_quiet_hours(rules, instant) is quiet
@@ -1421,17 +1572,21 @@ def test_quiet_hours_follow_berlin_through_dst(app, instant, quiet):
 
 def test_a_window_inside_the_skipped_hour_never_starts(app):
     """02:00–02:30 does not exist on 29 Mar 2026 in Berlin."""
-    rules = {**app.SETTINGS_DEFAULTS, **BERLIN,
-             "quiet_hours_start": "02:00", "quiet_hours_end": "02:30"}
+    rules = {
+        **app.SETTINGS_DEFAULTS,
+        **BERLIN,
+        "quiet_hours_start": "02:00",
+        "quiet_hours_end": "02:30",
+    }
     day = [utc(2026, 3, 28, 23, 0) + timedelta(minutes=10 * i) for i in range(12 * 6)]
     assert not any(app.in_quiet_hours(rules, t) for t in day)
-    assert app.in_quiet_hours(rules, utc(2026, 3, 30, 0, 15))     # 02:15 CEST next night
+    assert app.in_quiet_hours(rules, utc(2026, 3, 30, 0, 15))  # 02:15 CEST next night
 
 
 def test_without_a_zone_the_servers_time_applies(app):
     rules = {**app.SETTINGS_DEFAULTS, **BERLIN, "quiet_hours_tz": ""}
-    assert app.in_quiet_hours(rules, at(23)) is True           # read as given
-    assert app.in_quiet_hours(rules, utc(2026, 7, 15, 21, 30)) is False   # 21:30 as given
+    assert app.in_quiet_hours(rules, at(23)) is True  # read as given
+    assert app.in_quiet_hours(rules, utc(2026, 7, 15, 21, 30)) is False  # 21:30 as given
 
 
 def test_an_unknown_stored_zone_falls_back_to_server_time(app):
@@ -1441,13 +1596,15 @@ def test_an_unknown_stored_zone_falls_back_to_server_time(app):
 
 def test_should_alert_uses_the_zone(app):
     settings(app, **BERLIN)
-    assert app.should_alert("motion", "cam1", utc(2026, 7, 15, 20, 30)) is False   # 22:30
+    assert app.should_alert("motion", "cam1", utc(2026, 7, 15, 20, 30)) is False  # 22:30
     assert app.should_alert("motion", "cam1", utc(2026, 7, 15, 12, 0)) is True
 
 
 def test_the_zone_is_saved_and_validated(app):
     session = client(app)
-    assert session.post("/api/settings", json={"quiet_hours_tz": "Europe/Berlin"}).status_code == 200
+    assert (
+        session.post("/api/settings", json={"quiet_hours_tz": "Europe/Berlin"}).status_code == 200
+    )
     assert session.get("/api/settings").json()["quiet_hours_tz"] == "Europe/Berlin"
     for bad in ("Mars/Olympus", "../../etc/passwd", "x" * 65):
         assert session.post("/api/settings", json={"quiet_hours_tz": bad}).status_code == 422, bad
@@ -1459,11 +1616,13 @@ def test_the_zone_is_saved_and_validated(app):
 def test_zone_data_does_not_depend_on_the_system(app):
     """python:3.11-slim may have no /usr/share/zoneinfo; tzdata provides it."""
     import importlib.util
+
     assert importlib.util.find_spec("tzdata") is not None
     assert "tzdata" in (app.Path(app.__file__).parent / "requirements.txt").read_text()
 
 
 # Push sends: their own pool, timed from when they start.
+
 
 def test_sends_run_on_their_own_pool(app, server, monkeypatch):
     push = server()
@@ -1484,6 +1643,7 @@ def fake_sends(app, monkeypatch, durations):
     def send(sub, *args):
         time.sleep(durations[sub["endpoint"].rsplit("/", 1)[1]])
         return sub["id"], 201, None
+
     monkeypatch.setattr(app, "_send_one_push", send)
 
 
@@ -1520,38 +1680,56 @@ def test_a_hanging_send_fails_alone(app, server, monkeypatch):
 
 # Push endpoints: public https push services only.
 
-@pytest.mark.parametrize("endpoint", [
-    "https://fcm.googleapis.com/fcm/send/abc",
-    "https://updates.push.services.mozilla.com/wpush/v2/abc",
-    "https://web.push.apple.com/QO-abc",
-    "https://wns2-db5p.notify.windows.com/w/?token=abc",
-    "https://push.example.com:8443/x",
-    "https://8.8.8.8/x",
-])
+
+@pytest.mark.parametrize(
+    "endpoint",
+    [
+        "https://fcm.googleapis.com/fcm/send/abc",
+        "https://updates.push.services.mozilla.com/wpush/v2/abc",
+        "https://web.push.apple.com/QO-abc",
+        "https://wns2-db5p.notify.windows.com/w/?token=abc",
+        "https://push.example.com:8443/x",
+        "https://8.8.8.8/x",
+    ],
+)
 def test_push_endpoints_on_public_services_are_accepted(app, endpoint):
     assert app.push_endpoint_allowed(endpoint) is True
     assert subscribe(app, Browser(endpoint))
 
 
-@pytest.mark.parametrize("endpoint", [
-    "http://fcm.googleapis.com/fcm/send/abc",       # not https
-    "https://go2rtc/api/streams",                   # single label
-    "https://localhost/x", "https://localhost./x",
-    "https://ring-mqtt:8554/x",
-    "https://router.local/x", "https://nas.lan/x", "https://x.localhost/x",
-    "https://127.0.0.1/x", "https://10.0.0.5/x", "https://192.168.1.1/x",
-    "https://172.16.0.1/x", "https://169.254.169.254/latest/meta-data",
-    "https://100.64.0.7/x",                         # CGNAT / Tailscale
-    "https://0.0.0.0/x",
-    "https://[::1]/x", "https://[fd7a:115c:a1e0::1]/x", "https://[fe80::1]/x",
-    "https://[::ffff:127.0.0.1]/x",
-    "https://push.example.com:99999/x",
-    "ftp://push.example.com/x", "push.example.com/x", "",
-])
+@pytest.mark.parametrize(
+    "endpoint",
+    [
+        "http://fcm.googleapis.com/fcm/send/abc",  # not https
+        "https://go2rtc/api/streams",  # single label
+        "https://localhost/x",
+        "https://localhost./x",
+        "https://ring-mqtt:8554/x",
+        "https://router.local/x",
+        "https://nas.lan/x",
+        "https://x.localhost/x",
+        "https://127.0.0.1/x",
+        "https://10.0.0.5/x",
+        "https://192.168.1.1/x",
+        "https://172.16.0.1/x",
+        "https://169.254.169.254/latest/meta-data",
+        "https://100.64.0.7/x",  # CGNAT / Tailscale
+        "https://0.0.0.0/x",
+        "https://[::1]/x",
+        "https://[fd7a:115c:a1e0::1]/x",
+        "https://[fe80::1]/x",
+        "https://[::ffff:127.0.0.1]/x",
+        "https://push.example.com:99999/x",
+        "ftp://push.example.com/x",
+        "push.example.com/x",
+        "",
+    ],
+)
 def test_push_endpoints_into_the_lan_are_refused(app, endpoint):
     assert app.push_endpoint_allowed(endpoint) is False
-    r = client(app).post("/api/push/subscribe",
-                         json={"subscription": Browser(endpoint).subscription})
+    r = client(app).post(
+        "/api/push/subscribe", json={"subscription": Browser(endpoint).subscription}
+    )
     assert r.status_code == 400
     assert app.push_subscriptions() == []
 
@@ -1565,6 +1743,7 @@ def test_stored_subscriptions_to_forbidden_endpoints_are_dropped(app):
 
 
 # A late picture does not update an alert nobody is looking at any more.
+
 
 def test_a_late_picture_does_not_update_the_alert(app, fast, push_service, updates, monkeypatch):
     monkeypatch.setattr(app, "PUSH_UPDATE_WINDOW", 60)

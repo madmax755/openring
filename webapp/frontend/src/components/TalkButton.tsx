@@ -11,7 +11,12 @@ import { PROBLEM_TEXT, useTalk } from '@/hooks/useTalk'
  * feeds them back to the doorbell. Letting go unmutes it, so the reply is heard
  * even when the player started muted (browsers' autoplay rule).
  */
-export default function TalkButton({ stream, label, mediaRoot, compact = false }: {
+export default function TalkButton({
+  stream,
+  label,
+  mediaRoot,
+  compact = false,
+}: {
   stream: string
   label: string
   /** Contains the live view's <video>, which is muted while transmitting. */
@@ -31,8 +36,14 @@ export default function TalkButton({ stream, label, mediaRoot, compact = false }
   useEffect(() => {
     const videos = Array.from(mediaRoot.current?.querySelectorAll('video') ?? [])
     if (talk.transmitting) {
-      videos.forEach(v => { v.muted = true })
-      return () => { videos.forEach(v => { v.muted = false }) }
+      videos.forEach(v => {
+        v.muted = true
+      })
+      return () => {
+        videos.forEach(v => {
+          v.muted = false
+        })
+      }
     }
   }, [talk.transmitting, mediaRoot])
 
@@ -50,8 +61,14 @@ export default function TalkButton({ stream, label, mediaRoot, compact = false }
   const onClick = (e: React.MouseEvent) => {
     // On touch screens the press and release already did the work; a click
     // with detail 0 comes from the keyboard and toggles everywhere.
-    if (holdMode && e.detail !== 0 && pointerActive.current) { pointerActive.current = false; return }
-    if (talk.phase === 'error' && !unavailable) { talk.reset(); return }
+    if (holdMode && e.detail !== 0 && pointerActive.current) {
+      pointerActive.current = false
+      return
+    }
+    if (talk.phase === 'error' && !unavailable) {
+      talk.reset()
+      return
+    }
     if (unavailable) return
     talk.toggle()
   }
@@ -59,7 +76,9 @@ export default function TalkButton({ stream, label, mediaRoot, compact = false }
   const onPointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
     if (!holdMode || e.pointerType === 'mouse' || unavailable) return
     pointerActive.current = true
-    if (talk.phase === 'error') { talk.reset() }
+    if (talk.phase === 'error') {
+      talk.reset()
+    }
     e.currentTarget.setPointerCapture?.(e.pointerId)
     talk.press()
   }
@@ -77,16 +96,26 @@ export default function TalkButton({ stream, label, mediaRoot, compact = false }
   const icon = compact ? 'h-5 w-5' : 'h-7 w-7'
 
   return (
-    <div className={`pointer-events-none absolute inset-x-0 z-10 flex flex-col items-center gap-2 px-16 ${
-      compact ? 'bottom-3' : 'bottom-[calc(var(--ctl-b,0.75rem)+0.75rem)]'}`}>
+    <div
+      className={`pointer-events-none absolute inset-x-0 z-10 flex flex-col items-center gap-2 px-16 ${
+        compact ? 'bottom-3' : 'bottom-[calc(var(--ctl-b,0.75rem)+0.75rem)]'
+      }`}
+    >
       {/* Always in the tree so screen readers hear changes; hidden when idle in the card. */}
-      <p role="status" aria-live="polite"
+      <p
+        role="status"
+        aria-live="polite"
         className={`max-w-xs rounded-full px-3 py-1 text-center text-xs font-medium ring-1 animate-fade-in ${
-          showText ? '' : 'sr-only'} ${
+          showText ? '' : 'sr-only'
+        } ${
           talk.phase === 'error' || unavailable
             ? 'bg-black/75 text-white ring-white/15 rounded-2xl'
-            : transmittingLive ? 'bg-red-600 text-white ring-red-400/40' : 'bg-black/60 text-white/90 ring-white/10'}`}
-        title={talk.detail ?? undefined}>
+            : transmittingLive
+              ? 'bg-red-600 text-white ring-red-400/40'
+              : 'bg-black/60 text-white/90 ring-white/10'
+        }`}
+        title={talk.detail ?? undefined}
+      >
         {text}
       </p>
       <button
@@ -102,17 +131,25 @@ export default function TalkButton({ stream, label, mediaRoot, compact = false }
         onContextMenu={e => e.preventDefault()}
         title={showText ? undefined : action}
         className={`pointer-events-auto relative flex ${size} touch-none select-none items-center justify-center rounded-full text-white shadow-[0_10px_30px_-6px_rgba(0,0,0,0.6)] transition-[transform,background-color] duration-150 [-webkit-touch-callout:none] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring active:scale-95 ${
-          transmittingLive ? 'scale-105 bg-red-600 ring-4 ring-red-500/40'
-            : talk.transmitting ? 'bg-red-600/70 ring-1 ring-white/20'
-            : unavailable ? 'cursor-not-allowed bg-black/50 text-white/50 ring-1 ring-white/10'
-            : 'bg-black/50 ring-1 ring-white/15 backdrop-blur hover:bg-black/70'}`}
+          transmittingLive
+            ? 'scale-105 bg-red-600 ring-4 ring-red-500/40'
+            : talk.transmitting
+              ? 'bg-red-600/70 ring-1 ring-white/20'
+              : unavailable
+                ? 'cursor-not-allowed bg-black/50 text-white/50 ring-1 ring-white/10'
+                : 'bg-black/50 ring-1 ring-white/15 backdrop-blur hover:bg-black/70'
+        }`}
       >
         {transmittingLive && (
           <span aria-hidden className="absolute inset-0 rounded-full bg-red-500/40 animate-ping" />
         )}
-        {busy ? <Loader2 className={`relative ${icon} animate-spin`} />
-          : talk.phase === 'error' || unavailable ? <MicOff className={`relative ${icon}`} />
-          : <Mic className={`relative ${icon}`} />}
+        {busy ? (
+          <Loader2 className={`relative ${icon} animate-spin`} />
+        ) : talk.phase === 'error' || unavailable ? (
+          <MicOff className={`relative ${icon}`} />
+        ) : (
+          <Mic className={`relative ${icon}`} />
+        )}
       </button>
     </div>
   )
@@ -121,8 +158,7 @@ export default function TalkButton({ stream, label, mediaRoot, compact = false }
 /** Touch-first devices hold the button; mouse users click it on and off. */
 function useHoldMode(): boolean {
   const query = '(pointer: coarse)'
-  const [coarse, setCoarse] = useState(() =>
-    typeof matchMedia !== 'undefined' && matchMedia(query).matches)
+  const [coarse, setCoarse] = useState(() => typeof matchMedia !== 'undefined' && matchMedia(query).matches)
   useEffect(() => {
     if (typeof matchMedia === 'undefined') return
     const mql = matchMedia(query)
