@@ -1,7 +1,8 @@
-import { defineConfig } from 'vite'
+import { defineConfig, type Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
 import path from 'path'
-import { readFileSync } from 'fs'
+import { createHash } from 'crypto'
+import { existsSync, readFileSync, writeFileSync } from 'fs'
 
 // package.json is the single source of the version. The Docker build copies the
 // same value into the backend image, so the UI, the CHANGELOG and the Ring
@@ -41,9 +42,51 @@ function chunkFor(id: string, getModuleInfo: (id: string) => ModuleInfo | null):
   return [...roots].every(root => ADMIN_ROOTS.test(root)) ? 'admin' : 'panels'
 }
 
+/**
+ * public/sw.js is copied to dist/ as is; this fills in its two placeholders.
+ * __BUILD_ID__ comes from the content of this build (hashed asset names,
+ * index.html and sw.js itself), so the shell cache name changes whenever anything does and an
+ * old cache can never keep serving an old app. __PRECACHE__ lists what the
+ * offline shell needs.
+ */
+function serviceWorkerBuild(): Plugin {
+  let assets: string[] = []
+  let digest = ''
+  let outDir = ''
+  return {
+    name: 'ring-off-service-worker',
+    apply: 'build',
+    // Wherever the build is written (--outDir included), not a fixed dist/.
+    configResolved(config) {
+      outDir = path.resolve(config.root, config.build.outDir)
+    },
+    generateBundle(_options, bundle) {
+      assets = Object.keys(bundle).filter(name => /\.(js|css)$/.test(name)).map(name => `/${name}`).sort()
+      const html = bundle['index.html']
+      const htmlSource = html && html.type === 'asset' ? String(html.source) : ''
+      digest = createHash('sha256').update(assets.join('\n')).update(htmlSource).digest('hex').slice(0, 12)
+    },
+    closeBundle() {
+      const file = path.join(outDir, 'sw.js')
+      if (!existsSync(file) || !digest) {
+        // A worker with placeholders would fail at runtime: fail the build instead.
+        throw new Error(`service worker not finalised: ${file} ${existsSync(file) ? 'had no build digest' : 'is missing'}`)
+      }
+      const precache = ['/', '/manifest.webmanifest', '/icons/icon-192.png', '/icons/badge-96.png', ...assets]
+      const template = readFileSync(file, 'utf-8')
+      // The worker's own code counts too: a fix to sw.js alone is a new version.
+      const buildId = createHash('sha256').update(digest).update(template).digest('hex').slice(0, 12)
+      const source = template
+        .replace("'__BUILD_ID__'", JSON.stringify(buildId))
+        .replace(/typeof __PRECACHE__ !== 'undefined' \? __PRECACHE__ : \[\]/, JSON.stringify(precache))
+      writeFileSync(file, source)
+    },
+  }
+}
+
 export default defineConfig({
   define: { __APP_VERSION__: JSON.stringify(version) },
-  plugins: [react()],
+  plugins: [react(), serviceWorkerBuild()],
   build: {
     rollupOptions: {
       output: {
@@ -60,6 +103,7 @@ export default defineConfig({
       '/proxy':      'http://localhost:8080',
       '/stream':     'http://localhost:8080',
       '/recordings': 'http://localhost:8080',
+      '/public':     'http://localhost:8080',
       '/ws': { target: 'ws://localhost:8080', ws: true },
     },
   },

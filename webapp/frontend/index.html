@@ -2,7 +2,17 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!-- viewport-fit=cover: draw under the notch and home indicator; the
+         layout pads itself with the safe-area insets (src/index.css). -->
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="Ring Off" />
+    <!-- Translucent: iOS draws the status bar over the page, so it takes the
+         header's colour in either theme instead of a fixed one. -->
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="theme-color" content="#0e0f11" />
     <meta name="color-scheme" content="dark light" />
     <!-- The saved theme, applied before anything paints (src/lib/theme.ts). -->
@@ -47,8 +57,8 @@
          identical BootShell component (src/components/BootShell.tsx). -->
     <div id="root">
       <div class="min-h-[100dvh]">
-        <header class="sticky top-0 z-30 border-b bg-background/80 pt-[env(safe-area-inset-top)]">
-          <div class="mx-auto flex h-14 max-w-[1600px] items-center px-4 sm:px-6">
+        <header class="sticky top-0 z-30 border-b bg-background/80 pt-[var(--safe-top)]">
+          <div class="mx-auto flex h-14 max-w-[1600px] items-center px-safe">
             <span class="flex items-center gap-2.5">
               <span class="flex h-8 w-8 shrink-0 items-center justify-center rounded-[10px] bg-primary text-primary-foreground shadow-[inset_0_1px_0_rgb(255_255_255/0.25)]">
                 <svg viewBox="0 0 24 24" class="h-[60%] w-[60%]" fill="none"><circle cx="12" cy="12" r="7.5" stroke="currentColor" stroke-width="2.25"></circle><circle cx="12" cy="12" r="2.75" fill="currentColor"></circle></svg>
@@ -57,7 +67,7 @@
             </span>
           </div>
         </header>
-        <div class="mx-auto max-w-[1600px] px-4 pt-4 sm:px-6 lg:pt-6">
+        <div class="mx-auto max-w-[1600px] px-safe pt-4 lg:pt-6">
           <div class="overflow-hidden rounded-2xl border bg-card shadow-card lg:max-w-[calc(100%-452px)]">
             <div class="aspect-video animate-pulse bg-muted"></div>
             <div class="space-y-2 px-4 py-4">

@@ -1,6 +1,7 @@
 import { memo, useCallback, useEffect, useRef, useState } from 'react'
 import { Battery, BatteryFull, BatteryLow, BatteryMedium, Loader2, Maximize2, Play, Square, VideoOff, Wifi, WifiLow, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import TalkButton from '@/components/TalkButton'
 import { useModal } from '@/hooks/useModal'
 import { useVideoRtc } from '@/hooks/useVideoRtc'
 import { reportAspect, useAspect } from '@/lib/aspect'
@@ -640,7 +641,7 @@ function CameraCard({ camera, deviceState, snapshot, streamStatus, expandRequest
             // where there is room around it. --avail-h is the height the
             // picture may use, so a portrait feed never overflows.
             ? `relative flex h-full w-full flex-col bg-black text-white focus:outline-none
-               [--avail-h:calc(100dvh_-_3.5rem_-_env(safe-area-inset-top)_-_env(safe-area-inset-bottom))]
+               [--avail-h:calc(100dvh_-_3.5rem_-_var(--safe-top)_-_var(--safe-bottom))]
                short:[--avail-h:100dvh]
                roomy:h-auto roomy:max-w-6xl roomy:overflow-hidden roomy:rounded-2xl roomy:shadow-pop roomy:ring-1 roomy:ring-white/10 roomy:[--avail-h:calc(100dvh_-_9rem)]`
             : undefined}
@@ -648,7 +649,7 @@ function CameraCard({ camera, deviceState, snapshot, streamStatus, expandRequest
         >
           {expanded && (
             // Over the picture in landscape on a phone, above it otherwise.
-            <div className="z-10 flex shrink-0 items-center gap-2 px-3 pb-2 pt-[max(0.5rem,env(safe-area-inset-top))]
+            <div className="z-10 flex shrink-0 items-center gap-2 px-3 pb-2 pt-[max(0.5rem,var(--safe-top))]
               short:absolute short:inset-x-0 short:top-0 short:bg-gradient-to-b short:from-black/70 short:to-transparent
               roomy:pt-2">
               <span className="min-w-0 truncate pl-1 text-[15px] font-semibold">{camera.name}</span>
@@ -667,7 +668,7 @@ function CameraCard({ camera, deviceState, snapshot, streamStatus, expandRequest
           )}
 
           {/* Video area */}
-          <div className={expanded ? 'flex min-h-0 flex-1 items-center justify-center pb-[env(safe-area-inset-bottom)] roomy:pb-0' : undefined}>
+          <div className={expanded ? 'flex min-h-0 flex-1 items-center justify-center pb-[var(--safe-bottom)] roomy:pb-0' : undefined}>
           <div
             className={`relative overflow-hidden bg-black ${expanded
               ? 'mx-auto w-[min(100%,calc(var(--avail-h)_*_var(--aspect)))] max-w-full' : ''}`}
@@ -740,6 +741,12 @@ function CameraCard({ camera, deviceState, snapshot, streamStatus, expandRequest
 
             {!expanded && active && hasPicture && (
               <div className="absolute left-3 top-3">{liveBadge}</div>
+            )}
+
+            {/* Only once the picture is up: the camera is awake then, so the
+                talk session does not start a second wake-up in parallel. */}
+            {expanded && active && hasPicture && camera.talk && (
+              <TalkButton stream={camera.stream} label={camera.name} mediaRoot={dialogRef} />
             )}
 
             {active && stillWatching && (

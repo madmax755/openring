@@ -6,6 +6,18 @@ export interface Camera {
   has_snapshot?: boolean
   /** Optional: used as the snapshot cache key when the backend provides it. */
   snapshot_version?: number | null
+  /** Two-way talk is set up for this camera (Settings → Two-way talk). */
+  talk?: boolean
+}
+
+export interface TalkStatus {
+  enabled: boolean
+  status: 'off' | 'ok' | 'reauth'
+  cameras: { device_id: string; name: string }[]
+  unmatched: string[]
+  error: string | null
+  enabled_at: number | null
+  token_updated_at: number | null
 }
 
 /**
@@ -45,6 +57,10 @@ export interface RingEvent {
   kind: 'motion' | 'ding'
   timestamp: string
   person_detected?: boolean
+  /** A picture of this event exists (GET /api/events/<id>/thumbnail). Absent = false. */
+  thumbnail?: boolean
+  /** Signed, session-free URL of the same picture (for notifications). */
+  thumbnail_url?: string
 }
 
 export interface Clip {
@@ -80,6 +96,35 @@ export interface Settings {
   notify_on_connection_lost: boolean
   ha_entity_filter: string
   app_password_set: boolean
+  // Notification rules. Optional: an older backend does not send them, and
+  // they are then neither shown nor posted back.
+  notify_on_person?: boolean
+  notify_motion_cooldown?: number
+  quiet_hours_enabled?: boolean
+  quiet_hours_start?: string
+  quiet_hours_end?: string
+  quiet_hours_allow_ding?: boolean
+  /** IANA zone the quiet-hours times are in; "" = the server's local time. */
+  quiet_hours_tz?: string
+  notify_muted_cameras?: string[]
+  /** Unix seconds; alerts suppressed until then. Changed only via /api/notify/snooze. */
+  notify_snooze_until?: number
+  dashboard_url?: string
+}
+
+export interface PushDevice {
+  id: string
+  device_name: string
+  created: string | null
+  last_success: string | null
+  last_error: string | null
+  endpoint_host: string
+}
+
+export interface PushTestResult {
+  sent: number
+  failed: number
+  errors: string[]
 }
 
 export interface Status {

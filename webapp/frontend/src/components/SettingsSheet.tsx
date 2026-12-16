@@ -1,24 +1,36 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import {
-  Bell, CheckCircle2, Film, Home, Info, KeyRound, Loader2, Palette, RotateCcw, Send, Video,
+  CheckCircle2, Download, Film, Home, Info, KeyRound, Loader2, Palette, RotateCcw, Smartphone, Video,
 } from 'lucide-react'
 import { Sheet, SheetContent, SheetTitle } from '@/components/ui/sheet'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
-import { Switch } from '@/components/ui/switch'
 import { Badge } from '@/components/ui/badge'
 import CameraEditor from '@/components/CameraEditor'
+import NotificationSettings, { IosInstallGuide } from '@/components/NotificationSettings'
+import { Field, NumberField, Row, Section, ToggleRow } from '@/components/SettingsParts'
+import TalkSettings from '@/components/TalkSettings'
 import { ThemeSegmented } from '@/components/ThemeToggle'
 import { api, errorMessage } from '@/lib/api'
+import { isIos, isStandalone, promptInstall, usePwa } from '@/lib/pwa'
+import { seedSnooze } from '@/lib/snooze'
 import { APP_AUTHOR, APP_REPO, APP_VERSION, APP_YEAR } from '@/version'
-import type { Settings } from '@/types'
+import type { Camera, Settings } from '@/types'
 
 interface Props {
   open: boolean
   onOpenChange: (open: boolean) => void
   onCamerasChanged?: () => void
+  /** For the per-camera mute switches. */
+  cameras?: Camera[]
 }
+
+// Notification rules from the push contract. Posted back only when the server
+// sent them, so an older backend is not handed keys it does not know.
+const OPTIONAL_KEYS = [
+  'notify_on_person', 'notify_motion_cooldown', 'quiet_hours_enabled', 'quiet_hours_start',
+  'quiet_hours_end', 'quiet_hours_allow_ding', 'quiet_hours_tz', 'notify_muted_cameras', 'dashboard_url',
+] as const
 
 type Toggle = 'record_motion' | 'record_ding' | 'notify_on_motion' | 'notify_on_ding'
   | 'notify_on_low_battery' | 'notify_on_connection_lost'
@@ -39,10 +51,11 @@ function payload(settings: Settings, haUrl: string, haToken: string) {
     low_battery_threshold:     settings.low_battery_threshold,
     notify_on_connection_lost: settings.notify_on_connection_lost,
     ha_entity_filter:          settings.ha_entity_filter,
+    ...Object.fromEntries(OPTIONAL_KEYS.filter(key => settings[key] !== undefined).map(key => [key, settings[key]])),
   }
 }
 
-export default function SettingsSheet({ open, onOpenChange, onCamerasChanged }: Props) {
+export default function SettingsSheet({ open, onOpenChange, onCamerasChanged, cameras = [] }: Props) {
   const [settings, setSettings] = useState<Settings | null>(null)
   const [baseline, setBaseline] = useState('')
   const [haUrl, setHaUrl] = useState('')
@@ -55,8 +68,6 @@ export default function SettingsSheet({ open, onOpenChange, onCamerasChanged }: 
   const [error, setError] = useState('')
   const [pwSaving, setPwSaving] = useState(false)
   const [pwSaved, setPwSaved] = useState(false)
-  const [testing, setTesting] = useState(false)
-  const [testResult, setTestResult] = useState<{ ok: boolean; detail: string } | null>(null)
 
   useEffect(() => {
     if (!open) return
@@ -69,6 +80,7 @@ export default function SettingsSheet({ open, onOpenChange, onCamerasChanged }: 
         setHaUrl(s.ha_url)
         setHaToken('')
         setBaseline(JSON.stringify(payload(s, s.ha_url, '')))
+        seedSnooze(s)
       })
       // Without the settings, "Save" silently did nothing; say why.
       .catch(e => {
@@ -127,17 +139,7 @@ export default function SettingsSheet({ open, onOpenChange, onCamerasChanged }: 
     }
   }
 
-  async function testNotification() {
-    setTesting(true); setTestResult(null)
-    try {
-      setTestResult(await api.post<{ ok: boolean; detail: string }>(
-        '/api/setup/test-notification', { notify_url: settings?.notify_url ?? '' }))
-    } catch (e) {
-      setTestResult({ ok: false, detail: errorMessage(e, 'Failed') })
-    } finally {
-      setTesting(false)
-    }
-  }
+
 
   const toggle = (key: Toggle, val: boolean) => setSettings(s => (s ? { ...s, [key]: val } : s))
   const number = (key: 'record_duration' | 'retention_days' | 'low_battery_threshold', fallback: number) =>
@@ -151,12 +153,14 @@ export default function SettingsSheet({ open, onOpenChange, onCamerasChanged }: 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent aria-describedby={undefined}>
-        <div className="shrink-0 border-b px-5 pb-3 pr-16 pt-[calc(0.75rem+env(safe-area-inset-top))]">
+        <div className="shrink-0 border-b px-5 pb-3 pr-16 pt-[calc(0.75rem+var(--safe-top))]">
           <SheetTitle className="text-xl tracking-tight">Settings</SheetTitle>
         </div>
 
-        <div className="flex-1 overflow-y-auto px-4 pb-6 pt-5 sm:px-5">
+        <div className="flex-1 overflow-y-auto overscroll-contain px-4 pb-6 pt-5 sm:px-5">
           <div className="space-y-7">
+
+            <InstallSection />
 
             <Section icon={Palette} title="Appearance">
               <div className="p-3"><ThemeSegmented /></div>
@@ -190,43 +194,8 @@ export default function SettingsSheet({ open, onOpenChange, onCamerasChanged }: 
                   </Row>
                 </Section>
 
-                <Section icon={Bell} title="Notifications" description="Push alerts through ntfy.sh or Gotify.">
-                  <div className="space-y-2 p-4">
-                    <Label htmlFor="s-notify-url" className="text-foreground">Notification URL</Label>
-                    <Input id="s-notify-url" type="url" inputMode="url" placeholder="https://ntfy.sh/your-topic"
-                      className="h-11"
-                      value={settings.notify_url}
-                      onChange={e => { setSettings(s => (s ? { ...s, notify_url: e.target.value } : s)); setTestResult(null) }} />
-                    <p className="text-xs leading-relaxed text-muted-foreground">
-                      ntfy: <code className="text-foreground">https://ntfy.sh/topic</code> · Gotify: <code className="break-all text-foreground">https://host/message?token=…</code>
-                    </p>
-                    <Button type="button" variant="outline" size="sm" className="h-10 w-full rounded-xl"
-                      disabled={testing || !settings.notify_url} onClick={testNotification}>
-                      {testing ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
-                      Send a test
-                    </Button>
-                    {testResult && (
-                      <p role="status" className={`rounded-lg px-3 py-2 text-xs ${
-                        testResult.ok ? 'bg-success/10 text-success' : 'bg-destructive/10 text-destructive'}`}>
-                        {testResult.ok ? 'Sent — check your device.' : testResult.detail}
-                      </p>
-                    )}
-                  </div>
-                  <ToggleRow title="Doorbell" checked={settings.notify_on_ding}
-                    onChange={v => toggle('notify_on_ding', v)} />
-                  <ToggleRow title="Motion" checked={settings.notify_on_motion}
-                    onChange={v => toggle('notify_on_motion', v)} />
-                  <ToggleRow title="Low battery" description="When a battery drops below the threshold"
-                    checked={settings.notify_on_low_battery} onChange={v => toggle('notify_on_low_battery', v)} />
-                  {settings.notify_on_low_battery && (
-                    <Row title="Threshold" htmlFor="s-threshold" inset>
-                      <NumberField id="s-threshold" min={1} max={100} suffix="%"
-                        value={settings.low_battery_threshold} onChange={number('low_battery_threshold', 20)} />
-                    </Row>
-                  )}
-                  <ToggleRow title="Connection lost" description="When a device goes offline"
-                    checked={settings.notify_on_connection_lost} onChange={v => toggle('notify_on_connection_lost', v)} />
-                </Section>
+                <NotificationSettings settings={settings} cameras={cameras}
+                  patch={change => setSettings(prev => (prev ? { ...prev, ...change } : prev))} />
 
                 <Section icon={Home} title="Home Assistant" description="Show your Ring entities next to the activity.">
                   <div className="space-y-4 p-4">
@@ -288,6 +257,8 @@ export default function SettingsSheet({ open, onOpenChange, onCamerasChanged }: 
               </>
             )}
 
+            <TalkSettings onChanged={onCamerasChanged} />
+
             <Section icon={RotateCcw} title="Ring account">
               <div className="flex items-center justify-between gap-3 px-4 py-3.5">
                 <div className="min-w-0">
@@ -322,7 +293,7 @@ export default function SettingsSheet({ open, onOpenChange, onCamerasChanged }: 
         {/* Save bar: the settings above share one save. Always in reach of a
             thumb, and it says when there is something to save. */}
         {settings && (
-          <div className="shrink-0 border-t bg-background/95 px-4 pb-[calc(0.75rem+env(safe-area-inset-bottom))] pt-3 sm:px-5">
+          <div className="shrink-0 border-t bg-background/95 px-4 pb-[calc(0.75rem+var(--safe-bottom))] pt-3 sm:px-5">
             {error && (
               <p role="alert" className="mb-2 rounded-lg bg-destructive/10 px-3 py-2 text-sm text-destructive">{error}</p>
             )}
@@ -347,82 +318,23 @@ export default function SettingsSheet({ open, onOpenChange, onCamerasChanged }: 
   )
 }
 
-function Section({ icon: Icon, title, description, children }: {
-  icon: typeof Bell
-  title: string
-  description?: string
-  children: ReactNode
-}) {
+/** "Install app": Chrome's prompt where offered, the Share-menu steps on iOS. */
+function InstallSection() {
+  const { installPrompt, installed } = usePwa()
+  if (installed || isStandalone()) return null
+  const ios = isIos()
+  if (!installPrompt && !ios) return null
   return (
-    <section aria-label={title}>
-      <div className="mb-2 flex items-center gap-2 px-1">
-        <Icon className="h-4 w-4 text-primary" aria-hidden />
-        <h3 className="text-[13px] font-semibold uppercase tracking-[0.06em] text-muted-foreground">{title}</h3>
-      </div>
-      {description && <p className="-mt-1 mb-2 px-1 text-[13px] text-muted-foreground">{description}</p>}
-      <div className="divide-y overflow-hidden rounded-2xl border bg-card shadow-card">{children}</div>
-    </section>
-  )
-}
-
-function Row({ title, description, htmlFor, inset = false, children }: {
-  title: string
-  description?: string
-  htmlFor?: string
-  inset?: boolean
-  children: ReactNode
-}) {
-  return (
-    <div className={`flex min-h-[56px] items-center justify-between gap-4 py-2.5 pr-4 ${inset ? 'pl-8' : 'pl-4'}`}>
-      <label htmlFor={htmlFor} className="min-w-0">
-        <span className="block text-[15px]">{title}</span>
-        {description && <span className="block text-[13px] text-muted-foreground">{description}</span>}
-      </label>
-      {children}
-    </div>
-  )
-}
-
-function ToggleRow({ title, description, checked, onChange }: {
-  title: string
-  description?: string
-  checked: boolean
-  onChange: (value: boolean) => void
-}) {
-  return (
-    <div className="flex min-h-[56px] items-center justify-between gap-4 px-4 py-2.5">
-      <div className="min-w-0">
-        <p className="text-[15px]">{title}</p>
-        {description && <p className="text-[13px] text-muted-foreground">{description}</p>}
-      </div>
-      <Switch aria-label={description ? `${title}: ${description}` : title} checked={checked} onCheckedChange={onChange} />
-    </div>
-  )
-}
-
-function NumberField({ id, value, min, max, suffix, onChange }: {
-  id: string
-  value: number
-  min?: number
-  max?: number
-  suffix: string
-  onChange: (e: React.ChangeEvent<HTMLInputElement>) => void
-}) {
-  return (
-    <div className="flex shrink-0 items-center gap-2">
-      <Input id={id} type="number" inputMode="numeric" min={min} max={max}
-        className="h-10 w-20 text-right tabular-nums" value={value} onChange={onChange} />
-      <span className="w-9 text-[13px] text-muted-foreground">{suffix}</span>
-    </div>
-  )
-}
-
-function Field({ id, label, hint, children }: { id: string; label: string; hint?: string; children: ReactNode }) {
-  return (
-    <div className="space-y-2">
-      <Label htmlFor={id} className="text-foreground">{label}</Label>
-      {children}
-      {hint && <p className="text-xs leading-relaxed text-muted-foreground">{hint}</p>}
-    </div>
+    <Section icon={Smartphone} title="App" description="Open Ring Off from your home screen, full screen, like any app.">
+      {installPrompt ? (
+        <div className="p-3">
+          <Button className="h-11 w-full rounded-xl" onClick={() => { void promptInstall() }}>
+            <Download className="h-4 w-4" /> Install Ring Off
+          </Button>
+        </div>
+      ) : (
+        <IosInstallGuide reason="install" />
+      )}
+    </Section>
   )
 }

@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Bell, Download, Footprints, Loader2, PersonStanding, Play, RefreshCw, Trash2, Video, X } from 'lucide-react'
+import { Bell, Download, Footprints, Image as ImageIcon, Loader2, PersonStanding, Play, RefreshCw, Trash2, Video, X } from 'lucide-react'
 import { Button, buttonVariants } from '@/components/ui/button'
 import { api, ApiError, errorMessage } from '@/lib/api'
 import { cameraName } from '@/lib/cameras'
@@ -17,6 +17,8 @@ interface Props {
   lastEventAt: number
   /** Classes that place the sticky day headings below whatever is above them. */
   stickyClass?: string
+  /** Bring this event into view and open it (a #/event/<id> deep link). */
+  focusEvent?: { id: string; token: number } | null
 }
 
 // A month of clips can be thousands of rows. Rendering them all at once froze
@@ -68,13 +70,14 @@ function signatureOf(clips: Clip[]): string {
   return `${clips.length}:${clips[0]?.path ?? ''}:${bytes}`
 }
 
-export default function Timeline({ events, cameras, lastEventAt, stickyClass = 'top-0' }: Props) {
+export default function Timeline({ events, cameras, lastEventAt, stickyClass = 'top-0', focusEvent = null }: Props) {
   // null until the first load has finished (successfully or not).
   const [clips, setClips] = useState<Clip[] | null>(null)
   const [busy, setBusy] = useState(true)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [actionError, setActionError] = useState<string | null>(null)
-  const [playing, setPlaying] = useState<string | null>(null)
+  // The one row that is open: its clip playing, or its picture shown large.
+  const [openKey, setOpenKey] = useState<string | null>(null)
   const [deleting, setDeleting] = useState<string | null>(null)
   const [cameraFilter, setCameraFilter] = useState('all')
   const [kindFilter, setKindFilter] = useState<KindFilter>('all')
@@ -164,7 +167,7 @@ export default function Timeline({ events, cameras, lastEventAt, stickyClass = '
       await api.delete(
         `/api/recordings/${encodeURIComponent(clip.device_id)}/${encodeURIComponent(clip.filename)}`)
       remove()
-      setPlaying(p => (p === clip.path ? null : p))
+      setOpenKey(key => (key === `c:${clip.path}` ? null : key))
     } catch (err) {
       // Already gone (retention, or deleted from another device) is not a failure.
       if (err instanceof ApiError && err.status === 404) remove()
@@ -175,6 +178,30 @@ export default function Timeline({ events, cameras, lastEventAt, stickyClass = '
   }, [])
 
   const items = useMemo(() => buildTimeline(events, clips ?? []), [events, clips])
+  const itemsRef = useRef(items)
+  itemsRef.current = items
+
+  // Deep link: clear the filters that could hide the event, page far enough
+  // down to reach it, open it, and scroll to it once it is rendered.
+  const pendingScroll = useRef<string | null>(null)
+  useEffect(() => {
+    if (!focusEvent) return
+    const key = `e:${focusEvent.id}`
+    setKindFilter('all')
+    setCameraFilter('all')
+    const index = itemsRef.current.findIndex(i => i.key === key)
+    if (index >= 0) setLimit(l => Math.max(l, Math.ceil((index + 1) / PAGE_SIZE) * PAGE_SIZE))
+    setOpenKey(key)
+    pendingScroll.current = key
+  }, [focusEvent])
+  useEffect(() => {
+    const key = pendingScroll.current
+    if (!key) return
+    const row = document.querySelector(`[data-key="${CSS.escape(key)}"]`)
+    if (!row) return
+    pendingScroll.current = null
+    row.scrollIntoView({ block: 'center', behavior: 'smooth' })
+  })
   const today = useMemo(() => countToday(items, now), [items, now])
 
   // Cameras that appear in the data, named where the camera list knows them.
@@ -301,9 +328,9 @@ export default function Timeline({ events, cameras, lastEventAt, stickyClass = '
                     key={item.key}
                     item={item}
                     name={showCameraName ? cameraName(cameras, item.device_id) : null}
-                    open={!!item.clip && playing === item.clip.path}
+                    open={openKey === item.key}
                     deleting={!!item.clip && deleting === item.clip.path}
-                    onToggle={() => setPlaying(p => (item.clip && p !== item.clip.path ? item.clip.path : null))}
+                    onToggle={() => setOpenKey(k => (k === item.key ? null : item.key))}
                     onDelete={deleteClip}
                   />
                 ))}
@@ -344,6 +371,8 @@ function Stat({ label, value, tint, icon: Icon }: {
   )
 }
 
+const thumbnailUrl = (event: RingEvent) => `/api/events/${encodeURIComponent(event.id)}/thumbnail`
+
 const TimelineRow = memo(function TimelineRow({ item, name, open, deleting, onToggle, onDelete }: {
   item: TimelineItem
   name: string | null
@@ -357,44 +386,68 @@ const TimelineRow = memo(function TimelineRow({ item, name, open, deleting, onTo
   const clip = item.clip
   const seconds = clip ? clipSeconds(clip) : null
   const [failed, setFailed] = useState(false)
+  const [thumbFailed, setThumbFailed] = useState(false)
+  // The event's own picture, taken once the camera was awake (backend §1).
+  const thumb = item.event?.thumbnail && !thumbFailed ? thumbnailUrl(item.event) : null
+  const openable = !!clip || !!thumb
+  const time = formatClockTime(item.time)
 
   return (
-    <li className="rounded-2xl border bg-card p-3 shadow-card animate-fade-in">
+    <li data-key={item.key}
+      className="scroll-mt-[calc(6rem+var(--safe-top))] rounded-2xl border bg-card p-3 shadow-card animate-fade-in">
       <div className="flex items-center gap-3">
-        <span className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${meta.tint}`}>
-          <Icon className="h-[18px] w-[18px]" aria-hidden />
-        </span>
+        {thumb ? (
+          <button type="button" onClick={onToggle} tabIndex={-1} aria-hidden
+            className="relative h-12 w-[4.5rem] shrink-0 overflow-hidden rounded-xl bg-muted">
+            <img src={thumb} alt="" loading="lazy" decoding="async" onError={() => setThumbFailed(true)}
+              className="h-full w-full object-cover" />
+            <span className={`absolute bottom-1 left-1 flex h-5 w-5 items-center justify-center rounded-md bg-card/90 ${meta.tint.split(' ').find(c => c.startsWith('text-'))}`}>
+              <Icon className="h-3 w-3" />
+            </span>
+          </button>
+        ) : (
+          <span className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${meta.tint}`}>
+            <Icon className="h-[18px] w-[18px]" aria-hidden />
+          </span>
+        )}
         <div className="min-w-0 flex-1">
           <p className="truncate text-[15px] font-medium leading-tight">{meta.title}</p>
           <p className="mt-0.5 truncate text-[13px] text-muted-foreground">
             <time dateTime={new Date(item.time).toISOString()} title={formatAbsoluteTime(item.time)}
               className="tabular-nums">
-              {formatClockTime(item.time)}
+              {time}
             </time>
             {name && <> · {name}</>}
             {!item.event && <> · recording</>}
           </p>
         </div>
-        {clip && (
+        {openable && (
           <Button variant={open ? 'secondary' : 'soft'} className="h-10 shrink-0 rounded-full px-3.5"
             aria-expanded={open}
-            aria-label={open ? 'Close clip' : `Play clip from ${formatClockTime(item.time)}`}
+            aria-label={open ? 'Close' : clip ? `Play clip from ${time}` : `Show picture from ${time}`}
             onClick={() => { setFailed(false); onToggle() }}>
-            {open ? <X className="h-4 w-4" /> : <Play className="h-3.5 w-3.5 fill-current" />}
-            <span className="tabular-nums">{open ? 'Close' : seconds != null ? formatDuration(seconds) : 'Play'}</span>
+            {open ? <X className="h-4 w-4" />
+              : clip ? <Play className="h-3.5 w-3.5 fill-current" /> : <ImageIcon className="h-4 w-4" />}
+            <span className="tabular-nums">
+              {open ? 'Close' : clip ? (seconds != null ? formatDuration(seconds) : 'Play') : 'View'}
+            </span>
           </Button>
         )}
       </div>
 
-      {clip && open && (
+      {open && openable && (
         <div className="mt-3 animate-fade-in">
-          {failed ? (
+          {!clip ? (
+            <img src={thumb!} alt={`${meta.title} at ${time}`}
+              className="max-h-[70vh] w-full rounded-xl bg-black object-contain" />
+          ) : failed ? (
             <p className="rounded-xl bg-muted px-4 py-6 text-center text-sm text-muted-foreground" role="alert">
               This clip cannot be played. If it is brand new it may still be recording — try again in a minute.
             </p>
           ) : (
             <video
               src={clipUrl(clip)}
+              poster={thumb ?? undefined}
               controls
               autoPlay
               playsInline
@@ -403,22 +456,24 @@ const TimelineRow = memo(function TimelineRow({ item, name, open, deleting, onTo
               className="max-h-[70vh] w-full rounded-xl bg-black object-contain"
             />
           )}
-          <div className="mt-2 flex items-center gap-1">
-            <span className="flex-1 truncate pl-1 text-xs text-muted-foreground tabular-nums">
-              {formatAbsoluteTime(item.time)} · {formatBytes(clip.size)}
-            </span>
-            <a href={clipUrl(clip)} download={clip.filename}
-              className={cn(buttonVariants({ variant: 'ghost', size: 'icon' }), 'h-11 w-11 rounded-full')}
-              title="Download" aria-label={`Download ${clip.filename}`}>
-              <Download className="h-4 w-4" />
-            </a>
-            <Button size="icon" variant="ghost"
-              className="h-11 w-11 rounded-full text-destructive hover:bg-destructive/10 hover:text-destructive"
-              title="Delete recording" aria-label={`Delete ${clip.filename}`}
-              disabled={deleting} onClick={() => onDelete(clip)}>
-              {deleting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Trash2 className="h-4 w-4" />}
-            </Button>
-          </div>
+          {clip && (
+            <div className="mt-2 flex items-center gap-1">
+              <span className="flex-1 truncate pl-1 text-xs text-muted-foreground tabular-nums">
+                {formatAbsoluteTime(item.time)} · {formatBytes(clip.size)}
+              </span>
+              <a href={clipUrl(clip)} download={clip.filename}
+                className={cn(buttonVariants({ variant: 'ghost', size: 'icon' }), 'h-11 w-11 rounded-full')}
+                title="Download" aria-label={`Download ${clip.filename}`}>
+                <Download className="h-4 w-4" />
+              </a>
+              <Button size="icon" variant="ghost"
+                className="h-11 w-11 rounded-full text-destructive hover:bg-destructive/10 hover:text-destructive"
+                title="Delete recording" aria-label={`Delete ${clip.filename}`}
+                disabled={deleting} onClick={() => onDelete(clip)}>
+                {deleting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Trash2 className="h-4 w-4" />}
+              </Button>
+            </div>
+          )}
         </div>
       )}
     </li>

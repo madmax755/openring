@@ -17,8 +17,8 @@ interface Props {
 export default function BootShell({ error, onRetry }: Props) {
   return (
     <div className="min-h-[100dvh]">
-      <header className="sticky top-0 z-30 border-b bg-background/80 pt-[env(safe-area-inset-top)]">
-        <div className="mx-auto flex h-14 max-w-[1600px] items-center px-4 sm:px-6">
+      <header className="sticky top-0 z-30 border-b bg-background/80 pt-[var(--safe-top)]">
+        <div className="mx-auto flex h-14 max-w-[1600px] items-center px-safe">
           <span className="flex items-center gap-2.5">
             <LogoMark />
             <span className="text-[17px] font-semibold tracking-tight">Ring Off</span>
@@ -37,7 +37,7 @@ export default function BootShell({ error, onRetry }: Props) {
           )}
         </div>
       ) : (
-        <div className="mx-auto max-w-[1600px] px-4 pt-4 sm:px-6 lg:pt-6" role="status" aria-label="Loading">
+        <div className="mx-auto max-w-[1600px] px-safe pt-4 lg:pt-6" role="status" aria-label="Loading">
           <div className="overflow-hidden rounded-2xl border bg-card shadow-card lg:max-w-[calc(100%-452px)]">
             <div className="aspect-video animate-pulse bg-muted" />
             <div className="space-y-2 px-4 py-4">
