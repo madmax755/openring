@@ -13,7 +13,15 @@ Pull the updated `docker-compose.yml`: the recorder now mounts `./config` read-o
 
 If you open the dashboard by a name the webapp container cannot resolve (for example a Tailscale MagicDNS name such as `http://pi:8080`), set `WEBRTC_CANDIDATE_HOST` to the host's IP — or several, comma-separated. Without it, WebRTC never connects and the player falls back to the much heavier MSE/MJPEG paths. The setup preflight now reports this.
 
+The installable app, push notifications and two-way talk need the dashboard on **HTTPS** — see *HTTPS, the installable app and two-way talk* in the README (Tailscale Serve is enough). New files in `data/webapp/`: `vapid.json`, `push_subscriptions.json`, `secret.key`, `thumbnails/` and, if talk is enabled, `talk-auth.json`. The webapp image gains `pywebpush` and `tzdata`.
+
 ### Added
+- **Installable app (PWA)** — install Ring Off to the home screen on Android, iOS and desktop; it opens full-screen, keeps a small offline shell and offers *Update available — Reload* after an upgrade.
+- **Push notifications to the phone itself** — enable per device in Settings → Notifications, with a device list and *Send test*. No ntfy needed (it still works alongside).
+- **Notifications you can act on** — titled with the camera name; *View live* and *Play clip* buttons and taps open the camera's live view or the event in the timeline; a picture taken when the camera wakes is added to a doorbell alert in place a few seconds later; ntfy gets the picture and the same actions, Gotify a click link and image.
+- **Alert rules** — doorbell, people and other motion separately, per-camera motion cooldown and mute, quiet hours in your own time zone (optionally letting the doorbell through), and *Snooze* for an hour or until morning from the bottom bar.
+- **Event pictures in the timeline**, captured only while a camera is already awake.
+- **Two-way talk** — after one extra Ring sign-in under Settings → Two-way talk, the large live view gets a *Talk* button (hold on phones, toggle on desktop), using go2rtc's own Ring connection while live video stays on ring-mqtt. Untested against a real Ring account so far; see `docs/development/two-way-talk.md` for the test plan.
 - **Redesigned dashboard** — camera-first layout with a large live/snapshot hero, battery and Wi-Fi chips and last-activity time; light and dark themes (following the system, with a toggle); a connection-health indicator with an on-demand service check; reorganised settings with a sticky save bar and a test-notification button.
 - **One activity timeline** — doorbell, motion and person events are listed together with the clip each one triggered, playable in place, grouped by day, filterable, with today's counts at a glance. `/api/recordings` gains `started`, the clip's start time.
 - **Real stream progress** — the player shows *Contacting Ring…*, *Camera waking up…* and *Connecting video…* over the last snapshot, driven by ring-mqtt's stream status (new `stream_status` / `stream_statuses` WebSocket messages). The play button says *Live now* when a stream is already running, and the doorbell toast opens the live view.

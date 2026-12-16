@@ -264,9 +264,28 @@ These are worth knowing if you deviate from the default compose setup:
 
 Settings are stored in `data/webapp/settings.json` and take effect immediately — no restart needed.
 
-### Push Notifications
+### HTTPS, the installable app and two-way talk
 
-Paste a notification endpoint URL into Settings to receive alerts:
+Three features only work when the dashboard is opened over **HTTPS**, because browsers allow them only in a secure context: installing Ring Off as an app, push notifications to the phone itself, and the microphone for two-way talk. Over plain `http://host:8080` everything else works and the settings explain what is missing.
+
+The simplest way to get HTTPS with a valid certificate, without opening anything to the internet, is [Tailscale Serve](https://tailscale.com/kb/1312/serve) on the Docker host:
+
+```bash
+tailscale serve --bg 8080
+```
+
+The dashboard is then at `https://<machine>.<tailnet>.ts.net`. Then:
+
+1. Set `WEBRTC_CANDIDATE_HOST` on the webapp to the host's Tailscale IP (and its LAN IP, comma-separated) — the container cannot resolve the `ts.net` name, and without a usable address WebRTC never connects.
+2. In **Settings → Notifications**, set the *Dashboard address* to the HTTPS URL (the "Use this address" button fills it in). Notification links, ntfy actions and pictures use it.
+3. Open the HTTPS address on the phone and install it: **Android/desktop** — *Install Ring Off* in Settings (or the browser menu); **iPhone/iPad** — Safari → Share → *Add to Home Screen*. iOS delivers push only to an installed app, on iOS 16.4 or later.
+4. In the installed app, **Settings → Notifications → Enable on this device**, then **Send test**.
+
+Any other reverse proxy with a trusted certificate works the same way; forward WebSockets for `/ws/`.
+
+### Notifications
+
+Alerts go to every device enabled under **Settings → Notifications** (Web Push) and, optionally, to an ntfy or Gotify URL:
 
 ```
 # ntfy.sh (free, no account needed for public topics)
@@ -275,6 +294,12 @@ https://ntfy.sh/your-secret-topic
 # Gotify (self-hosted)
 https://gotify.yourhost.com/message?token=YOUR_APP_TOKEN
 ```
+
+Each alert is titled with the camera name and opens the right place when tapped — **View live** for that camera, or the event in the timeline with its clip. A doorbell alert is sent at once; a picture taken when the camera wakes is added to it a few seconds later (only while the camera is already awake for a recording or a viewer — it is never woken just for a picture). On ntfy the picture is attached as a link when a Dashboard address is set, otherwise uploaded; servers that refuse attachments still get the text.
+
+Rules, all in the same settings section: doorbell, people and other motion separately; a per-camera motion cooldown; muted cameras; quiet hours in your own time zone, optionally letting the doorbell through; and **Snooze** (1 h or until morning), also reachable from the bottom bar.
+
+Two-way talk is turned on per installation under **Settings → Two-way talk**, with one more Ring sign-in for go2rtc's own Ring connection. A **Talk** button then appears in the large live view: hold to talk on a phone, click on a computer. See [docs/development/two-way-talk.md](docs/development/two-way-talk.md) for how it works, a test plan and how to turn it off again. Keep go2rtc's port 1984 unpublished: while someone talks, go2rtc's API and error logs can contain the talk sign-in token.
 
 ### Service ports
 
