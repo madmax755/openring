@@ -15,6 +15,7 @@
  * the connection was set up on. It also starts an MSE stream alongside.
  */
 
+import { LiveDebug } from '@/lib/liveDebug'
 import { isRecord } from '@/lib/guards'
 
 /** go2rtc's player uses the same STUN servers. The backend adds go2rtc's own
@@ -38,6 +39,7 @@ export interface LiveMic {
 }
 
 export interface RingLiveHandlers {
+  onDebug?: (text: string) => void
   /** 1: the backend is asking Ring (registered, offer sent); 2: Ring answered. */
   onStage(stage: 1 | 2): void
   /**
@@ -58,6 +60,7 @@ export class RingLive implements LiveMic {
   private readonly pc: RTCPeerConnection
   private readonly audio: RTCRtpTransceiver
   private readonly media = new MediaStream()
+  private readonly debug?: LiveDebug
   private closed = false
   private answered = false
   private pending: { resolve: (sdp: string) => void; reject: (e: Error) => void } | null = null
@@ -79,10 +82,11 @@ export class RingLive implements LiveMic {
       this.media.addTrack(ev.track)
       if (video.srcObject !== this.media) {
         video.srcObject = this.media
-        this.play()
+        void this.play()
       }
     })
     pc.addEventListener('icecandidate', ev => {
+      if (this.debug && ev.candidate) this.debug.local++
       this.post({ type: 'webrtc/candidate', value: ev.candidate ? ev.candidate.candidate : '' })
     })
     pc.addEventListener('connectionstatechange', () => {
@@ -92,9 +96,13 @@ export class RingLive implements LiveMic {
     })
 
     const proto = location.protocol === 'https:' ? 'wss:' : 'ws:'
+    const trace = this.handlers.onDebug
+      ? crypto.getRandomValues(new Uint32Array(1))[0]?.toString(16).padStart(8, '0')
+      : undefined
     const ws = (this.ws = new WebSocket(
-      `${proto}//${location.host}/ws/ring?src=${encodeURIComponent(stream)}`,
+      `${proto}//${location.host}/ws/ring?src=${encodeURIComponent(stream)}${trace ? '&trace=' + trace : ''}`,
     ))
+    if (trace && handlers.onDebug) this.debug = new LiveDebug(trace, pc, video, ws, handlers.onDebug)
     const sendOffer = async () => {
       try {
         const offer = await pc.createOffer()
@@ -153,8 +161,9 @@ export class RingLive implements LiveMic {
         break
       case 'webrtc/candidate':
         if (value) {
+          if (this.debug) this.debug.remote++
           this.pc.addIceCandidate({ candidate: value, sdpMid: '0' }).catch(() => {
-            /* one bad candidate is no reason to stop */
+            if (this.debug) this.debug.rejected++
           })
         }
         break
@@ -170,21 +179,24 @@ export class RingLive implements LiveMic {
     }
   }
 
-  private play() {
-    this.video.play().catch((e: unknown) => {
-      // Browsers only autoplay sound after a user gesture; start muted then,
-      // like go2rtc's own player. The sound button unmutes.
-      if (!this.video.muted && e instanceof DOMException && e.name === 'NotAllowedError') {
+  private async play(retryMuted = true): Promise<void> {
+    if (this.debug) this.debug.play = 'pending'
+    try {
+      await this.video.play()
+      if (this.debug) this.debug.play = 'playing'
+    } catch (e) {
+      if (this.debug) this.debug.play = e instanceof Error ? e.name : 'error'
+      if (retryMuted && !this.video.muted && e instanceof DOMException && e.name === 'NotAllowedError') {
+        if (this.debug) this.debug.blocked++
         this.video.muted = true
-        this.video.play().catch(() => {
-          /* paused; the next gesture resumes it */
-        })
+        await this.play(false)
       }
-    })
+    }
   }
 
   private fail(reason: string, code?: string) {
     if (this.closed) return
+    this.debug?.publish()
     this.close()
     this.handlers.onFail(reason, code)
   }
@@ -261,6 +273,7 @@ export class RingLive implements LiveMic {
 
   close() {
     if (this.closed) return
+    this.debug?.stop()
     this.closed = true
     this.pending?.reject(new Error('The live view has ended.'))
     this.pending = null

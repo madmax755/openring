@@ -36,6 +36,7 @@ export default function VideoPlayer({
   /** The live view failed; `code` is "setup" when a Ring sign-in would fix it. */
   onFailed?: (code?: string) => void
 }) {
+  const [debug, setDebug] = useState('')
   const [stage, setStage] = useState<0 | 1 | 2>(0)
   const [attempt, setAttempt] = useState(0)
   const [hasPicture, setHasPicture] = useState(false)
@@ -89,6 +90,7 @@ export default function VideoPlayer({
     const video = videoRef.current
     if (failed || !video) return undefined
     const live = new RingLive(streamName, video, {
+      onDebug: new URLSearchParams(location.search).get('debug') === '1' ? setDebug : undefined,
       onStage: s => setStage(current => (s > current ? s : current)),
       onFail: fail,
     })
@@ -160,6 +162,7 @@ export default function VideoPlayer({
 
   const waiting = !hasPicture && (
     <StreamStatus
+      debug={debug}
       phase={phase}
       stage={stage}
       reason={reason}
@@ -185,6 +188,11 @@ export default function VideoPlayer({
         style={{ width: '100%', height: '100%', display: 'block' }}
       />
       {waiting}
+      {hasPicture && debug && (
+        <pre className="pointer-events-none absolute inset-x-0 top-1/2 -translate-y-1/2 bg-black/75 text-center text-[10px] leading-tight text-white">
+          {debug}
+        </pre>
+      )}
       {hasPicture && (
         <button
           type="button"
