@@ -440,8 +440,9 @@ h11==0.16.0 \
     # via
     #   httpcore
     #   uvicorn
-http-ece==1.1.0 \
-    --hash=sha256:932ebc2fa7c216954c320a188ae9c1f04d01e67bec9cdce1bfbc912813b0b4f8
+http-ece==1.2.2 \
+    --hash=sha256:cdf966b8ab4b1dd15b97f8cc90fa771334a6d63abf58813c66537eeab6b7c6e9 \
+    --hash=sha256:d7e95e89dead17651b06cc1db2fef088f0516cee61abf80672ff924f2e266ec6
     # via
     #   firebase-messaging
     #   pywebpush
