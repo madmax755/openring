@@ -3,8 +3,12 @@
   <head>
     <meta charset="UTF-8" />
     <!-- viewport-fit=cover: draw under the notch and home indicator; the
-         layout pads itself with the safe-area insets (src/index.css). -->
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+         layout pads itself with the safe-area insets (src/index.css).
+         interactive-widget=resizes-content: on Android the on-screen keyboard
+         shrinks the layout, so a full-height sheet (Settings) ends above it
+         with its fields scrollable into view, instead of running on behind
+         it, bottom bar and lower fields included. iOS ignores it. -->
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content" />
     <link rel="manifest" href="/manifest.webmanifest" />
     <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
     <meta name="mobile-web-app-capable" content="yes" />
