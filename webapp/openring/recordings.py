@@ -20,7 +20,9 @@ def list_recordings() -> list[dict]:
         try:
             if not device_dir.is_dir():
                 continue
-            found = [e for e in os.scandir(device_dir.path) if e.name.endswith(".mp4")]
+            entries = list(os.scandir(device_dir.path))
+            found = [e for e in entries if e.name.endswith(".mp4")]
+            markers = {e.name for e in entries if e.name.endswith(".bookmark")}
         except OSError:
             continue
         for clip in sorted(found, key=lambda e: e.name, reverse=True):
@@ -36,6 +38,7 @@ def list_recordings() -> list[dict]:
                     "filename": clip.name,
                     "path": f"{device_dir.name}/{clip.name}",
                     "size": stat.st_size,
+                    "bookmarked": clip.name + ".bookmark" in markers,
                     "created": datetime.fromtimestamp(stat.st_mtime, tz=UTC).isoformat(),
                     "started": clip_started(clip.name),
                     "kind": "ding" if "_ding" in clip.name[:-4] else "motion",

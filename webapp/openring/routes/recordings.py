@@ -1,12 +1,13 @@
 """Listing, playing and deleting recordings."""
 
 import asyncio
+import fcntl
 import re
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
-from fastapi import Request
+from fastapi import Body, HTTPException, Request
 from fastapi.responses import Response, StreamingResponse
 
 from openring import recordings, routing
@@ -81,12 +82,36 @@ async def serve_recording(device_id: str, filename: str, request: Request) -> Re
     )
 
 
+def _update_clip(device_id: str, filename: str, bookmarked: bool | None) -> None:
+    # Serialize bookmark changes and deletion with the recorder's cleanup.
+    path = recordings.safe_clip_path(device_id, filename)
+    marker = path.with_suffix(".mp4.bookmark")
+    try:
+        with path.open("rb") as clip:
+            fcntl.flock(clip, fcntl.LOCK_EX)
+            if not path.is_file():
+                raise HTTPException(404, "Clip not found")
+            if bookmarked is True:
+                marker.touch()
+            elif bookmarked is False:
+                marker.unlink(missing_ok=True)
+            elif marker.exists():
+                raise HTTPException(409, "Remove the bookmark before deleting this recording")
+            else:
+                path.unlink()
+    except FileNotFoundError as exc:
+        raise HTTPException(404, "Clip not found") from exc
+
+
+@router.post("/api/recordings/{device_id}/{filename}/bookmark")
+async def bookmark_recording(
+    device_id: str, filename: str, bookmarked: bool = Body(embed=True)
+) -> dict[str, bool]:
+    await asyncio.to_thread(_update_clip, device_id, filename, bookmarked)
+    return {"bookmarked": bookmarked}
+
+
 @router.delete("/api/recordings/{device_id}/{filename}")
 async def delete_recording(device_id: str, filename: str) -> dict[str, bool]:
-    # Same rules as serving: this used to delete any file in a camera folder.
-    def remove() -> None:
-        # missing_ok: the retention sweep may get there first.
-        recordings.safe_clip_path(device_id, filename).unlink(missing_ok=True)
-
-    await asyncio.to_thread(remove)
+    await asyncio.to_thread(_update_clip, device_id, filename, None)
     return {"success": True}
