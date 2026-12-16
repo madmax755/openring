@@ -24,7 +24,7 @@ jobs:
           enable-cache: true
 
       - name: Install (from uv.lock, which must be up to date)
-        run: uv sync --locked
+        run: uv sync --locked --python 3.13
 
       - name: Docker requirements match uv.lock
         run: |
