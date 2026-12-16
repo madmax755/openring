@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type RefObject } from 'react'
 import { Loader2, Mic, MicOff } from 'lucide-react'
 import { PROBLEM_TEXT, useTalk } from '@/hooks/useTalk'
+import type { LiveMic } from '@/lib/ringLive'
 
 /**
  * Hold (phones) or click (desktop) to speak through the doorbell.
@@ -11,9 +12,14 @@ import { PROBLEM_TEXT, useTalk } from '@/hooks/useTalk'
  * feeds them back to the doorbell. Letting go unmutes it, so the reply is heard
  * even when the player started muted (browsers' autoplay rule).
  */
-export default function TalkButton({ stream, label, mediaRoot, compact = false }: {
+export default function TalkButton({ stream, label, mediaRoot, link = null, compact = false }: {
   stream: string
   label: string
+  /**
+   * The live view's own connection when it plays through go2rtc's Ring
+   * source: the microphone is then added to it, and a press is instant.
+   */
+  link?: LiveMic | null
   /** Contains the live view's <video>, which is muted while transmitting. */
   mediaRoot: RefObject<HTMLElement | null>
   /**
@@ -23,7 +29,7 @@ export default function TalkButton({ stream, label, mediaRoot, compact = false }
    */
   compact?: boolean
 }) {
-  const talk = useTalk(stream)
+  const talk = useTalk(stream, link)
   const holdMode = useHoldMode()
   const pointerActive = useRef(false)
 

@@ -45,6 +45,18 @@ export default function TalkSettings({ onChanged }: { onChanged?: () => void }) 
     }
   }
 
+  async function setLiveSource(value: 'auto' | 'ring-mqtt') {
+    setBusy(true); setError('')
+    try {
+      await api.post('/api/talk/live-source', { value })
+      load(); onChanged?.()          // the camera list carries each live_source
+    } catch (e) {
+      setError(errorMessage(e, 'Could not change the live view source'))
+    } finally {
+      setBusy(false)
+    }
+  }
+
   const insecure = micAvailability()
   if (unsupported) return null
   const needsSignIn = !status?.enabled || status.status === 'reauth'
@@ -86,6 +98,29 @@ export default function TalkSettings({ onChanged }: { onChanged?: () => void }) 
           <p className="px-4 py-3 text-[13px] text-muted-foreground">
             Not on this dashboard: {status.unmatched.join(', ')}
           </p>
+        )}
+
+        {status?.enabled && status.status === 'ok' && (
+          <div className="flex min-h-[56px] items-center justify-between gap-4 px-4 py-2.5">
+            <label htmlFor="live-source" className="min-w-0">
+              <span className="block text-[15px]">Live view source</span>
+              <span className="block text-[13px] text-muted-foreground">
+                {(status.live_source ?? 'auto') === 'auto'
+                  ? 'Video, sound and talk on one Ring connection; ring-mqtt if that fails'
+                  : 'Live view from ring-mqtt; talk opens its own connection'}
+              </span>
+            </label>
+            <select
+              id="live-source"
+              value={status.live_source ?? 'auto'}
+              disabled={busy}
+              onChange={e => setLiveSource(e.target.value as 'auto' | 'ring-mqtt')}
+              className="h-11 shrink-0 rounded-xl border border-input bg-card px-3 text-base text-foreground sm:text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <option value="auto">Automatic</option>
+              <option value="ring-mqtt">ring-mqtt only</option>
+            </select>
+          </div>
         )}
 
         {insecure && (

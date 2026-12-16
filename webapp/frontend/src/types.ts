@@ -8,6 +8,12 @@ export interface Camera {
   snapshot_version?: number | null
   /** Two-way talk is set up for this camera (Settings → Two-way talk). */
   talk?: boolean
+  /**
+   * Where the live view comes from: "ring" is go2rtc's own Ring connection,
+   * which carries video, the doorbell's audio and talk on one session (with
+   * ring-mqtt as the automatic fallback); "ring-mqtt" is ring-mqtt's stream.
+   */
+  live_source?: 'ring' | 'ring-mqtt'
 }
 
 export interface TalkStatus {
@@ -18,6 +24,8 @@ export interface TalkStatus {
   error: string | null
   enabled_at: number | null
   token_updated_at: number | null
+  /** Settings → Two-way talk → Live view source. */
+  live_source?: 'auto' | 'ring-mqtt'
 }
 
 /**
