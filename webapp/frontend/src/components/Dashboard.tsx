@@ -1,11 +1,12 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Bell, Clock, Footprints, House, Loader2, PersonStanding, RefreshCw, Settings, Video, VideoOff, X } from 'lucide-react'
+import { Bell, Clock, Footprints, House, Info, Loader2, PersonStanding, RefreshCw, Settings, Video, VideoOff, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Wordmark } from '@/components/Brand'
 import CameraCard from '@/components/CameraCard'
 import ChimeCard from '@/components/ChimeCard'
 import HAPanel from '@/components/HAPanel'
 import HealthIndicator from '@/components/HealthIndicator'
+import { SnoozeBanner, SnoozeButton } from '@/components/SnoozeControl'
 import { ThemeToggle } from '@/components/ThemeToggle'
 import Timeline from '@/components/Timeline'
 import { useEvents } from '@/hooks/useEvents'
@@ -14,6 +15,8 @@ import { api, errorMessage } from '@/lib/api'
 import { takeBoot } from '@/lib/boot'
 import { findCamera, mergeCameras } from '@/lib/cameras'
 import { useMediaQuery } from '@/lib/time'
+import { clearRoute, parseRoute, type Route } from '@/lib/route'
+import { loadSnooze, useSnooze } from '@/lib/snooze'
 import { cn } from '@/lib/utils'
 import type { Camera, RingEvent, SnapshotInfo } from '@/types'
 
@@ -39,7 +42,7 @@ const MAX_TOASTS = 5
 
 // Below the sticky header; the day headings in the phone's page-long
 // timeline stick here too.
-const HEADER_OFFSET = 'top-[calc(3.5rem+env(safe-area-inset-top))]'
+const HEADER_OFFSET = 'top-[calc(3.5rem+var(--safe-top))]'
 
 /** Runs when the browser has nothing better to do (Safari has no requestIdleCallback). */
 function whenIdle(task: () => void): () => void {
@@ -77,6 +80,13 @@ export default function Dashboard({ onConnectionRefused }: Props) {
   // "Open this camera's large live view", from a tapped doorbell toast.
   const [expandRequest, setExpandRequest] = useState<{ cameraId: string; token: number } | null>(null)
   const [everConnected, setEverConnected] = useState(false)
+  // A deep link waiting for what it needs (cameras, event history) to arrive.
+  const [route, setRoute] = useState<Route | null>(() => parseRoute(location.hash))
+  // "Show this event in the timeline", from #/event/<id>.
+  const [focusEvent, setFocusEvent] = useState<{ id: string; token: number } | null>(null)
+  // Short informational toasts ("That event is no longer available").
+  const [notices, setNotices] = useState<{ id: number; text: string }[]>([])
+  const snooze = useSnooze()
   // Which section of the phone's single page is in view, for the bottom bar.
   const [inActivity, setInActivity] = useState(false)
   // Phones get one long page; wider screens a side column. Rendered for one
@@ -143,7 +153,7 @@ export default function Dashboard({ onConnectionRefused }: Props) {
     })
   }, [])
 
-  const { events, deviceStates, streamStatuses, connected } = useEvents({
+  const { events, deviceStates, streamStatuses, connected, historyLoaded } = useEvents({
     onEvent: (ev) => {
       setLastEventAt(Date.now())
       // Only the event is stored; the camera name is looked up when rendering.
@@ -190,8 +200,50 @@ export default function Dashboard({ onConnectionRefused }: Props) {
     return whenIdle(() => {
       if (hasCameras) preloadVideoRtc()
       if (!isDesktop) void importMobilePanel().catch(() => {})
+      // Whether alerts are snoozed — shown on the bell. After the first
+      // paint: nothing on screen waits for it.
+      void loadSnooze()
     })
   }, [camsLoaded, hasCameras, isDesktop])
+
+  const showNotice = useCallback((text: string) => {
+    const id = Date.now() + Math.random()
+    setNotices(list => [...list, { id, text }].slice(-3))
+    setTimeout(() => setNotices(list => list.filter(n => n.id !== id)), 5000)
+  }, [])
+
+  // Deep links: from a notification tap, a home-screen shortcut, or a link.
+  useEffect(() => {
+    const onHash = () => setRoute(parseRoute(location.hash))
+    window.addEventListener('hashchange', onHash)
+    return () => window.removeEventListener('hashchange', onHash)
+  }, [])
+
+  useEffect(() => {
+    if (!route) return
+    if (route.type === 'activity') {
+      clearRoute(); setRoute(null)
+      setAsideTab('activity')
+      requestAnimationFrame(() => activityRef.current?.scrollIntoView({ block: 'start' }))
+    } else if (route.type === 'live') {
+      if (!camsLoaded) return     // wait for the camera list
+      clearRoute(); setRoute(null)
+      const camera = findCamera(cameras, route.id)
+      // Opening the live view starts the stream — that is what the tap on
+      // "View live" asked for. Nothing starts without such a tap.
+      if (camera) setExpandRequest({ cameraId: camera.id, token: Date.now() })
+      else showNotice('That camera is no longer available')
+    } else {
+      if (!historyLoaded) return  // wait for the event history
+      clearRoute(); setRoute(null)
+      if (events.some(e => e.id === route.id)) {
+        setAsideTab('activity')
+        setFocusEvent({ id: route.id, token: Date.now() })
+      } else {
+        showNotice('That event is no longer available')
+      }
+    }
+  }, [route, camsLoaded, cameras, historyLoaded, events, showNotice])
 
   // Bottom bar highlight: has the page been scrolled to the activity? On a
   // phone it starts half-way down the first screen, so "on screen" is not
@@ -280,11 +332,12 @@ export default function Dashboard({ onConnectionRefused }: Props) {
       </a>
 
       {/* Header */}
-      <header className="sticky top-0 z-30 border-b bg-background/80 pt-[env(safe-area-inset-top)] backdrop-blur-md">
-        <div className="mx-auto flex h-14 max-w-[1600px] items-center gap-1 px-4 sm:px-6">
+      <header className="sticky top-0 z-30 border-b bg-background/80 pt-[var(--safe-top)] backdrop-blur-md">
+        <div className="mx-auto flex h-14 max-w-[1600px] items-center gap-1 px-safe">
           <h1><Wordmark /></h1>
           <span className="flex-1" />
           <HealthIndicator connected={connected} everConnected={everConnected} cameraCount={cameras.length} />
+          {isDesktop && <SnoozeButton variant="header" />}
           <ThemeToggle className="hidden sm:inline-flex" />
           <Button size="icon" variant="ghost" className="h-11 w-11 rounded-full lg:h-9 lg:w-9" onClick={refresh}
             disabled={refreshing} title="Refresh cameras" aria-label="Refresh cameras">
@@ -298,10 +351,11 @@ export default function Dashboard({ onConnectionRefused }: Props) {
         </div>
       </header>
 
-      <div className="mx-auto max-w-[1600px] px-4 pb-[calc(6.5rem+env(safe-area-inset-bottom))] pt-4 sm:px-6
+      <div className="mx-auto max-w-[1600px] px-safe pb-[calc(6.5rem+var(--safe-bottom))] pt-4
         lg:grid lg:grid-cols-[minmax(0,1fr)_minmax(360px,420px)] lg:gap-8 lg:pb-10 lg:pt-6">
 
         <main aria-label="Cameras" className="min-w-0">
+          <SnoozeBanner />
           {(cameras.length > 1 || isDesktop) && camsLoaded && cameras.length > 0 && (
             <SectionHeading title="Cameras" count={cameras.length} />
           )}
@@ -339,7 +393,7 @@ export default function Dashboard({ onConnectionRefused }: Props) {
             )
           ) : cameras.length > 1 && !isDesktop ? (
             // Swipe between cameras on a phone; the next one peeks in at the edge.
-            <div className="-mx-4 flex snap-x snap-mandatory gap-3 overflow-x-auto px-4 pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+            <div className="-mx-4 flex snap-x snap-mandatory gap-3 overflow-x-auto overscroll-x-contain px-4 pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
               aria-label="Cameras — swipe for more">
               {cards.map(card => (
                 <div key={card.key} className="w-[88%] max-w-md shrink-0 snap-center">{card}</div>
@@ -358,8 +412,8 @@ export default function Dashboard({ onConnectionRefused }: Props) {
           ref={activityRef}
           aria-label="Activity"
           className={cn(
-            'mt-8 scroll-mt-[calc(4.5rem+env(safe-area-inset-top))] lg:mt-0',
-            'lg:sticky lg:top-[calc(3.5rem+1.5rem)] lg:-mr-2 lg:h-[calc(100dvh-3.5rem-3rem)] lg:overflow-y-auto lg:pr-2')}
+            'mt-8 scroll-mt-[calc(4.5rem+var(--safe-top))] lg:mt-0',
+            'lg:sticky lg:top-[calc(3.5rem+1.5rem)] lg:-mr-2 lg:h-[calc(100dvh-3.5rem-3rem)] lg:overscroll-contain lg:overflow-y-auto lg:pr-2')}
         >
           <div className="mb-3 flex items-center justify-between gap-3">
             <h2 className="text-lg font-semibold tracking-tight">
@@ -382,6 +436,7 @@ export default function Dashboard({ onConnectionRefused }: Props) {
             <div className="overflow-hidden rounded-2xl border bg-card shadow-card"><HAPanel /></div>
           ) : (
             <Timeline events={events} cameras={cameras} lastEventAt={lastEventAt}
+              focusEvent={focusEvent}
               stickyClass={isDesktop ? 'top-0' : HEADER_OFFSET} />
           )}
         </aside>
@@ -393,12 +448,13 @@ export default function Dashboard({ onConnectionRefused }: Props) {
       {/* Phone: bottom navigation, where the thumb is */}
       {!isDesktop && (
         <nav aria-label="Sections"
-          className="fixed inset-x-0 bottom-0 z-30 border-t bg-background/85 pb-[env(safe-area-inset-bottom)] backdrop-blur-md">
-          <div className="mx-auto grid max-w-md grid-cols-4">
+          className="fixed inset-x-0 bottom-0 z-30 border-t bg-background/85 pb-[var(--safe-bottom)] backdrop-blur-md">
+          <div className={cn('mx-auto grid max-w-md', snooze.supported ? 'grid-cols-5' : 'grid-cols-4')}>
             <NavButton icon={Video} label="Live" active={!inActivity}
               onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })} />
             <NavButton icon={Clock} label="Activity" active={inActivity}
               onClick={() => activityRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })} />
+            {snooze.supported && <SnoozeButton variant="nav" />}
             <NavButton icon={House} label="Home" onClick={openHaSheet} />
             <NavButton icon={Settings} label="Settings" onClick={openSettings} onWarm={warmSettings} />
           </div>
@@ -414,9 +470,16 @@ export default function Dashboard({ onConnectionRefused }: Props) {
       )}
 
       {/* Toasts: above the bottom bar on a phone, bottom-right on a desktop */}
-      <div className="pointer-events-none fixed inset-x-3 bottom-[calc(5rem+env(safe-area-inset-bottom))] z-40 flex flex-col items-stretch gap-2
+      <div className="pointer-events-none fixed inset-x-3 bottom-[calc(5rem+var(--safe-bottom))] z-40 flex flex-col items-stretch gap-2
         lg:inset-x-auto lg:bottom-6 lg:right-6 lg:w-[380px]"
         role="status" aria-live="polite">
+        {notices.map(notice => (
+          <div key={notice.id}
+            className="pointer-events-auto flex items-center gap-3 rounded-2xl border bg-elevated px-4 py-3 text-sm shadow-pop animate-rise-in">
+            <Info className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
+            <span className="flex-1">{notice.text}</span>
+          </div>
+        ))}
         {toasts.map(event => {
           const isPerson = event.kind === 'motion' && event.person_detected
           const camera = findCamera(cameras, event.device_id)
@@ -471,6 +534,7 @@ export default function Dashboard({ onConnectionRefused }: Props) {
             open={settingsOpen}
             onOpenChange={setSettingsOpen}
             onCamerasChanged={loadCameras}
+            cameras={cameras}
           />
         </Suspense>
       )}

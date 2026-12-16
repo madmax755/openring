@@ -42,6 +42,9 @@ export function useEvents(handlers: EventHandlers = {}) {
   const [events, setEvents] = useState<RingEvent[]>([])
   const [deviceStates, setDeviceStates] = useState<DeviceStates>({})
   const [streamStatuses, setStreamStatuses] = useState<StreamStatuses>({})
+  // The server's event history has arrived at least once: from then on, an
+  // event id that is not in the list really is unknown (deep links).
+  const [historyLoaded, setHistoryLoaded] = useState(false)
   const [connected, setConnected] = useState(false)
   // Read through a ref so the socket is not torn down whenever the caller
   // re-renders with new closures.
@@ -66,7 +69,10 @@ export function useEvents(handlers: EventHandlers = {}) {
       if (!msg || typeof msg !== 'object') return
 
       if (msg.type === 'history') {
-        if (Array.isArray(msg.data)) setEvents(msg.data as RingEvent[])
+        if (Array.isArray(msg.data)) {
+          setEvents(msg.data as RingEvent[])
+          setHistoryLoaded(true)
+        }
       } else if (msg.type === 'event') {
         const event = msg.data as RingEvent | undefined
         if (!event?.id) return
@@ -74,6 +80,19 @@ export function useEvents(handlers: EventHandlers = {}) {
         // of a reconnect that raced it.
         setEvents(prev => [event, ...prev.filter(e => e.id !== event.id)].slice(0, MAX_EVENTS))
         handlersRef.current.onEvent?.(event)
+      } else if (msg.type === 'event_update') {
+        // The same event, now with more to it (its thumbnail). Replaced in
+        // place; an event this page never saw is not added — it is either
+        // older than the list or arrives with the next history.
+        const event = msg.data as RingEvent | undefined
+        if (!event?.id) return
+        setEvents(prev => {
+          const index = prev.findIndex(e => e.id === event.id)
+          if (index === -1) return prev
+          const next = prev.slice()
+          next[index] = { ...prev[index], ...event }
+          return next
+        })
       } else if (msg.type === 'device_states') {
         if (msg.data && typeof msg.data === 'object') setDeviceStates(msg.data as DeviceStates)
       } else if (msg.type === 'device_state') {
@@ -197,5 +216,5 @@ export function useEvents(handlers: EventHandlers = {}) {
     }
   }, [])
 
-  return { events, deviceStates, streamStatuses, connected }
+  return { events, deviceStates, streamStatuses, connected, historyLoaded }
 }

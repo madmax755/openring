@@ -28,6 +28,10 @@ def app(tmp_path, monkeypatch):
     monkeypatch.setattr(main, "EVENTS_FILE", tmp_path / "webapp" / "events.json")
     monkeypatch.setattr(main, "SNAPSHOT_DIR", tmp_path / "webapp" / "snapshots")
     monkeypatch.setattr(main, "SESSIONS_FILE", tmp_path / "webapp" / "sessions.json")
+    monkeypatch.setattr(main, "THUMB_DIR", tmp_path / "webapp" / "thumbnails")
+    monkeypatch.setattr(main, "SECRET_FILE", tmp_path / "webapp" / "secret.key")
+    monkeypatch.setattr(main, "VAPID_FILE", tmp_path / "webapp" / "vapid.json")
+    monkeypatch.setattr(main, "PUSH_FILE", tmp_path / "webapp" / "push_subscriptions.json")
     monkeypatch.setattr(main, "RTSP_USER", "")
     monkeypatch.setattr(main, "RTSP_PASS", "")
 
@@ -52,6 +56,12 @@ def app(tmp_path, monkeypatch):
     main._device_availability.clear()
     main._loop = None
     main._snapshot_etags.clear()
+    main._snapshot_times.clear()
+    main._last_motion_alert.clear()
+    main._frame_errors_logged.clear()
+    main._secret = None
+    main._vapid = None
+    main._push_subs = None
     main._script_cache.clear()
     main._mjpeg_viewers.clear()
     main._go2rtc_cache = None

@@ -38,3 +38,6 @@ webapp/frontend/bun.lock
 docs/node_modules/
 docs/.vitepress/dist/
 docs/.vitepress/cache/
+
+# Agent worktrees (local only)
+.claude/worktrees/

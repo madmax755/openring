@@ -10,7 +10,7 @@ FastAPI server providing:
 - Person detection (motion/attributes)
 - Recordings browser API
 - Auto-discovery of Ring cameras → go2rtc config
-- Push notifications (ntfy.sh / Gotify / Pushover)
+- Notifications: Web Push, ntfy.sh, Gotify — with per-event thumbnails
 - App-level authentication (password + session cookie)
 """
 
@@ -18,6 +18,8 @@ import asyncio
 import base64
 import functools
 import hashlib
+import hmac
+import ipaddress
 import json
 import os
 import socket
@@ -27,11 +29,13 @@ import re
 import secrets
 import threading
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote, unquote, urlsplit
+from zoneinfo import ZoneInfo
 
 import bcrypt
 import yaml
@@ -40,7 +44,7 @@ import websockets as ws_lib
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 import paho.mqtt.client as mqtt
 from ring_doorbell import Auth, Requires2FAError
 from starlette.middleware.gzip import GZipMiddleware
@@ -166,6 +170,16 @@ SETTINGS_DEFAULTS: dict = {
     "ha_entity_filter":          "",   # comma-separated match terms, blank = ring,doorbell
     "camera_names":              {},   # device_id → friendly name
     "disabled_cameras":          [],   # device_ids the user chose not to show
+    "notify_on_person":          True,  # person alerts even with motion alerts off
+    "notify_motion_cooldown":    5,     # minutes per camera between motion alerts
+    "quiet_hours_enabled":       False,
+    "quiet_hours_start":         "22:00",   # local time, may wrap midnight
+    "quiet_hours_end":           "07:00",
+    "quiet_hours_tz":            "",    # IANA zone of the times above; "" = server's
+    "quiet_hours_allow_ding":    True,
+    "notify_muted_cameras":      [],    # device_ids that never alert
+    "notify_snooze_until":       0,     # unix seconds; nothing alerts before then
+    "dashboard_url":             "",    # public address, for links in ntfy/Gotify
 }
 
 
@@ -200,7 +214,7 @@ def load_settings() -> dict:
         return dict(_settings_cache)
 
 
-def _atomic_write(path: Path, text: str, mode: int | None = None) -> None:
+def _atomic_write(path: Path, text: str | bytes, mode: int | None = None) -> None:
     """Write via a temp file and rename, so readers never see a partial file.
 
     The recorder reads settings.json from another container on every event; a
@@ -209,13 +223,14 @@ def _atomic_write(path: Path, text: str, mode: int | None = None) -> None:
     """
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+    binary = isinstance(text, bytes)
     if mode is None:
-        tmp.write_text(text)
+        tmp.write_bytes(text) if binary else tmp.write_text(text)
     else:
         # Created with the final permissions, so the file is never readable
         # by others even for the moment between write and rename.
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode)
-        with os.fdopen(fd, "w") as f:
+        with os.fdopen(fd, "wb" if binary else "w") as f:
             f.write(text)
         os.chmod(tmp, mode)   # O_CREAT's mode is filtered by the umask
     os.replace(tmp, path)
@@ -330,6 +345,9 @@ def _write_events() -> None:
         _atomic_write(EVENTS_FILE, json.dumps(events[:MAX_EVENTS]))
     except Exception as e:
         print(f"Could not persist events: {e}")
+    # The feed is capped at MAX_EVENTS; pictures of events that fell out of
+    # it go with them. Here, on the writer thread, rather than on the MQTT one.
+    prune_thumbnails()
 
 
 def save_events() -> None:
@@ -342,6 +360,7 @@ def load_snapshots() -> None:
     try:
         for image in SNAPSHOT_DIR.glob("*.jpg"):
             snapshots[image.stem] = image.read_bytes()
+            _snapshot_times[image.stem] = image.stat().st_mtime
     except Exception:
         pass
     if snapshots:
@@ -396,18 +415,9 @@ def forget_device(device_id: str) -> None:
     _low_battery_notified.discard(device_id)
     with _snapshot_lock:
         snapshots.pop(device_id, None)
+        _snapshot_times.pop(device_id, None)
         _snapshot_etags.pop(device_id, None)
         (SNAPSHOT_DIR / f"{device_id}.jpg").unlink(missing_ok=True)
-
-
-def camera_label(device_id: str, kind: str = "camera") -> str:
-    """What to call a device in a notification.
-
-    The raw id ("camera 5c475e…") tells nobody which door it was; the name the
-    user gave it in the dashboard does. Unnamed devices keep the id.
-    """
-    name = (load_settings().get("camera_names") or {}).get(device_id)
-    return name or f"{kind} {device_id}"
 
 
 def load_ring_config() -> dict:
@@ -572,10 +582,737 @@ async def broadcast(message: dict) -> None:
     # ws_clients as a function local and raise UnboundLocalError on the loop above.
     ws_clients.difference_update(dead)
 
-# ── Push notifications ────────────────────────────────────────────────────────
+# ── Notifications: who gets told, and when ────────────────────────────────────
 
-async def post_notification(url: str, title: str, body: str) -> tuple[bool, str]:
-    """Deliver one notification, reporting what actually happened.
+_HHMM = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
+
+
+def _minutes_of(hhmm: Any) -> int | None:
+    m = _HHMM.match(str(hhmm or ""))
+    return int(m.group(1)) * 60 + int(m.group(2)) if m else None
+
+
+def quiet_hours_zone(settings: dict) -> ZoneInfo | None:
+    """The zone quiet hours are meant in, or None for the server's own.
+
+    The container usually runs on UTC (docker-compose defaults TZ to it), so
+    "22:00" meant 23:00 or midnight to a user in Berlin; the browser now says
+    which zone the user had in mind.
+    """
+    name = str(settings.get("quiet_hours_tz") or "")
+    if not name:
+        return None
+    try:
+        return ZoneInfo(name)
+    except Exception:
+        return None
+
+
+def in_quiet_hours(settings: dict, now: datetime) -> bool:
+    """True inside the configured quiet period, which may wrap midnight
+    (22:00–07:00). Equal or unparsable times mean no quiet period at all.
+    `now` must be timezone-aware; it is read in the quiet-hours zone."""
+    if not settings.get("quiet_hours_enabled"):
+        return False
+    start = _minutes_of(settings.get("quiet_hours_start"))
+    end = _minutes_of(settings.get("quiet_hours_end"))
+    if start is None or end is None or start == end:
+        return False
+    zone = quiet_hours_zone(settings)
+    if zone is not None:
+        # Wall-clock time there, daylight saving included.
+        now = now.astimezone(zone)
+    minute = now.hour * 60 + now.minute
+    if start < end:
+        return start <= minute < end
+    return minute >= start or minute < end
+
+
+def _number(value: Any, default: float) -> float:
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def alert_allowed(kind: str, device_id: str | None, settings: dict, now: datetime,
+                  last_motion_alert: float | None = None) -> bool:
+    """The one rule deciding whether to alert, for Web Push and ntfy/Gotify alike.
+
+    `kind` is ding, motion, person, battery, offline or test; `now` is local,
+    timezone-aware time; `last_motion_alert` is when this camera last raised
+    a motion or person alert (unix seconds), for the cooldown.
+    """
+    if kind == "test":
+        return True
+    ts = now.timestamp()
+    # Snooze silences everything, the doorbell included: that is what the
+    # button is for ("I'm in a meeting").
+    if ts < _number(settings.get("notify_snooze_until"), 0):
+        return False
+    if device_id and device_id in (settings.get("notify_muted_cameras") or []):
+        return False
+
+    if kind == "ding":
+        enabled = settings.get("notify_on_ding", True)
+    elif kind == "motion":
+        enabled = settings.get("notify_on_motion", True)
+    elif kind == "person":
+        # A person is still motion: switching person alerts off must not
+        # silence what motion alerts would have reported anyway.
+        enabled = (settings.get("notify_on_person", True)
+                   or settings.get("notify_on_motion", True))
+    elif kind == "battery":
+        enabled = settings.get("notify_on_low_battery", True)
+    elif kind == "offline":
+        enabled = settings.get("notify_on_connection_lost", True)
+    else:
+        return False
+    if not enabled:
+        return False
+
+    if in_quiet_hours(settings, now) and not (
+            kind == "ding" and settings.get("quiet_hours_allow_ding", True)):
+        return False
+
+    if kind in ("motion", "person") and last_motion_alert is not None:
+        cooldown = max(0.0, _number(settings.get("notify_motion_cooldown"), 5)) * 60
+        if cooldown and 0 <= ts - last_motion_alert < cooldown:
+            return False
+    return True
+
+
+# device_id → when it last raised a motion/person alert. Bounded by the number
+# of cameras; only touched on the event loop.
+_last_motion_alert: dict[str, float] = {}
+
+
+def should_alert(kind: str, device_id: str | None, now: datetime | None = None) -> bool:
+    """alert_allowed() with the current settings, starting the camera's
+    cooldown when a motion alert goes out."""
+    now = now or datetime.now().astimezone()
+    allowed = alert_allowed(kind, device_id, load_settings(), now,
+                            _last_motion_alert.get(device_id) if device_id else None)
+    if allowed and device_id and kind in ("motion", "person"):
+        _last_motion_alert[device_id] = now.timestamp()
+    return allowed
+
+
+ALERT_BODIES = {
+    "ding":    "Someone rang the doorbell",
+    "person":  "Person at the door",
+    "motion":  "Motion detected",
+}
+NTFY_TAGS = {"ding": "bell", "motion": "walking", "person": "bust_in_silhouette",
+             "battery": "battery", "offline": "warning", "test": "white_check_mark"}
+
+
+def event_kind(event: dict) -> str:
+    if event.get("kind") == "ding":
+        return "ding"
+    return "person" if event.get("person_detected") else "motion"
+
+
+def device_title(device_id: str, device_type: str = "camera") -> str:
+    """The name a notification is titled with: what the user called the
+    camera, else the same fallback the dashboard shows."""
+    name = (load_settings().get("camera_names") or {}).get(device_id)
+    return name or f"{(device_type or 'camera').title()} {device_id[-6:].upper()}"
+
+
+def live_link(device_id: str) -> str:
+    return f"/#/live/{quote(device_id, safe='')}"
+
+
+def event_link(event_id: str) -> str:
+    return f"/#/event/{quote(event_id, safe='')}"
+
+
+def absolute_url(path: str, settings: dict | None = None) -> str | None:
+    """`path` on the dashboard's public address, for links followed outside
+    the app (ntfy, Gotify). None when no dashboard_url is configured."""
+    base = str((settings or load_settings()).get("dashboard_url") or "").rstrip("/")
+    return f"{base}{path}" if base else None
+
+# ── Event thumbnails ──────────────────────────────────────────────────────────
+
+THUMB_DIR      = Path(os.getenv("THUMB_DIR", str(SETTINGS_FILE.parent / "thumbnails")))
+SECRET_FILE    = Path(os.getenv("SECRET_FILE", str(SETTINGS_FILE.parent / "secret.key")))
+# go2rtc's single-frame endpoint has to wait for a keyframe after connecting.
+THUMB_FRAME_TIMEOUT  = 15
+THUMB_FRAME_ATTEMPTS = 3
+# Without a wake-up, how long to wait for ring-mqtt's own event snapshot.
+THUMB_SNAPSHOT_WAIT  = 15
+# A snapshot taken this long before the event still shows it.
+SNAPSHOT_FRESHNESS   = 10
+THUMB_POLL           = 0.25
+THUMB_MAX_BYTES      = 8 * 1024 * 1024
+_EVENT_ID = re.compile(r"^[A-Za-z0-9-]{1,64}$")
+
+_secret: bytes | None = None
+_secret_lock = threading.Lock()
+# device_id → when its current snapshot arrived (unix seconds).
+_snapshot_times: dict[str, float] = {}
+
+
+def server_secret() -> bytes:
+    """32 random bytes, generated once, that sign public thumbnail URLs."""
+    global _secret
+    with _secret_lock:
+        if _secret is not None:
+            return _secret
+        try:
+            stored = SECRET_FILE.read_bytes()
+        except OSError:
+            stored = b""
+        if len(stored) != 32:
+            stored = secrets.token_bytes(32)
+            _atomic_write(SECRET_FILE, stored, mode=0o600)
+        _secret = stored
+        return _secret
+
+
+def thumb_signature(event_id: str) -> str:
+    return hmac.new(server_secret(), event_id.encode(), hashlib.sha256).hexdigest()[:32]
+
+
+def thumbnail_url(event_id: str) -> str:
+    """Where a device without a session (a phone's notification shade) can
+    fetch the picture: only with this signature, only for this event."""
+    return f"/public/thumb/{event_id}.jpg?sig={thumb_signature(event_id)}"
+
+
+def thumb_path(event_id: str) -> Path:
+    return THUMB_DIR / f"{event_id}.jpg"
+
+
+def prune_thumbnails() -> None:
+    """Delete pictures of events that have left the feed (or never made it)."""
+    keep = {str(e.get("id")) for e in list(events)}
+    try:
+        entries = list(os.scandir(THUMB_DIR))
+    except OSError:
+        return
+    now = time.time()
+    for entry in entries:
+        name = entry.name
+        try:
+            if name.startswith("."):
+                # A temp file from an interrupted write; a fresh one may be
+                # in progress right now.
+                if now - entry.stat().st_mtime > 3600:
+                    os.unlink(entry.path)
+            elif name.endswith(".jpg") and name[:-4] not in keep:
+                os.unlink(entry.path)
+        except OSError:
+            pass
+
+
+def _store_thumbnail(event_id: str, image: bytes) -> bool:
+    target = thumb_path(event_id)
+    try:
+        THUMB_DIR.mkdir(parents=True, exist_ok=True)
+        tmp = target.with_name(f".{target.name}.{threading.get_ident()}.tmp")
+        tmp.write_bytes(image)
+        os.replace(tmp, target)
+        return True
+    except OSError as e:
+        print(f"Could not store thumbnail for event {event_id}: {e}")
+        return False
+
+
+def _stream_name_for(device_id: str) -> str | None:
+    return next((name for name, d in go2rtc_streams().items() if d == device_id), None)
+
+
+def stream_will_be_up(device_id: str, kind: str) -> bool:
+    """Whether someone other than the thumbnail is bringing the stream up.
+
+    Fetching a frame makes go2rtc open the stream, which wakes a battery
+    camera. That is free when the recorder (or a viewer) wakes it anyway,
+    and a needless drain on the battery otherwise.
+    """
+    if _stream_statuses.get(device_id) in ("activating", "active"):
+        return True
+    if load_settings().get("record_ding" if kind == "ding" else "record_motion", True):
+        return True
+    shared = _holds.get(device_id)
+    return shared is not None and shared._alive()
+
+
+async def _wait_stream_active(device_id: str, deadline: float) -> bool:
+    loop = asyncio.get_running_loop()
+    while _stream_statuses.get(device_id) != "active":
+        if loop.time() >= deadline:
+            return False
+        await asyncio.sleep(THUMB_POLL)
+    return True
+
+
+_frame_errors_logged: set[str] = set()
+
+
+async def fetch_frame(stream: str) -> bytes | None:
+    """One JPEG from go2rtc's running stream, or None."""
+    try:
+        resp = await asyncio.wait_for(
+            http_client().get(f"{GO2RTC_URL}/api/frame.jpeg", params={"src": stream},
+                              timeout=THUMB_FRAME_TIMEOUT),
+            THUMB_FRAME_TIMEOUT + 1)
+    except Exception as e:
+        problem = f"unreachable ({type(e).__name__})"
+    else:
+        body = resp.content
+        if resp.status_code == 200 and body.startswith(b"\xff\xd8") and len(body) <= THUMB_MAX_BYTES:
+            return body
+        problem = f"HTTP {resp.status_code}, {len(body)} bytes"
+    key = f"{stream}:{problem}"
+    if key not in _frame_errors_logged and len(_frame_errors_logged) < 100:
+        _frame_errors_logged.add(key)       # once per stream and reason
+        print(f"go2rtc frame for '{stream}' failed: {problem}")
+    return None
+
+
+async def _fresh_snapshot(device_id: str, event_ts: float, wait: float) -> bytes | None:
+    """ring-mqtt's latest snapshot, if it was taken around the event.
+
+    Battery cameras often publish one a few seconds after motion; an older
+    one shows the scene minutes ago, which is worse than no picture.
+    """
+    loop = asyncio.get_running_loop()
+    until = loop.time() + wait
+    while True:
+        data = snapshots.get(device_id)
+        if data and _snapshot_times.get(device_id, 0) >= event_ts - SNAPSHOT_FRESHNESS:
+            return data
+        if loop.time() >= until:
+            return None
+        await asyncio.sleep(0.5)
+
+
+def _event_time(event: dict) -> float:
+    try:
+        return datetime.fromisoformat(event["timestamp"]).timestamp()
+    except Exception:
+        return time.time()
+
+
+async def capture_thumbnail(event: dict) -> bool:
+    """Give the event a picture of its own; True once it has one.
+
+    Ring battery doorbells cannot snapshot during a ding, and the last
+    snapshot is often minutes old. So once the stream is up (the recorder
+    wakes the camera for every event it records) one frame is taken from
+    go2rtc; failing that, a snapshot from around the event will do.
+    """
+    event_id = str(event.get("id", ""))
+    device_id = str(event.get("device_id", ""))
+    if not _EVENT_ID.match(event_id):
+        return False
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + STREAM_WAKE_TIMEOUT
+    kind = "ding" if event.get("kind") == "ding" else "motion"
+
+    image = None
+    tried_stream = False
+    stream = _stream_name_for(device_id)
+    if stream and stream_will_be_up(device_id, kind):
+        tried_stream = True
+        for attempt in range(THUMB_FRAME_ATTEMPTS):
+            if not await _wait_stream_active(device_id, deadline):
+                break
+            image = await fetch_frame(stream)
+            if image is not None or loop.time() + 1 >= deadline:
+                break
+            await asyncio.sleep(1)
+    if image is None:
+        image = await _fresh_snapshot(device_id, _event_time(event),
+                                      0 if tried_stream else THUMB_SNAPSHOT_WAIT)
+    if image is None:
+        return False
+
+    if not await asyncio.to_thread(_store_thumbnail, event_id, image):
+        return False
+    # Pushed out of the feed while this was waiting: nothing would ever show
+    # or delete the picture.
+    if not any(e is event for e in list(events)):
+        await asyncio.to_thread(thumb_path(event_id).unlink, missing_ok=True)
+        return False
+    event["thumbnail"] = True
+    event["thumbnail_url"] = thumbnail_url(event_id)
+    save_events()
+    await broadcast({"type": "event_update", "data": event})
+    return True
+
+
+def init_notifications() -> None:
+    """Startup work for thumbnails and Web Push, on a worker thread."""
+    server_secret()
+    vapid_keys()
+    push_subscriptions()
+    for event in list(events):
+        if not event.get("thumbnail"):
+            continue
+        if thumb_path(str(event.get("id"))).is_file():
+            # Recomputed: a replaced secret.key would otherwise leave every
+            # stored URL with a signature that no longer verifies.
+            event["thumbnail_url"] = thumbnail_url(str(event["id"]))
+        else:
+            event["thumbnail"] = False
+            event.pop("thumbnail_url", None)
+    prune_thumbnails()
+
+# ── Web Push ──────────────────────────────────────────────────────────────────
+
+VAPID_FILE = Path(os.getenv("VAPID_FILE", str(SETTINGS_FILE.parent / "vapid.json")))
+PUSH_FILE  = Path(os.getenv("PUSH_FILE", str(SETTINGS_FILE.parent / "push_subscriptions.json")))
+PUSH_TIMEOUT           = 10
+PUSH_TTL_EVENT         = 3600       # a ding delivered hours late only confuses
+PUSH_TTL_DEVICE        = 86400
+MAX_PUSH_SUBSCRIPTIONS = 50
+PUSH_PAYLOAD_LIMIT     = 3000
+DEFAULT_VAPID_SUB      = "https://github.com/m4rcelnoel/ring-off"
+
+_push_lock = threading.Lock()
+_push_subs: list[dict] | None = None
+_vapid: tuple[bytes, str] | None = None     # (private key PEM, public key b64url)
+
+
+def _b64url(data: bytes) -> str:
+    return base64.urlsafe_b64encode(data).rstrip(b"=").decode()
+
+
+def _b64url_decode(text: str) -> bytes:
+    return base64.urlsafe_b64decode(text + "=" * (-len(text) % 4))
+
+
+def vapid_keys() -> tuple[bytes, str]:
+    """The server's VAPID keypair, generated on first use and kept 0600."""
+    global _vapid
+    # cryptography is only loaded for this; most of the time it is not needed.
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric import ec
+
+    with _push_lock:
+        if _vapid is not None:
+            return _vapid
+        try:
+            stored = json.loads(VAPID_FILE.read_text())
+            pem = stored["private_key"].encode()
+            key = serialization.load_pem_private_key(pem, None)
+            if not isinstance(key, ec.EllipticCurvePrivateKey):
+                raise ValueError("not an EC key")
+        except Exception:
+            key = ec.generate_private_key(ec.SECP256R1())
+            pem = key.private_bytes(serialization.Encoding.PEM,
+                                    serialization.PrivateFormat.PKCS8,
+                                    serialization.NoEncryption())
+            public = _b64url(key.public_key().public_bytes(
+                serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint))
+            _atomic_write(VAPID_FILE, json.dumps(
+                {"private_key": pem.decode(), "public_key": public}), mode=0o600)
+            print("Generated a new VAPID key pair for Web Push")
+        public = _b64url(key.public_key().public_bytes(
+            serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint))
+        _vapid = (pem, public)
+        return _vapid
+
+
+def push_endpoint_allowed(endpoint: str) -> bool:
+    """Whether we are willing to POST to this push endpoint.
+
+    Browsers only ever hand out https URLs of public push services. Anything
+    else — plain http, an address on this network, a bare container name
+    like "go2rtc" — would let whoever holds a session make this server send
+    requests into the LAN, so it is refused.
+    """
+    try:
+        parts = urlsplit(endpoint)
+        host = (parts.hostname or "").rstrip(".").lower()
+        parts.port                                   # raises on a bad port
+    except ValueError:
+        return False
+    if parts.scheme != "https" or not host:
+        return False
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        # A name: needs a dot, and none of the names reserved for local use.
+        return "." in host and not host.endswith((".localhost", ".local", ".internal",
+                                                  ".lan", ".home.arpa"))
+    return address.is_global
+
+
+def _valid_subscription(sub: Any) -> dict | None:
+    """The parts of a PushSubscription.toJSON() we keep, if they are sound.
+    Garbage stored here would fail on every single event."""
+    if not isinstance(sub, dict):
+        return None
+    endpoint = sub.get("endpoint")
+    keys = sub.get("keys") if isinstance(sub.get("keys"), dict) else {}
+    if not isinstance(endpoint, str) or len(endpoint) > 2048 or not push_endpoint_allowed(endpoint):
+        return None
+    try:
+        p256dh = _b64url_decode(str(keys.get("p256dh", "")))
+        auth = _b64url_decode(str(keys.get("auth", "")))
+    except Exception:
+        return None
+    if len(p256dh) != 65 or p256dh[0] != 4 or len(auth) < 16:
+        return None
+    return {"endpoint": endpoint, "keys": {"p256dh": keys["p256dh"], "auth": keys["auth"]}}
+
+
+def _load_push_subs_locked() -> list[dict]:
+    global _push_subs
+    if _push_subs is None:
+        try:
+            stored = json.loads(PUSH_FILE.read_text())
+        except Exception:
+            stored = []
+        _push_subs = [s for s in stored if isinstance(s, dict) and _valid_subscription(s)
+                      and isinstance(s.get("id"), str)] if isinstance(stored, list) else []
+    return _push_subs
+
+
+def _save_push_subs_locked() -> None:
+    try:
+        _atomic_write(PUSH_FILE, json.dumps(_push_subs or []), mode=0o600)
+    except Exception as e:
+        print(f"Could not persist push subscriptions: {e}")
+
+
+def push_subscriptions() -> list[dict]:
+    with _push_lock:
+        return [dict(s) for s in _load_push_subs_locked()]
+
+
+def upsert_subscription(subscription: Any, device_name: str) -> str:
+    sub = _valid_subscription(subscription)
+    if sub is None:
+        raise ValueError("Not a valid push subscription")
+    name = " ".join(str(device_name or "").split())[:100] or "Unnamed device"
+    with _push_lock:
+        subs = _load_push_subs_locked()
+        existing = next((s for s in subs if s["endpoint"] == sub["endpoint"]), None)
+        if existing is not None:
+            # Same browser, possibly with rotated keys.
+            existing.update(keys=sub["keys"], device_name=name, last_error=None)
+            sub_id = existing["id"]
+        else:
+            sub_id = secrets.token_hex(8)
+            subs.append({"id": sub_id, **sub, "device_name": name,
+                         "created": datetime.now(timezone.utc).isoformat(),
+                         "last_success": None, "last_error": None})
+            # Phones re-subscribe now and then; old endpoints nobody removed
+            # must not pile up for ever.
+            while len(subs) > MAX_PUSH_SUBSCRIPTIONS:
+                subs.remove(min(subs, key=lambda s: s.get("last_success") or s.get("created") or ""))
+        _save_push_subs_locked()
+        return sub_id
+
+
+def remove_subscription(endpoint: str | None = None, sub_id: str | None = None) -> bool:
+    with _push_lock:
+        subs = _load_push_subs_locked()
+        keep = [s for s in subs if not ((endpoint and s["endpoint"] == endpoint)
+                                        or (sub_id and s["id"] == sub_id))]
+        if len(keep) == len(subs):
+            return False
+        subs[:] = keep
+        _save_push_subs_locked()
+        return True
+
+
+def _vapid_sub(settings: dict) -> str:
+    base = str(settings.get("dashboard_url") or "").rstrip("/")
+    # Push services want an https: (or mailto:) contact; a plain-http
+    # dashboard address would get every push rejected.
+    return base if base.startswith("https://") else DEFAULT_VAPID_SUB
+
+
+def _send_one_push(sub: dict, data: str, ttl: int, urgency: str, pem: bytes,
+                   claim_sub: str) -> tuple[str, int | None, str | None]:
+    """Deliver one push; runs on a worker thread. → (id, HTTP status, error)."""
+    # Imported here: pywebpush pulls in requests and aiohttp, megabytes that
+    # an install without push subscribers never needs.
+    from cryptography.hazmat.primitives import serialization
+    from py_vapid import Vapid
+    from pywebpush import WebPushException, webpush
+
+    # no-strict: py_vapid only accepts a bare https://host as `sub`, though
+    # RFC 8292 allows any https: URI.
+    vapid = Vapid(private_key=serialization.load_pem_private_key(pem, None),
+                  conf={"no-strict": True})
+    try:
+        resp = webpush({"endpoint": sub["endpoint"], "keys": sub["keys"]}, data=data,
+                       vapid_private_key=vapid,
+                       # A fresh dict per call: webpush() writes this
+                       # endpoint's `aud` into it.
+                       vapid_claims={"sub": claim_sub},
+                       # (connect, read): a dead host fails fast.
+                       timeout=(min(5, PUSH_TIMEOUT), PUSH_TIMEOUT),
+                       ttl=ttl, headers={"Urgency": urgency})
+        return sub["id"], getattr(resp, "status_code", 201), None
+    except WebPushException as e:
+        status = getattr(e.response, "status_code", None)
+        text = (getattr(e.response, "text", "") or "")[:150]
+        return sub["id"], status, f"HTTP {status} {text}".strip() if status else str(e)[:200]
+    except Exception as e:
+        return sub["id"], None, f"{type(e).__name__}: {e}"[:200]
+
+
+def _record_push_results(results: list[tuple[str, int | None, str | None]]) -> None:
+    now = datetime.now(timezone.utc).isoformat()
+    with _push_lock:
+        subs = _load_push_subs_locked()
+        by_id = {s["id"]: s for s in subs}
+        gone = set()
+        for sub_id, status, error in results:
+            sub = by_id.get(sub_id)
+            if sub is None:
+                continue
+            if error is None:
+                sub["last_success"], sub["last_error"] = now, None
+            elif status in (404, 410):
+                # The browser unsubscribed or the app was removed.
+                gone.add(sub_id)
+            else:
+                sub["last_error"] = error
+        subs[:] = [s for s in subs if s["id"] not in gone]
+        _save_push_subs_locked()
+
+
+def push_payload(*, kind: str, title: str, body: str, tag: str, url: str,
+                 camera_id: str | None, image: str | None = None,
+                 actions: list[dict] | None = None, renotify: bool = True,
+                 require_interaction: bool = False, timestamp: str | None = None) -> dict:
+    payload = {
+        "v": 1,
+        "title": title[:120],
+        "body": body[:300],
+        "tag": tag,
+        "url": url,
+        "image": image,
+        "kind": kind,
+        "camera_id": camera_id,
+        "timestamp": timestamp or datetime.now(timezone.utc).isoformat(),
+        "actions": actions or [],
+        "renotify": renotify,
+        "require_interaction": require_interaction,
+    }
+    if len(json.dumps(payload)) > PUSH_PAYLOAD_LIMIT:
+        payload["actions"] = []
+    return payload
+
+
+def event_payload(event: dict, image: str | None = None, update: bool = False) -> dict:
+    kind = event_kind(event)
+    device_id = str(event.get("device_id", ""))
+    event_id = str(event.get("id", ""))
+    return push_payload(
+        kind=kind, title=device_title(device_id), body=ALERT_BODIES[kind],
+        tag=f"event-{event_id}", url=event_link(event_id), camera_id=device_id,
+        image=image, timestamp=event.get("timestamp"),
+        actions=[{"action": "live", "title": "View live", "url": live_link(device_id)},
+                 {"action": "clip", "title": "Play clip", "url": event_link(event_id)}],
+        # The in-place update adds the picture without buzzing a second time.
+        renotify=not update, require_interaction=kind == "ding")
+
+
+# Pushes have their own few threads: on the shared default pool a slow or
+# dead push service could occupy every worker that DNS lookups, file writes
+# and the other to_thread() users need.
+PUSH_WORKERS        = 4
+# Beyond requests' own timeouts (which do not bound e.g. a hanging DNS
+# lookup), how long one send may run before it is reported as failed.
+PUSH_SEND_MARGIN    = 5
+_push_executor: ThreadPoolExecutor | None = None
+
+
+def _push_pool() -> ThreadPoolExecutor:
+    global _push_executor
+    if _push_executor is None or _push_executor._max_workers != PUSH_WORKERS:
+        if _push_executor is not None:
+            _push_executor.shutdown(wait=False)
+        _push_executor = ThreadPoolExecutor(PUSH_WORKERS, thread_name_prefix="webpush")
+    return _push_executor
+
+
+async def _run_push(fn, *args):
+    """fn(*args) on the push pool, timed from when it starts running.
+
+    Timing the whole wait instead counted the time spent queued behind other
+    sends, so one slow device made every healthy one behind it "time out".
+    """
+    loop = asyncio.get_running_loop()
+    started = asyncio.Event()
+
+    def job():
+        loop.call_soon_threadsafe(started.set)
+        return fn(*args)
+
+    future = loop.run_in_executor(_push_pool(), job)
+    waiting = asyncio.ensure_future(started.wait())
+    try:
+        await asyncio.wait({waiting, future}, return_when=asyncio.FIRST_COMPLETED)
+    finally:
+        waiting.cancel()
+    # Shielded: the thread cannot be interrupted anyway, and its result is
+    # simply dropped if it arrives too late.
+    return await asyncio.wait_for(asyncio.shield(future), PUSH_TIMEOUT + PUSH_SEND_MARGIN)
+
+
+async def send_push(payload: dict, endpoint: str | None = None) -> dict:
+    """Deliver to every subscribed device (or one), off the event loop."""
+    subs = await asyncio.to_thread(push_subscriptions)
+    if endpoint is not None:
+        subs = [s for s in subs if s["endpoint"] == endpoint]
+    if not subs:
+        return {"sent": 0, "failed": 0, "errors": []}
+    pem, _ = await asyncio.to_thread(vapid_keys)
+    data = json.dumps(payload, separators=(",", ":"))
+    ttl = PUSH_TTL_EVENT if payload.get("kind") in ("ding", "motion", "person") else PUSH_TTL_DEVICE
+    urgency = "high" if payload.get("kind") in ("ding", "person") else "normal"
+    claim_sub = _vapid_sub(load_settings())
+
+    async def one(sub):
+        try:
+            return await _run_push(_send_one_push, sub, data, ttl, urgency, pem, claim_sub)
+        except Exception as e:
+            return sub["id"], None, f"{type(e).__name__}: {e}"[:200]
+
+    results = await asyncio.gather(*(one(s) for s in subs))
+    await asyncio.to_thread(_record_push_results, results)
+    names = {s["id"]: s["device_name"] for s in subs}
+    errors = [f"{names.get(i, i)}: {err}" for i, _, err in results if err]
+    for message in errors:
+        print(f"Web Push failed — {message}")
+    return {"sent": len(results) - len(errors), "failed": len(errors), "errors": errors}
+
+# ── ntfy / Gotify ─────────────────────────────────────────────────────────────
+
+# How long a motion alert to ntfy/Gotify may wait for its picture.
+NOTIFY_THUMB_WAIT = 20
+
+
+def _header_text(text: str) -> str:
+    """A header value ntfy reads correctly: HTTP headers are bytes, and a
+    camera called "Haustür" arrived as mojibake (or not at all). Non-ASCII is
+    sent RFC 2047-encoded, which ntfy decodes."""
+    text = " ".join(str(text).split())
+    if text.isascii():
+        return text
+    return f"=?UTF-8?B?{base64.b64encode(text.encode()).decode()}?="
+
+
+async def post_notification(url: str, title: str, body: str, *,
+                            tags: list[str] | None = None, priority: int | None = None,
+                            click: str | None = None,
+                            actions: list[tuple[str, str]] | None = None,
+                            attachment: bytes | None = None, filename: str = "image.jpg",
+                            attach_url: str | None = None,
+                            image_url: str | None = None) -> tuple[bool, str]:
+    """Deliver one notification to ntfy or Gotify, reporting what happened.
 
     Gotify is detected by its /message path; anything else is treated as ntfy.
     Returns (ok, detail) so callers can surface a real HTTP status instead of
@@ -584,11 +1321,44 @@ async def post_notification(url: str, title: str, body: str) -> tuple[bool, str]
     try:
         client = http_client()
         if "/message" in url:
-            resp = await client.post(
-                url, json={"title": title, "message": body, "priority": 5})
+            message: dict = {"title": title, "message": body, "priority": priority or 5}
+            extras: dict = {}
+            if click:
+                extras["click"] = {"url": click}
+            if image_url:
+                extras["bigImageUrl"] = image_url
+            if extras:
+                message["extras"] = {"client::notification": extras}
+            resp = await client.post(url, json=message)
         else:
-            resp = await client.post(
-                url, headers={"Title": title}, content=body.encode())
+            headers = {"Title": _header_text(title)}
+            if tags:
+                headers["Tags"] = ",".join(tags)
+            if priority:
+                headers["Priority"] = str(priority)
+            if click:
+                headers["Click"] = click
+            if actions:
+                headers["Actions"] = "; ".join(f"view, {label}, {link}" for label, link in actions)
+            if attach_url:
+                # A link the ntfy app fetches itself. Works on any ntfy
+                # server, including self-hosted ones that do not accept
+                # uploads.
+                resp = await client.post(url, content=body.encode(), headers={
+                    **headers, "Attach": attach_url, "Filename": filename})
+            elif attachment is not None:
+                # The picture is the body; the text moves to a header.
+                resp = await client.put(url, content=attachment, headers={
+                    **headers, "Filename": filename, "Message": _header_text(body)})
+            else:
+                resp = await client.post(url, headers=headers, content=body.encode())
+            if (attach_url or attachment is not None) and 400 <= resp.status_code < 500:
+                # Self-hosted ntfy refuses attachments (400 "attachments not
+                # allowed") unless attachment-cache-dir and base-url are set,
+                # which is not the default. The alert matters more than its
+                # picture: send it again as text.
+                print(f"ntfy refused the picture (HTTP {resp.status_code}) — sending text only")
+                resp = await client.post(url, headers=headers, content=body.encode())
     except Exception as e:
         return False, f"Could not reach {url.split('/')[2] if '//' in url else url}: {e}"
 
@@ -597,41 +1367,113 @@ async def post_notification(url: str, title: str, body: str) -> tuple[bool, str]
     return False, f"HTTP {resp.status_code} — {resp.text[:200]}"
 
 
-async def send_notification(event: dict) -> None:
-    """Send push notification for motion/ding events via ntfy.sh / Gotify."""
+async def notify_url_event(event: dict, thumbnail: "asyncio.Future[bool] | None" = None) -> None:
+    """An event to ntfy/Gotify. Dings go out at once; motion waits briefly
+    for its picture, which says far more than "Motion detected"."""
     settings = load_settings()
-    notify_url = settings.get("notify_url", "").strip()
-    if not notify_url:
+    url = str(settings.get("notify_url") or "").strip()
+    if not url:
         return
-    kind = event.get("kind", "")
-    if kind == "motion" and not settings.get("notify_on_motion", True):
-        return
-    if kind == "ding" and not settings.get("notify_on_ding", True):
-        return
+    kind = event_kind(event)
+    device_id = str(event.get("device_id", ""))
+    event_id = str(event.get("id", ""))
 
-    where = camera_label(event.get("device_id", "unknown"))
-    person = event.get("person_detected", False)
+    image = None
+    if kind != "ding" and thumbnail is not None:
+        try:
+            if await asyncio.wait_for(asyncio.shield(thumbnail), NOTIFY_THUMB_WAIT):
+                image = await asyncio.to_thread(thumb_path(event_id).read_bytes)
+        except Exception:
+            image = None
 
-    if kind == "motion":
-        title = "Person Detected" if person else "Motion Detected"
-        body = f"{'Person' if person else 'Motion'} detected at {where}"
-    else:
-        title = "Doorbell"
-        body = f"Doorbell rang at {where}"
-
-    ok, detail = await post_notification(notify_url, title, body)
+    click = absolute_url(event_link(event_id), settings)
+    actions = None
+    if click:
+        actions = [("View live", absolute_url(live_link(device_id), settings)),
+                   ("Open event", click)]
+    image_url = absolute_url(thumbnail_url(event_id), settings) if image is not None else None
+    # Prefer a link ntfy's app can fetch; it needs an address reachable from
+    # outside the home network, i.e. the https dashboard URL. Only without
+    # one is the picture uploaded.
+    linkable = bool(image_url) and image_url.startswith("https://")
+    ok, detail = await post_notification(
+        url, device_title(device_id), ALERT_BODIES[kind],
+        tags=[NTFY_TAGS[kind]], priority=5 if kind == "ding" else 3,
+        click=click, actions=actions,
+        attachment=image if "/message" not in url and not linkable else None,
+        attach_url=image_url if "/message" not in url and linkable else None,
+        filename=f"{event_id}.jpg", image_url=image_url)
     if not ok:
         print(f"Notification failed: {detail}")
 
+# ── Alerts ────────────────────────────────────────────────────────────────────
 
-async def send_device_alert(title: str, body: str) -> None:
-    """Send a push notification for device-health events (low battery, connection lost)."""
-    notify_url = load_settings().get("notify_url", "").strip()
-    if not notify_url:
+# Seconds after the event within which the picture may still update the alert.
+PUSH_UPDATE_WINDOW = 60
+
+
+async def _push_event(event: dict, thumbnail: "asyncio.Future[bool]") -> None:
+    # Speed matters for a ding: the alert goes out now, and the picture
+    # follows as an in-place update of the same notification.
+    await send_push(event_payload(event))
+    try:
+        got = await thumbnail
+    except Exception:
         return
-    ok, detail = await post_notification(notify_url, title, body)
-    if not ok:
-        print(f"Device alert failed: {detail}")
+    # Much later, the first alert has been seen (or swiped away); an update
+    # would only bring an old event back.
+    if (got and event.get("thumbnail_url")
+            and time.time() - _event_time(event) <= PUSH_UPDATE_WINDOW):
+        await send_push(event_payload(event, image=event["thumbnail_url"], update=True))
+
+
+async def process_event(event: dict) -> None:
+    """Everything that follows a motion or ding event, on the event loop."""
+    alert = should_alert(event_kind(event), event.get("device_id"))
+    thumbnail = asyncio.create_task(capture_thumbnail(event))
+    jobs = []
+    if alert:
+        jobs = [asyncio.create_task(_push_event(event, thumbnail)),
+                asyncio.create_task(notify_url_event(event, thumbnail))]
+    try:
+        await thumbnail
+    except Exception as e:
+        print(f"Thumbnail for event {event.get('id')} failed: {e!r}")
+    for result in await asyncio.gather(*jobs, return_exceptions=True):
+        if isinstance(result, Exception):
+            print(f"Alert for event {event.get('id')} failed: {result!r}")
+
+
+async def send_device_alert(kind: str, device_id: str, device_type: str = "camera",
+                            battery: Any = None) -> None:
+    """Low battery or connection lost, through every configured channel."""
+    if kind == "battery" and device_id in _low_battery_notified:
+        return
+    if not should_alert(kind, device_id):
+        # Not marked as notified: the battery state is republished
+        # regularly, so the alert follows once quiet hours, a snooze or a
+        # mute are over.
+        return
+    if kind == "battery":
+        _low_battery_notified.add(device_id)
+    title = device_title(device_id, device_type)
+    if kind == "battery":
+        body = f"Battery at {battery}%"
+    else:
+        body = f"{(device_type or 'camera').title()} offline"
+    payload = push_payload(kind=kind, title=title, body=body,
+                           tag=f"device-{device_id}-{kind}", url="/", camera_id=device_id)
+    settings = load_settings()
+    jobs = [send_push(payload)]
+    url = str(settings.get("notify_url") or "").strip()
+    if url:
+        jobs.append(post_notification(url, title, body, tags=[NTFY_TAGS[kind]], priority=3,
+                                      click=absolute_url("/", settings)))
+    for result in await asyncio.gather(*jobs, return_exceptions=True):
+        if isinstance(result, Exception):
+            print(f"Device alert failed: {result!r}")
+        elif isinstance(result, tuple) and not result[0]:
+            print(f"Device alert failed: {result[1]}")
 
 # ── RTSP credentials / URLs ───────────────────────────────────────────────────
 
@@ -1054,6 +1896,7 @@ def setup_mqtt() -> mqtt.Client:
             if snapshots.get(device_id) == msg.payload:
                 return
             snapshots[device_id] = msg.payload
+            _snapshot_times[device_id] = time.time()
             save_snapshot(device_id)
             schedule(broadcast({"type": "snapshot", "device_id": device_id,
                                 "version": int(time.time() * 1000)}))
@@ -1105,12 +1948,15 @@ def setup_mqtt() -> mqtt.Client:
                         "kind":           kind,
                         "timestamp":      datetime.now(timezone.utc).isoformat(),
                         "person_detected": person,
+                        "thumbnail":      False,
                     }
                     events.insert(0, event)
                     del events[MAX_EVENTS:]
                     save_events()
                     schedule(broadcast({"type": "event", "data": event}))
-                    schedule(send_notification(event))
+                    # Alerts and the event's thumbnail; all waiting happens
+                    # there, on the event loop, never on this thread.
+                    schedule(process_event(event))
 
                     # Auto-discover new cameras
                     _check_auto_discovery(device_id)
@@ -1147,13 +1993,11 @@ def setup_mqtt() -> mqtt.Client:
                         cfg = load_settings()
                         threshold = cfg.get("low_battery_threshold", 20)
                         if cfg.get("notify_on_low_battery", True) and battery <= threshold:
+                            # Marked as notified by send_device_alert(), and
+                            # only once the alert was actually allowed out.
                             if device_id not in _low_battery_notified:
-                                _low_battery_notified.add(device_id)
                                 schedule(send_device_alert(
-                                    "Low Battery",
-                                    f"Battery at {battery}% on "
-                                    f"{camera_label(device_id, device_type)}",
-                                ))
+                                    "battery", device_id, device_type, battery))
                         elif battery > threshold:
                             _low_battery_notified.discard(device_id)
                 except Exception:
@@ -1172,10 +2016,7 @@ def setup_mqtt() -> mqtt.Client:
                 if status == "offline" and prev != "offline":
                     cfg = load_settings()
                     if cfg.get("notify_on_connection_lost", True):
-                        schedule(send_device_alert(
-                            "Device Offline",
-                            f"Connection lost to {camera_label(device_id, 'device')}",
-                        ))
+                        schedule(send_device_alert("offline", device_id, parts[2]))
 
             # Cameras publish info/state on every ring-mqtt startup — use it
             # for auto-discovery so cameras appear without waiting for a
@@ -1206,6 +2047,9 @@ def setup_mqtt() -> mqtt.Client:
 _UNPROTECTED_PATHS = {"/api/app/status", "/api/app/login", "/api/status",
                       "/api/setup/state"}
 _PROTECTED_PREFIXES = ("/api/", "/ws/", "/stream/", "/recordings/", "/proxy/")
+# Fetched without cookies — by a phone rendering a notification image — so the
+# handlers there check a signature instead of a session.
+_PUBLIC_PREFIXES = ("/public/",)
 
 
 def request_is_authorized(cookies) -> bool:
@@ -1243,6 +2087,7 @@ class AuthMiddleware:
             # Anything outside the protected prefixes is the static frontend,
             # which must load for the React app to render the login screen.
             if (path.startswith(_PROTECTED_PREFIXES)
+                    and not path.startswith(_PUBLIC_PREFIXES)
                     and path not in _UNPROTECTED_PATHS
                     and not request_is_authorized(HTTPConnection(scope).cookies)):
                 response = JSONResponse({"detail": "Not authenticated"}, status_code=401)
@@ -1255,7 +2100,9 @@ class AuthMiddleware:
 # buffered: gzip there only burns CPU. Matched by path rather than content
 # type so it holds on Starlette versions whose GZipMiddleware compresses
 # every content type.
-_UNCOMPRESSED_PREFIXES = ("/stream/", "/recordings/files/", "/api/snapshot/", "/ws/")
+_UNCOMPRESSED_PREFIXES = ("/stream/", "/recordings/files/", "/api/snapshot/", "/ws/",
+                          "/public/")
+_UNCOMPRESSED_SUFFIXES = ("/thumbnail",)
 
 
 class CompressionMiddleware:
@@ -1269,7 +2116,8 @@ class CompressionMiddleware:
 
     async def __call__(self, scope, receive, send):
         if (scope["type"] == "http"
-                and not scope["path"].startswith(_UNCOMPRESSED_PREFIXES)):
+                and not scope["path"].startswith(_UNCOMPRESSED_PREFIXES)
+                and not scope["path"].endswith(_UNCOMPRESSED_SUFFIXES)):
             await self.gzip(scope, receive, send)
         else:
             await self.app(scope, receive, send)
@@ -1286,6 +2134,8 @@ async def lifespan(app: FastAPI):
     load_events()
     load_snapshots()
     load_sessions()
+    # Secret, VAPID keys, subscriptions, orphaned thumbnails.
+    await asyncio.to_thread(init_notifications)
     app.state.mqtt = setup_mqtt()
     yield
     app.state.mqtt.loop_stop()
@@ -1345,6 +2195,31 @@ class SettingsRequest(BaseModel):
     low_battery_threshold: int = 20
     notify_on_connection_lost: bool = True
     ha_entity_filter: str = ""
+    # Notification rules. Optional: a client that does not know them (or an
+    # older UI) leaves them unchanged.
+    notify_on_person: bool | None = None
+    notify_motion_cooldown: int | None = None
+    quiet_hours_enabled: bool | None = None
+    quiet_hours_start: str | None = Field(None, pattern=_HHMM.pattern)
+    quiet_hours_end: str | None = Field(None, pattern=_HHMM.pattern)
+    quiet_hours_allow_ding: bool | None = None
+    quiet_hours_tz: str | None = Field(None, max_length=64)
+    notify_muted_cameras: list[str] | None = None
+    notify_snooze_until: int | None = None
+    dashboard_url: str | None = None
+
+class SnoozeRequest(BaseModel):
+    minutes: int
+
+class PushSubscribeRequest(BaseModel):
+    subscription: dict
+    device_name: str = ""
+
+class PushUnsubscribeRequest(BaseModel):
+    endpoint: str
+
+class PushTestRequest(BaseModel):
+    endpoint: str | None = None
 
 class TestNotificationRequest(BaseModel):
     notify_url: str = ""
@@ -2009,7 +2884,33 @@ async def get_settings():
         "notify_on_connection_lost": s.get("notify_on_connection_lost", True),
         "ha_entity_filter": s.get("ha_entity_filter", ""),
         "app_password_set": bool(s.get("app_password_hash")),
+        **{key: s.get(key, SETTINGS_DEFAULTS[key]) for key in NOTIFY_RULE_KEYS},
     }
+
+
+NOTIFY_RULE_KEYS = ("notify_on_person", "notify_motion_cooldown", "quiet_hours_enabled",
+                    "quiet_hours_start", "quiet_hours_end", "quiet_hours_allow_ding",
+                    "quiet_hours_tz",
+                    "notify_muted_cameras", "notify_snooze_until", "dashboard_url")
+
+
+def _time_zone(value: str) -> str:
+    value = value.strip()
+    if value:
+        try:
+            ZoneInfo(value)
+        except Exception:
+            raise HTTPException(422, f"Unknown time zone '{value}'")
+    return value
+
+
+def _dashboard_url(value: str) -> str:
+    value = value.strip().rstrip("/")
+    parts = urlsplit(value)
+    if value and (parts.scheme not in ("http", "https") or not parts.hostname
+                  or parts.query or parts.fragment):
+        raise HTTPException(400, "Dashboard URL must look like https://ringoff.example.ts.net")
+    return value
 
 
 @app.post("/api/settings")
@@ -2031,8 +2932,131 @@ async def save_settings_route(req: SettingsRequest):
         "notify_on_connection_lost": req.notify_on_connection_lost,
         "ha_entity_filter":          req.ha_entity_filter,
     }
+    rules = {
+        "notify_on_person":       req.notify_on_person,
+        "notify_motion_cooldown": None if req.notify_motion_cooldown is None
+                                  else max(0, min(1440, req.notify_motion_cooldown)),
+        "quiet_hours_enabled":    req.quiet_hours_enabled,
+        "quiet_hours_start":      req.quiet_hours_start,
+        "quiet_hours_end":        req.quiet_hours_end,
+        "quiet_hours_allow_ding": req.quiet_hours_allow_ding,
+        "quiet_hours_tz":         None if req.quiet_hours_tz is None
+                                  else _time_zone(req.quiet_hours_tz),
+        "notify_muted_cameras":   None if req.notify_muted_cameras is None
+                                  else sorted({c[:64] for c in req.notify_muted_cameras if c})[:200],
+        "notify_snooze_until":    None if req.notify_snooze_until is None
+                                  else max(0, req.notify_snooze_until),
+        "dashboard_url":          None if req.dashboard_url is None
+                                  else _dashboard_url(req.dashboard_url),
+    }
+    updated.update({key: value for key, value in rules.items() if value is not None})
     save_settings(updated)
     return {"success": True}
+
+
+@app.post("/api/notify/snooze")
+async def snooze_notifications(req: SnoozeRequest):
+    """Silence every alert for a while; 0 minutes ends a snooze."""
+    minutes = max(0, min(7 * 24 * 60, req.minutes))
+    until = int(time.time()) + minutes * 60 if minutes else 0
+    settings = load_settings()
+    settings["notify_snooze_until"] = until
+    save_settings(settings)
+    return {"snooze_until": until}
+
+# ── Event thumbnails (routes) ─────────────────────────────────────────────────
+
+def _read_thumbnail(event_id: str) -> tuple[bytes, str] | None:
+    try:
+        path = thumb_path(event_id)
+        st = path.stat()
+        return path.read_bytes(), f'"{st.st_mtime_ns:x}-{st.st_size:x}"'
+    except OSError:
+        return None
+
+
+async def _thumbnail_response(event_id: str, request: Request) -> Response:
+    if not _EVENT_ID.match(event_id):
+        raise HTTPException(404, "No thumbnail")
+    found = await asyncio.to_thread(_read_thumbnail, event_id)
+    if found is None:
+        raise HTTPException(404, "No thumbnail")
+    data, etag = found
+    # An event's picture never changes once taken.
+    headers = {"ETag": etag, "Cache-Control": "private, max-age=86400"}
+    if _etag_matches(request, etag):
+        return Response(status_code=304, headers=headers)
+    return Response(content=data, media_type="image/jpeg", headers=headers)
+
+
+@app.get("/api/events/{event_id}/thumbnail")
+async def get_event_thumbnail(event_id: str, request: Request):
+    return await _thumbnail_response(event_id, request)
+
+
+@app.get("/public/thumb/{filename}")
+async def public_thumbnail(filename: str, request: Request, sig: str = ""):
+    """The event picture for notification images, which phones fetch without
+    our cookie. Only a URL we handed out (signed per event) works."""
+    event_id = filename.removesuffix(".jpg")
+    if not filename.endswith(".jpg") or not _EVENT_ID.match(event_id):
+        raise HTTPException(404, "No thumbnail")
+    # Checked before looking for the file, so a guess learns nothing.
+    if not sig or not hmac.compare_digest(sig.encode(), thumb_signature(event_id).encode()):
+        raise HTTPException(403, "Invalid signature")
+    return await _thumbnail_response(event_id, request)
+
+# ── Web Push (routes) ─────────────────────────────────────────────────────────
+
+@app.get("/api/push/key")
+async def push_key():
+    _, public = await asyncio.to_thread(vapid_keys)
+    return {"public_key": public}
+
+
+@app.post("/api/push/subscribe")
+async def push_subscribe(req: PushSubscribeRequest):
+    try:
+        sub_id = await asyncio.to_thread(upsert_subscription, req.subscription, req.device_name)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return {"id": sub_id}
+
+
+@app.post("/api/push/unsubscribe")
+async def push_unsubscribe(req: PushUnsubscribeRequest):
+    await asyncio.to_thread(remove_subscription, req.endpoint)
+    return {"success": True}
+
+
+@app.get("/api/push/devices")
+async def push_devices():
+    # Never the keys or the full endpoint: the endpoint is itself a
+    # credential for sending to that device.
+    return [
+        {"id": s["id"], "device_name": s.get("device_name"), "created": s.get("created"),
+         "last_success": s.get("last_success"), "last_error": s.get("last_error"),
+         "endpoint_host": urlsplit(s["endpoint"]).hostname}
+        for s in await asyncio.to_thread(push_subscriptions)
+    ]
+
+
+@app.delete("/api/push/devices/{sub_id}")
+async def push_delete_device(sub_id: str):
+    if not await asyncio.to_thread(remove_subscription, None, sub_id):
+        raise HTTPException(404, "No such device")
+    return {"success": True}
+
+
+@app.post("/api/push/test")
+async def push_test(req: PushTestRequest):
+    if req.endpoint is not None and not any(
+            s["endpoint"] == req.endpoint for s in await asyncio.to_thread(push_subscriptions)):
+        raise HTTPException(404, "This device is not subscribed")
+    payload = push_payload(kind="test", title="Ring Off",
+                           body="Test notification — alerts are working.",
+                           tag="test", url="/", camera_id=None)
+    return await send_push(payload, req.endpoint)
 
 
 def ha_filter_terms() -> list[str]:

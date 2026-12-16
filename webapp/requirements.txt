@@ -8,3 +8,6 @@ aiofiles>=24.0.0
 paho-mqtt>=2.0.0
 pyyaml>=6.0
 bcrypt>=4.0
+pywebpush>=2.0
+# Time zone data for quiet hours; slim images may lack /usr/share/zoneinfo.
+tzdata>=2024.1

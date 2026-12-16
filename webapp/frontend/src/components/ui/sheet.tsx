@@ -43,7 +43,7 @@ const SheetContent = React.forwardRef<
           name for screen readers, which otherwise announced just "button". */}
       <DialogPrimitive.Close
         aria-label="Close"
-        className="absolute right-2 top-[calc(0.375rem+env(safe-area-inset-top))] flex h-11 w-11 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        className="absolute right-2 top-[calc(0.375rem+var(--safe-top))] flex h-11 w-11 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
         <X className="h-5 w-5" />
       </DialogPrimitive.Close>

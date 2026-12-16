@@ -720,7 +720,7 @@ def broadcasts(app, monkeypatch):
     sent = []
     monkeypatch.setattr(app, "broadcast", lambda message: sent.append(message))
     monkeypatch.setattr(app, "schedule", lambda coro: None)
-    monkeypatch.setattr(app, "send_notification", lambda event: None)
+    monkeypatch.setattr(app, "process_event", lambda event: None)
     monkeypatch.setattr(app, "send_device_alert", lambda *a: None)
     return sent
 
@@ -936,12 +936,13 @@ def test_an_unknown_stream_is_a_404_without_a_slot(app, monkeypatch):
 
 
 # ── Notification wording ──────────────────────────────────────────────────────
+# (The full notification behaviour is covered in test_notifications.py.)
 
 @pytest.fixture
 def notifications(app, monkeypatch):
     sent = []
 
-    async def post(url, title, body):
+    async def post(url, title, body, **kwargs):
         sent.append((title, body))
         return True, "HTTP 200"
 
@@ -952,26 +953,26 @@ def notifications(app, monkeypatch):
 
 
 def test_notifications_use_the_cameras_name(app, notifications):
-    asyncio.run(app.send_notification({"kind": "motion", "device_id": "5c475e"}))
-    asyncio.run(app.send_notification(
-        {"kind": "motion", "device_id": "5c475e", "person_detected": True}))
-    asyncio.run(app.send_notification({"kind": "ding", "device_id": "5c475e"}))
+    for event in ({"id": "e1", "kind": "motion", "device_id": "5c475e"},
+                  {"id": "e2", "kind": "motion", "device_id": "5c475e", "person_detected": True},
+                  {"id": "e3", "kind": "ding", "device_id": "5c475e"}):
+        asyncio.run(app.notify_url_event(event))
 
     assert notifications == [
-        ("Motion Detected", "Motion detected at Front Door"),
-        ("Person Detected", "Person detected at Front Door"),
-        ("Doorbell", "Doorbell rang at Front Door"),
+        ("Front Door", "Motion detected"),
+        ("Front Door", "Person at the door"),
+        ("Front Door", "Someone rang the doorbell"),
     ]
 
 
 def test_unnamed_cameras_fall_back_to_their_id(app, notifications):
-    asyncio.run(app.send_notification({"kind": "ding", "device_id": "ffff00"}))
-    assert notifications == [("Doorbell", "Doorbell rang at camera ffff00")]
+    asyncio.run(app.notify_url_event({"id": "e1", "kind": "ding", "device_id": "aaaaffff00"}))
+    assert notifications == [("Camera FFFF00", "Someone rang the doorbell")]
 
 
-def test_device_alerts_use_the_cameras_name(app, notifications, mqtt_handler, monkeypatch):
+def test_device_alerts_are_raised_from_mqtt(app, notifications, mqtt_handler, monkeypatch):
     alerts = []
-    monkeypatch.setattr(app, "send_device_alert", lambda title, body: alerts.append((title, body)))
+    monkeypatch.setattr(app, "send_device_alert", lambda *a: alerts.append(a))
     monkeypatch.setattr(app, "schedule", lambda coro: None)
     monkeypatch.setattr(app, "broadcast", lambda message: None)
 
@@ -980,9 +981,20 @@ def test_device_alerts_use_the_cameras_name(app, notifications, mqtt_handler, mo
     mqtt_handler("ring/loc/chime/c0ffee/status", "offline")
 
     assert alerts == [
-        ("Low Battery", "Battery at 5% on Front Door"),
-        ("Device Offline", "Connection lost to Front Door"),
-        ("Device Offline", "Connection lost to device c0ffee"),
+        ("battery", "5c475e", "camera", 5),
+        ("offline", "5c475e", "camera"),
+        ("offline", "c0ffee", "chime"),
+    ]
+
+
+def test_device_alerts_use_the_cameras_name(app, notifications):
+    asyncio.run(app.send_device_alert("battery", "5c475e", "camera", 18))
+    asyncio.run(app.send_device_alert("offline", "5c475e", "camera"))
+    asyncio.run(app.send_device_alert("offline", "aaaac0ffee", "chime"))
+    assert notifications == [
+        ("Front Door", "Battery at 18%"),
+        ("Front Door", "Camera offline"),
+        ("Chime C0FFEE", "Chime offline"),
     ]
 
 

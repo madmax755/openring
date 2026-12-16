@@ -104,10 +104,28 @@
 }
 
 @layer base {
+  /* Device insets (notch, home indicator, rounded corners), read through
+     variables so a test can simulate them; env() only has values with
+     viewport-fit=cover, which index.html sets. */
+  :root {
+    --safe-top: env(safe-area-inset-top, 0px);
+    --safe-bottom: env(safe-area-inset-bottom, 0px);
+    --safe-left: env(safe-area-inset-left, 0px);
+    --safe-right: env(safe-area-inset-right, 0px);
+  }
   * { border-color: hsl(var(--border)); }
   html {
     -webkit-text-size-adjust: 100%;
     -webkit-tap-highlight-color: transparent;
+    /* No double-tap zoom on controls, hence no 300 ms wait for a second tap. */
+    touch-action: manipulation;
+  }
+  /* Launched from the home screen it should behave like an app: no rubber-band
+     bounce of the whole page, no browser pull-to-refresh tugging at the
+     timeline, no text selection callouts on long-presses of buttons. */
+  @media (display-mode: standalone) {
+    html, body { overscroll-behavior-y: none; }
+    button, nav, header { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
   }
   body {
     background-color: hsl(var(--background));
@@ -139,6 +157,20 @@
   .animate-spin {
     animation-duration: 1s !important;
     animation-iteration-count: infinite !important;
+  }
+}
+
+@layer utilities {
+  /* Page gutters that also clear a landscape notch. */
+  .px-safe {
+    padding-left: max(1rem, var(--safe-left));
+    padding-right: max(1rem, var(--safe-right));
+  }
+  @media (min-width: 640px) {
+    .px-safe {
+      padding-left: max(1.5rem, var(--safe-left));
+      padding-right: max(1.5rem, var(--safe-right));
+    }
   }
 }
 

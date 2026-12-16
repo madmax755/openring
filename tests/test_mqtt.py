@@ -92,12 +92,16 @@ def test_availability_is_tracked(app, mqtt_handler):
     assert app._device_availability["abc123"] == "offline"
 
 
-def test_going_offline_is_reported_once(app, mqtt_handler):
+def test_going_offline_is_reported_once(app, mqtt_handler, monkeypatch):
     alerts = []
-    app.send_device_alert = lambda *a: alerts.append(a)   # schedule() closes it
+    # monkeypatch, not assignment: a plain assignment leaked the stub into
+    # every later test of the run.
+    monkeypatch.setattr(app, "send_device_alert", lambda *a: alerts.append(a))
+    monkeypatch.setattr(app, "schedule", lambda coro: None)
     mqtt_handler("ring/loc1/camera/abc123/status", "offline")
     mqtt_handler("ring/loc1/camera/abc123/status", "offline")
     assert app._device_availability["abc123"] == "offline"
+    assert alerts == [("offline", "abc123", "camera")]
 
 
 def test_coming_back_online_is_tracked(app, mqtt_handler):
@@ -106,17 +110,45 @@ def test_coming_back_online_is_tracked(app, mqtt_handler):
     assert app._device_availability["abc123"] == "online"
 
 
-def test_low_battery_alerts_only_once(app, mqtt_handler):
+def _run_alerts(app, monkeypatch, deliver):
+    """Run what the handler schedules, as the event loop would, one message
+    at a time; returns the alert bodies pushed."""
+    sent = []
+
+    async def push(payload, endpoint=None):
+        sent.append(payload["body"])
+        return {"sent": 1, "failed": 0, "errors": []}
+
+    monkeypatch.setattr(app, "send_push", push)
+    pending = []
+    monkeypatch.setattr(app, "schedule", pending.append)
+
+    def handle(topic, payload):
+        deliver(topic, payload)
+        for coro in pending:
+            if coro.__name__ == "send_device_alert":
+                asyncio.run(coro)
+            else:
+                coro.close()
+        pending.clear()
+    return handle, sent
+
+
+def test_low_battery_alerts_only_once(app, mqtt_handler, monkeypatch):
+    handle, sent = _run_alerts(app, monkeypatch, mqtt_handler)
     for _ in range(3):
-        mqtt_handler("ring/loc1/camera/abc123/info/state",
-                     json.dumps({"batteryLevel": 5}))
+        handle("ring/loc1/camera/abc123/info/state", json.dumps({"batteryLevel": 5}))
     assert app._low_battery_notified == {"abc123"}
+    assert sent == ["Battery at 5%"]
 
 
-def test_low_battery_rearms_after_recovery(app, mqtt_handler):
-    mqtt_handler("ring/loc1/camera/abc/info/state", json.dumps({"batteryLevel": 5}))
-    mqtt_handler("ring/loc1/camera/abc/info/state", json.dumps({"batteryLevel": 90}))
+def test_low_battery_rearms_after_recovery(app, mqtt_handler, monkeypatch):
+    handle, sent = _run_alerts(app, monkeypatch, mqtt_handler)
+    handle("ring/loc1/camera/abc/info/state", json.dumps({"batteryLevel": 5}))
+    handle("ring/loc1/camera/abc/info/state", json.dumps({"batteryLevel": 90}))
     assert app._low_battery_notified == set()
+    handle("ring/loc1/camera/abc/info/state", json.dumps({"batteryLevel": 4}))
+    assert sent == ["Battery at 5%", "Battery at 4%"]
 
 
 def test_malformed_payload_does_not_raise(app, mqtt_handler):

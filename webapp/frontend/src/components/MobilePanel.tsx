@@ -17,10 +17,10 @@ export default function MobilePanel({ title, open, onOpenChange, children }: Pro
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent aria-describedby={undefined}>
-        <div className="flex h-14 shrink-0 items-center border-b px-5 pr-14 pt-[env(safe-area-inset-top)] box-content">
+        <div className="flex h-14 shrink-0 items-center border-b px-5 pr-14 pt-[var(--safe-top)] box-content">
           <SheetTitle className="text-base">{title}</SheetTitle>
         </div>
-        <div className="flex-1 overflow-y-auto pb-[env(safe-area-inset-bottom)]">{children}</div>
+        <div className="flex-1 overflow-y-auto overscroll-contain pb-[var(--safe-bottom)]">{children}</div>
       </SheetContent>
     </Sheet>
   )
