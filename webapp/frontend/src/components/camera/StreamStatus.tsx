@@ -30,20 +30,24 @@ function Elapsed({ since }: { since: number }) {
 export default function StreamStatus({
   phase,
   status,
+  stage: given,
   startedAt,
   snapshotUrl,
   onRetry,
 }: {
   phase: StreamPhase
   status?: RingStreamStatus
+  /** The stage, when it is known otherwise than from ring-mqtt's state. */
+  stage?: 0 | 1 | 2
   startedAt: number
   snapshotUrl?: string | null
   onRetry: () => void
 }) {
   // With a backend that reports no status, fall back on time: a few seconds
   // in, the camera waking up is the only thing left to be waiting for.
-  const stage =
+  const fromStatus =
     status === 'active' ? 2 : status === 'activating' ? 1 : status === undefined && phase === 'waking' ? 1 : 0
+  const stage = given ?? fromStatus
   return (
     <output
       // Opaque, with the last snapshot on it: sixteen seconds pass more easily

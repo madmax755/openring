@@ -7,6 +7,7 @@ import { BatteryIndicator, LastActivity, SnapshotAge, WifiIndicator } from '@/co
 import { useBackToClose } from '@/hooks/useBackToClose'
 import { useModal } from '@/hooks/useModal'
 import { reportAspect, useAspect } from '@/lib/aspect'
+import type { LiveMic } from '@/lib/ringLive'
 import type { EffectCleanup } from '@/lib/utils'
 import { useDocumentVisible } from '@/lib/time'
 import type { Camera, DeviceState, RingEvent, SnapshotInfo, StreamStatus as RingStreamStatus } from '@/types'
@@ -46,6 +47,8 @@ function CameraCard({ camera, deviceState, snapshot, streamStatus, expandRequest
   const startedByExpand = useRef(false)
   // "Live" is only claimed once there is a picture, not during the wait for one.
   const [hasPicture, setHasPicture] = useState(false)
+  // The ring-source live view's connection, which Talk adds the microphone to.
+  const [talkLink, setTalkLink] = useState<LiveMic | null>(null)
   const dialogRef = useRef<HTMLDivElement | null>(null)
   const cardRef = useRef<HTMLElement | null>(null)
   const expandButtonRef = useRef<HTMLButtonElement | null>(null)
@@ -331,6 +334,8 @@ function CameraCard({ camera, deviceState, snapshot, streamStatus, expandRequest
                   status={streamStatus}
                   snapshotUrl={snapshotUrl}
                   onPictureChange={setHasPicture}
+                  ringSource={camera.live_source === 'ring'}
+                  onTalkLink={setTalkLink}
                 />
               ) : (
                 <button
@@ -422,6 +427,7 @@ function CameraCard({ camera, deviceState, snapshot, streamStatus, expandRequest
                   stream={camera.stream}
                   label={camera.name}
                   mediaRoot={dialogRef}
+                  link={talkLink}
                   compact={!expanded}
                 />
               )}

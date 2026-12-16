@@ -22,6 +22,7 @@ from openring import (
     settings_store,
     stream_holds,
     thumbnails,
+    visits,
     ws_hub,
 )
 
@@ -157,19 +158,38 @@ def _handle_stream_status(device_id: str, payload: str) -> None:
 
 
 def _record_event(location_id: str, device_id: str, kind: str) -> None:
-    person = (
+    person = bool(
         event_store.motion_attrs.get(device_id, {}).get("personDetected", False)
         if kind == "motion"
         else False
     )
+    now = datetime.now(UTC)
+    timestamp = now.isoformat()
+    # Motion and the ding of one visit are one event: the same id, picture
+    # and notification tag.
+    visit = visits.merge_target(device_id, now.timestamp())
+    if visit is not None:
+        raised = visits.merge_into(visit, kind, person=person, timestamp=timestamp)
+        event_store.save_events()
+        background.schedule(
+            ws_hub.broadcast(
+                {"type": "event_update", "data": visit, "escalated": raised is not None}
+            )
+        )
+        if raised is not None:
+            background.schedule(alerts.process_event(visit, merged=True))
+        return
     event: dict[str, Any] = {
         "id": str(uuid.uuid4()),
         "device_id": device_id,
         "location_id": location_id,
         "kind": kind,
-        "timestamp": datetime.now(UTC).isoformat(),
+        "timestamp": timestamp,
         "person_detected": person,
         "thumbnail": False,
+        # Every key a merge may set exists from the start (see visits.merge_into).
+        "kinds": [kind],
+        "parts": [{"kind": kind, "timestamp": timestamp, "person_detected": person}],
     }
     event_store.events.insert(0, event)
     del event_store.events[event_store.MAX_EVENTS :]

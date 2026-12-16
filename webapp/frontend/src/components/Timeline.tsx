@@ -1,23 +1,11 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import {
-  Bell,
-  Download,
-  Footprints,
-  Image as ImageIcon,
-  Loader2,
-  PersonStanding,
-  Play,
-  RefreshCw,
-  Trash2,
-  Video,
-  X,
-} from 'lucide-react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Bell, Footprints, Loader2, PersonStanding, RefreshCw, Video } from 'lucide-react'
+import TimelineRow from '@/components/timeline/TimelineRow'
 import { Button } from '@/components/ui/button'
-import { buttonVariants } from '@/components/ui/button-variants'
 import { api, ApiError, errorMessage } from '@/lib/api'
 import { cameraName } from '@/lib/cameras'
-import { formatAbsoluteTime, formatClockTime, formatDayLabel, useDocumentVisible, useNow } from '@/lib/time'
-import { buildTimeline, clipSeconds, countToday, type ActivityKind, type TimelineItem } from '@/lib/timeline'
+import { formatDayLabel, useDocumentVisible, useNow } from '@/lib/time'
+import { buildTimeline, countToday, type ActivityKind, type TimelineItem } from '@/lib/timeline'
 import { useLatest } from '@/hooks/useLatest'
 import { cn, type EffectCleanup } from '@/lib/utils'
 import type { Camera, Clip, RingEvent } from '@/types'
@@ -53,27 +41,6 @@ const KIND_FILTERS: { key: KindFilter; label: string }[] = [
   { key: 'motion', label: 'Motion' },
   { key: 'person', label: 'People' },
 ]
-
-const KIND_META: Record<ActivityKind, { title: string; icon: typeof Bell; tint: string }> = {
-  ding: { title: 'Doorbell rang', icon: Bell, tint: 'bg-primary/10 text-primary' },
-  person: { title: 'Person detected', icon: PersonStanding, tint: 'bg-person/10 text-person' },
-  motion: { title: 'Motion detected', icon: Footprints, tint: 'bg-motion/10 text-motion' },
-}
-
-function formatBytes(bytes: number): string {
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`
-  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
-  return `${(bytes / (1024 * 1024 * 1024)).toFixed(1)} GB`
-}
-
-function formatDuration(seconds: number): string {
-  const m = Math.floor(seconds / 60)
-  return `${m}:${String(seconds % 60).padStart(2, '0')}`
-}
-
-// Encoded per segment: a device id or file name is not guaranteed URL-safe.
-const clipUrl = (clip: Clip) =>
-  `/recordings/files/${encodeURIComponent(clip.device_id)}/${encodeURIComponent(clip.filename)}`
 
 /** Enough to tell whether a re-read of the list brought anything new. */
 function signatureOf(clips: Clip[]): string {
@@ -233,13 +200,15 @@ export default function Timeline({
   const pendingScroll = useRef<string | null>(null)
   useEffect(() => {
     if (!focusEvent) return
-    const key = `e:${focusEvent.id}`
     // A deep link arrives from outside (a notification tap): it resets the
     // filters once, as a click on them would, rather than being derived state.
     // oxlint-disable-next-line react/set-state-in-effect -- see above
     setKindFilter('all')
     setCameraFilter('all')
-    const index = itemsRef.current.findIndex(i => i.key === key)
+    // Any event of a visit opens the visit's row (older ring/motion pairs
+    // are merged on display, under the first one's key).
+    const index = itemsRef.current.findIndex(i => i.eventIds.includes(focusEvent.id))
+    const key = itemsRef.current[index]?.key ?? `e:${focusEvent.id}`
     if (index >= 0) setLimit(l => Math.max(l, Math.ceil((index + 1) / PAGE_SIZE) * PAGE_SIZE))
     setOpenKey(key)
     pendingScroll.current = key
@@ -424,7 +393,7 @@ export default function Timeline({
                     item={item}
                     name={showCameraName ? cameraName(cameras, item.device_id) : null}
                     open={openKey === item.key}
-                    deleting={!!item.clip && deleting === item.clip.path}
+                    deleting={deleting}
                     onToggle={() => setOpenKey(k => (k === item.key ? null : item.key))}
                     onDelete={onDeleteClip}
                   />
@@ -476,168 +445,6 @@ function Stat({
     </div>
   )
 }
-
-const thumbnailUrl = (event: RingEvent) => `/api/events/${encodeURIComponent(event.id)}/thumbnail`
-
-const TimelineRow = memo(function TimelineRow({
-  item,
-  name,
-  open,
-  deleting,
-  onToggle,
-  onDelete,
-}: {
-  item: TimelineItem
-  name: string | null
-  open: boolean
-  deleting: boolean
-  onToggle: () => void
-  onDelete: (clip: Clip) => void
-}) {
-  const meta = KIND_META[item.kind]
-  const Icon = meta.icon
-  const clip = item.clip
-  const seconds = clip ? clipSeconds(clip) : null
-  const [failed, setFailed] = useState(false)
-  const [thumbFailed, setThumbFailed] = useState(false)
-  // The event's own picture, taken once the camera was awake (backend §1).
-  const thumb = item.event?.thumbnail && !thumbFailed ? thumbnailUrl(item.event) : null
-  const openable = !!clip || !!thumb
-  const time = formatClockTime(item.time)
-
-  return (
-    <li
-      data-key={item.key}
-      className="scroll-mt-[calc(6rem+var(--safe-top))] rounded-2xl border bg-card p-3 shadow-card animate-fade-in"
-    >
-      <div className="flex items-center gap-3">
-        {thumb ? (
-          <button
-            type="button"
-            onClick={onToggle}
-            tabIndex={-1}
-            aria-hidden
-            className="relative h-12 w-[4.5rem] shrink-0 overflow-hidden rounded-xl bg-muted"
-          >
-            <img
-              src={thumb}
-              alt=""
-              loading="lazy"
-              decoding="async"
-              onError={() => setThumbFailed(true)}
-              className="h-full w-full object-cover"
-            />
-            <span
-              className={`absolute bottom-1 left-1 flex h-5 w-5 items-center justify-center rounded-md bg-card/90 ${meta.tint.split(' ').find(c => c.startsWith('text-'))}`}
-            >
-              <Icon className="h-3 w-3" />
-            </span>
-          </button>
-        ) : (
-          <span className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${meta.tint}`}>
-            <Icon className="h-[18px] w-[18px]" aria-hidden />
-          </span>
-        )}
-        <div className="min-w-0 flex-1">
-          <p className="truncate text-[15px] font-medium leading-tight">{meta.title}</p>
-          <p className="mt-0.5 truncate text-[13px] text-muted-foreground">
-            <time
-              dateTime={new Date(item.time).toISOString()}
-              title={formatAbsoluteTime(item.time)}
-              className="tabular-nums"
-            >
-              {time}
-            </time>
-            {name && <> · {name}</>}
-            {!item.event && <> · recording</>}
-          </p>
-        </div>
-        {openable && (
-          <Button
-            variant={open ? 'secondary' : 'soft'}
-            className="h-11 shrink-0 rounded-full px-3.5"
-            aria-expanded={open}
-            aria-label={open ? 'Close' : clip ? `Play clip from ${time}` : `Show picture from ${time}`}
-            onClick={() => {
-              setFailed(false)
-              onToggle()
-            }}
-          >
-            {open ? (
-              <X className="h-4 w-4" />
-            ) : clip ? (
-              <Play className="h-3.5 w-3.5 fill-current" />
-            ) : (
-              <ImageIcon className="h-4 w-4" />
-            )}
-            <span className="tabular-nums">
-              {open ? 'Close' : clip ? (seconds !== null ? formatDuration(seconds) : 'Play') : 'View'}
-            </span>
-          </Button>
-        )}
-      </div>
-
-      {open && openable && (
-        <div className="mt-3 animate-fade-in">
-          {!clip ? (
-            <img
-              src={thumb ?? undefined}
-              alt={`${meta.title} at ${time}`}
-              className="max-h-[70vh] w-full rounded-xl bg-black object-contain"
-            />
-          ) : failed ? (
-            <p
-              className="rounded-xl bg-muted px-4 py-6 text-center text-sm text-muted-foreground"
-              role="alert"
-            >
-              This clip cannot be played. If it is brand new it may still be recording — try again in a
-              minute.
-            </p>
-          ) : (
-            // oxlint-disable-next-line jsx-a11y/media-has-caption -- camera recordings have no captions to offer
-            <video
-              src={clipUrl(clip)}
-              poster={thumb ?? undefined}
-              controls
-              autoPlay
-              playsInline
-              onError={() => setFailed(true)}
-              // Any clip shape letterboxes instead of being forced into 16:9 (PR #3).
-              className="max-h-[70vh] w-full rounded-xl bg-black object-contain"
-            />
-          )}
-          {clip && (
-            <div className="mt-2 flex items-center gap-1">
-              <span className="flex-1 truncate pl-1 text-xs text-muted-foreground tabular-nums">
-                {formatAbsoluteTime(item.time)} · {formatBytes(clip.size)}
-              </span>
-              <a
-                href={clipUrl(clip)}
-                download={clip.filename}
-                className={cn(buttonVariants({ variant: 'ghost', size: 'icon' }), 'h-11 w-11 rounded-full')}
-                title="Download"
-                aria-label={`Download ${clip.filename}`}
-              >
-                <Download className="h-4 w-4" />
-              </a>
-              <Button
-                size="icon"
-                variant="ghost"
-                className="h-11 w-11 rounded-full text-destructive hover:bg-destructive/10 hover:text-destructive"
-                title="Delete recording"
-                aria-label={`Delete ${clip.filename}`}
-                disabled={deleting}
-                onClick={() => onDelete(clip)}
-              >
-                {deleting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Trash2 className="h-4 w-4" />}
-              </Button>
-            </div>
-          )}
-        </div>
-      )}
-    </li>
-  )
-})
 
 function TimelineSkeleton() {
   return (

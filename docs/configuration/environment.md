@@ -17,6 +17,7 @@ Where both **webapp** and **recorder** read a name (`TZ`, `STREAM_WAKE_TIMEOUT`,
 | `WEBRTC_PORT` | webapp | `8555` | Host port browsers use for WebRTC (if you remap 8555) |
 | `STREAM_WAKE_TIMEOUT` | webapp, recorder | `60` | Seconds to wait for a camera to start streaming |
 | `STREAM_LINGER_SECONDS` | webapp | `20` | Keep a stream warm after the last viewer leaves (`0` = stop immediately) |
+| `EVENT_MERGE_WINDOW` | webapp, recorder | `60` | Seconds from the start of an event within which further motion or a ring on the same camera joins it: one visit is one event and, where possible, one clip. `0` keeps them separate. Set on **both** services. |
 | `MQTT_HOST` / `MQTT_PORT` | webapp, recorder | `mosquitto` / `1883` | Broker address |
 | `VIDEO_PATH` | webapp, recorder | `/videos` | Recordings directory **inside** the container |
 

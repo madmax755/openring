@@ -75,7 +75,7 @@ The backend is one module per concern; `routes/` holds one `APIRouter` per area 
 |---|---|
 | `config` | Everything read from the environment, once, at start-up |
 | `settings_store`, `storage` | `settings.json`; atomic and deferred file writes |
-| `event_store` | Events, device state and snapshots, in memory and persisted |
+| `event_store`, `visits` | Events, device state and snapshots, in memory and persisted; one event per doorbell visit |
 | `mqtt_bridge` | The MQTT connection to ring-mqtt and what its messages change |
 | `ring_mqtt`, `ring_auth` | ring-mqtt's files and RTSP URLs; signing in to Ring |
 | `go2rtc`, `discovery` | go2rtc's config and API; adding newly found cameras |

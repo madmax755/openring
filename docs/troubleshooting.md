@@ -94,7 +94,7 @@ Token is in **`ring-state.json`**, not `config.json`.
 2. Record-on-motion / ding enabled.  
 3. Disk space — the recorder keeps **512 MB free** on the recordings volume. When space runs low it **deletes the oldest clips** to make room; it only skips a recording (log: `not recording`) when deleting clips would not free enough, e.g. something else filled the disk.  
 4. NAS: **both** webapp and recorder must mount the same `/videos` path.  
-5. One clip per camera at a time — an event during a running clip is skipped.
+5. One clip per camera at a time. A ring during the visit’s first clip is usually covered by that clip (`EVENT_MERGE_WINDOW`); a late event can start a follow-up. Check recorder logs for `no follow-up` vs `already recording`.
 
 ---
 

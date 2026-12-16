@@ -1,22 +1,40 @@
-import type { Clip, RingEvent } from '@/types'
+import { isRecord } from '@/lib/guards'
+import type { Clip, EventPart, RingEvent } from '@/types'
 
 export type ActivityKind = 'ding' | 'motion' | 'person'
 
+/** One row: a visit (one or more events) with its clips, or a clip on its own. */
 export interface TimelineItem {
   key: string
   kind: ActivityKind
   device_id: string
-  /** When it happened (ms): the event, or for a clip on its own, its start. */
+  /** When it happened (ms): the visit's start, or for a clip on its own, its start. */
   time: number
+  /** The visit's event: the one with a picture, if any did. */
   event?: RingEvent
-  clip?: Clip
+  /** Every event id the row stands for, for deep links. */
+  eventIds: string[]
+  /** Seconds from the visit's first motion to the ring; null unless motion came first. */
+  rangAfter: number | null
+  /** Oldest first: the visit's clip and any follow-up clips. */
+  clips: Clip[]
 }
 
-// A clip belongs to an event when it started within this window around it:
+// One visit: motion as the visitor walks up, the ring seconds later. The
+// server merges these into one event (EVENT_MERGE_WINDOW, 60 s from the
+// event's start); history stored before that still has them apart, so the
+// same rule is applied here.
+export const VISIT_WINDOW_MS = 60_000
+
+// A clip belongs to a visit when it started within this window around it:
 // the recorder needs a moment to react, and a battery camera several seconds
 // to wake, so the clip can start up to 90 s late — but never much early.
 const MATCH_BEFORE_MS = 5_000
 const MATCH_AFTER_MS = 90_000
+// A follow-up clip starts as the previous one ends.
+const CHAIN_GAP_MS = 15_000
+
+const RANK: Record<ActivityKind, number> = { motion: 0, person: 1, ding: 2 }
 
 const parse = (iso: string | null | undefined): number => {
   if (!iso) return NaN
@@ -41,57 +59,183 @@ export function eventKind(event: RingEvent): ActivityKind {
   return event.person_detected ? 'person' : 'motion'
 }
 
-/**
- * One list out of two sources: events (from the socket, the last 100) and
- * recordings (from disk, up to the retention period). Each event takes the
- * clip of the same camera whose start is closest to it within the window;
- * pairs are made closest-first, so two events in quick succession do not
- * both claim the same clip. Clips nobody claimed still appear, on their own.
- */
-export function buildTimeline(events: RingEvent[], clips: Clip[]): TimelineItem[] {
-  const clipsByDevice = new Map<string, { clip: Clip; start: number }[]>()
-  for (const clip of clips) {
-    const start = parse(clip.started)
-    if (!Number.isFinite(start)) continue // old-style name: cannot be matched
-    const list = clipsByDevice.get(clip.device_id) ?? []
-    list.push({ clip, start })
-    clipsByDevice.set(clip.device_id, list)
-  }
+interface Part {
+  kind: ActivityKind
+  at: number
+}
 
-  const pairs: { event: RingEvent; clip: Clip; distance: number }[] = []
-  for (const event of events) {
-    const at = parse(event.timestamp)
+/** What happened in an event, and when; events from before `parts` count as one. */
+function partsOf(event: RingEvent): Part[] {
+  const stored: EventPart[] =
+    Array.isArray(event.parts) && event.parts.length > 0
+      ? event.parts
+      : [{ kind: event.kind, timestamp: event.timestamp, person_detected: event.person_detected }]
+  const parts: Part[] = []
+  for (const p of stored) {
+    // The server's JSON: a malformed part is skipped, not trusted.
+    if (!isRecord(p)) continue
+    const at = parse(p.timestamp)
     if (!Number.isFinite(at)) continue
-    for (const { clip, start } of clipsByDevice.get(event.device_id) ?? []) {
-      const delta = start - at
-      if (delta >= -MATCH_BEFORE_MS && delta <= MATCH_AFTER_MS) {
-        pairs.push({ event, clip, distance: Math.abs(delta) })
-      }
-    }
+    parts.push({ kind: p.kind === 'ding' ? 'ding' : p.person_detected ? 'person' : 'motion', at })
   }
-  pairs.sort((a, b) => a.distance - b.distance)
+  return parts
+}
 
-  const clipFor = new Map<string, Clip>() // event id → clip
-  const claimed = new Set<string>() // clip paths
-  for (const { event, clip } of pairs) {
-    if (clipFor.has(event.id) || claimed.has(clip.path)) continue
-    clipFor.set(event.id, clip)
-    claimed.add(clip.path)
-  }
+interface TimedClip {
+  clip: Clip
+  start: number
+}
 
-  const items: TimelineItem[] = []
+interface Visit {
+  device_id: string
+  start: number
+  /** Never empty: a visit begins with its first event. */
+  events: [RingEvent, ...RingEvent[]]
+  parts: Part[]
+  clips: TimedClip[]
+}
+
+/** Events grouped into visits: one camera, within VISIT_WINDOW_MS of the visit's start. */
+function groupVisits(events: RingEvent[]): Visit[] {
   const seen = new Set<string>()
+  const timed: { event: RingEvent; at: number }[] = []
   for (const event of events) {
     if (seen.has(event.id)) continue
     seen.add(event.id)
-    const time = parse(event.timestamp)
-    items.push({
-      key: `e:${event.id}`,
-      kind: eventKind(event),
+    timed.push({ event, at: parse(event.timestamp) })
+  }
+  timed.sort((a, b) => (a.at || 0) - (b.at || 0))
+
+  const visits: Visit[] = []
+  const open = new Map<string, Visit>() // device → its latest visit
+  for (const { event, at } of timed) {
+    const current = open.get(event.device_id)
+    if (Number.isFinite(at) && current && at - current.start <= VISIT_WINDOW_MS) {
+      current.events.push(event)
+      current.parts.push(...partsOf(event))
+      continue
+    }
+    const visit: Visit = {
       device_id: event.device_id,
-      time: Number.isFinite(time) ? time : 0,
+      start: Number.isFinite(at) ? at : NaN,
+      events: [event],
+      parts: partsOf(event),
+      clips: [],
+    }
+    visits.push(visit)
+    if (Number.isFinite(at)) open.set(event.device_id, visit)
+  }
+  for (const visit of visits) visit.parts.sort((a, b) => a.at - b.at)
+  return visits
+}
+
+/** The most important thing that happened in a visit: ring > person > motion. */
+function visitKind(visit: Visit): ActivityKind {
+  let kind: ActivityKind = 'motion'
+  const consider = (k: ActivityKind) => {
+    if (RANK[k] > RANK[kind]) kind = k
+  }
+  for (const part of visit.parts) consider(part.kind)
+  for (const event of visit.events) consider(eventKind(event))
+  return kind
+}
+
+/** The visit of the clip's camera whose moments (start, motion, ring) the clip started closest to. */
+function closestVisit(visits: Visit[], start: number): Visit | null {
+  let best: Visit | null = null
+  let bestDistance = Infinity
+  for (const visit of visits) {
+    const last = visit.parts.at(-1)?.at ?? visit.start
+    if (start < visit.start - MATCH_BEFORE_MS || start > last + MATCH_AFTER_MS) continue
+    let distance = Math.abs(start - visit.start)
+    for (const part of visit.parts) distance = Math.min(distance, Math.abs(start - part.at))
+    if (distance < bestDistance) {
+      best = visit
+      bestDistance = distance
+    }
+  }
+  return best
+}
+
+/** Whether `entry` begins where one of the visit's clips ended. */
+function followsOn(visit: Visit, entry: TimedClip): boolean {
+  return visit.clips.some(c => {
+    const end = parse(c.clip.created)
+    return (
+      Number.isFinite(end) &&
+      entry.start >= c.start &&
+      entry.start >= end - CHAIN_GAP_MS &&
+      entry.start <= end + CHAIN_GAP_MS
+    )
+  })
+}
+
+/** Seconds from the visit's first motion to its first ring; null unless motion came first. */
+function secondsBeforeRing(visit: Visit, kind: ActivityKind): number | null {
+  if (kind !== 'ding') return null
+  const firstRing = visit.parts.find(p => p.kind === 'ding')
+  const firstPart = visit.parts[0]
+  if (!firstRing || !firstPart || firstPart.kind === 'ding') return null
+  return Math.max(1, Math.round((firstRing.at - firstPart.at) / 1000))
+}
+
+/**
+ * One list out of two sources: events (from the socket, the last 100) and
+ * recordings (from disk, up to the retention period). Events of one visit
+ * are one row. Each clip goes to the visit of its camera whose moments
+ * (motion, ring) it started closest to, within the window; a clip that
+ * starts as a visit's clip ends is its follow-up. Clips nobody claimed still
+ * appear, on their own.
+ */
+export function buildTimeline(events: RingEvent[], clips: Clip[]): TimelineItem[] {
+  const visits = groupVisits(events)
+  const visitsByDevice = new Map<string, Visit[]>()
+  for (const visit of visits) {
+    if (!Number.isFinite(visit.start)) continue
+    const list = visitsByDevice.get(visit.device_id) ?? []
+    list.push(visit)
+    visitsByDevice.set(visit.device_id, list)
+  }
+
+  const claimed = new Set<string>() // clip paths
+  const loose: TimedClip[] = []
+  for (const clip of clips) {
+    const start = parse(clip.started)
+    if (!Number.isFinite(start)) continue // old-style name: cannot be matched
+    const best = closestVisit(visitsByDevice.get(clip.device_id) ?? [], start)
+    if (best) {
+      best.clips.push({ clip, start })
+      claimed.add(clip.path)
+    } else {
+      loose.push({ clip, start })
+    }
+  }
+
+  // Follow-ups: a clip that begins where one of a visit's clips ended.
+  loose.sort((a, b) => a.start - b.start)
+  for (const entry of loose) {
+    const visit = visitsByDevice.get(entry.clip.device_id)?.find(v => followsOn(v, entry))
+    if (!visit) continue
+    visit.clips.push(entry)
+    claimed.add(entry.clip.path)
+  }
+
+  const items: TimelineItem[] = []
+  for (const visit of visits) {
+    const kind = visitKind(visit)
+    // The picture: preferably the one taken for the ring.
+    const pictured = visit.events.filter(e => e.thumbnail)
+    const event = pictured.find(e => eventKind(e) === kind) ?? pictured[0] ?? visit.events[0]
+    visit.clips.sort((a, b) => a.start - b.start)
+    items.push({
+      key: `e:${visit.events[0].id}`,
+      kind,
+      device_id: visit.device_id,
+      time: Number.isFinite(visit.start) ? visit.start : 0,
       event,
-      clip: clipFor.get(event.id),
+      eventIds: visit.events.map(e => e.id),
+      rangAfter: secondsBeforeRing(visit, kind),
+      clips: visit.clips.map(c => c.clip),
     })
   }
   for (const clip of clips) {
@@ -101,7 +245,9 @@ export function buildTimeline(events: RingEvent[], clips: Clip[]): TimelineItem[
       kind: clip.kind,
       device_id: clip.device_id,
       time: clipStart(clip) || 0,
-      clip,
+      eventIds: [],
+      rangAfter: null,
+      clips: [clip],
     })
   }
   items.sort((a, b) => b.time - a.time)

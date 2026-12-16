@@ -90,6 +90,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     app.state.mqtt.loop_stop()
     # Lingering streams would otherwise stay up until the process dies.
     stream_holds.close_all_holds()
+    await talk.shutdown()
     # Events and snapshots are written a moment after they arrive; make sure
     # the last ones reach the disk before the container stops.
     await asyncio.to_thread(storage.flush_pending_writes)

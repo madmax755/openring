@@ -17,7 +17,8 @@ async def get_cameras() -> list[dict[str, Any]]:
     # "no cameras" if it was slow or down — made the whole dashboard depend
     # on a service that is only needed for streams someone registered by hand.
     go2rtc.refresh_go2rtc_credentials()
-    streams = dict(go2rtc.go2rtc_all_streams())
+    configured = go2rtc.go2rtc_all_streams()
+    streams = dict(configured)
     # With cameras to show, go2rtc is not waited for at all. Only an empty
     # config is worth a short pause: go2rtc's answer is then the whole list.
     for name, device_id in (await go2rtc.go2rtc_runtime_streams(wait=not streams)).items():
@@ -34,11 +35,13 @@ async def get_cameras() -> list[dict[str, Any]]:
             "device_id": device_id,
             "has_snapshot": device_id in event_store.snapshots if device_id else False,
             "talk": talk.available(device_id),
+            # "ring": live view and talk on one go2rtc Ring session (talk.py).
+            "live_source": talk.live_source(device_id),
         }
-        # By name, which is the order go2rtc's own listing had. Talk streams
-        # exist in go2rtc only while someone talks and are not cameras.
+        # By name, which is the order go2rtc's own listing had. Ring streams
+        # exist in go2rtc only while someone watches or talks and are not cameras.
         for name, device_id in sorted(streams.items())
-        if not talk.is_talk_stream(name)
+        if not talk.is_ring_stream(name, configured)
     ]
 
 

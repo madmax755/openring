@@ -22,7 +22,7 @@ concurrency:
 jobs:
   deploy:
     name: Deploy to CT 112
-    if: github.repository == 'madmax755/ring-off' && github.ref == 'refs/heads/main'
+    if: github.repository == 'madmax755/openring' && github.ref == 'refs/heads/main'
     runs-on: [self-hosted, ring-lxc]
     timeout-minutes: 30
     steps:

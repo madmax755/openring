@@ -86,6 +86,14 @@ def _env_int(name: str, default: int, low: int, high: int) -> int:
         return default
 
 
+# One event per doorbell visit (visits.py): anything on the same camera within
+# this many seconds of an event's start joins it. 60 s is the default clip
+# length, so the visit's first clip covers the same span; long enough for the
+# walk up plus a second press, short enough that the next visitor a few
+# minutes later is a new event. 0 switches merging off.
+EVENT_MERGE_WINDOW = _env_int("EVENT_MERGE_WINDOW", 60, 0, 3600)
+
+
 # The MJPEG fallback transcodes in software. The defaults are sized for a
 # Raspberry Pi Zero 2 W, where full-resolution 15 fps saturated all four cores.
 MJPEG_FPS = _env_int("MJPEG_FPS", 5, 1, 30)

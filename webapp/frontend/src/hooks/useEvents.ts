@@ -95,9 +95,10 @@ export function useEvents(handlers: EventHandlers = {}) {
         setEvents(prev => [event, ...prev.filter(e => e.id !== event.id)].slice(0, MAX_EVENTS))
         handlersRef.current.onEvent?.(event)
       } else if (msg.type === 'event_update') {
-        // The same event, now with more to it (its thumbnail). Replaced in
-        // place; an event this page never saw is not added — it is either
-        // older than the list or arrives with the next history.
+        // The same event, now with more to it: its thumbnail, or a later part
+        // of the visit (the ring after the motion). Replaced in place; an
+        // event this page never saw is not added — it is either older than
+        // the list or arrives with the next history.
         const event = msg.data
         if (!isRingEvent(event)) return
         setEvents(prev => {
@@ -107,6 +108,9 @@ export function useEvents(handlers: EventHandlers = {}) {
           next[index] = { ...prev[index], ...event }
           return next
         })
+        // The visit became more important (motion → ring): as much news as
+        // a new event, so the toast and the clip re-reads follow it.
+        if (msg.escalated === true) handlersRef.current.onEvent?.(event)
       } else if (msg.type === 'device_states') {
         if (isDeviceStates(msg.data)) setDeviceStates(msg.data)
       } else if (msg.type === 'device_state') {

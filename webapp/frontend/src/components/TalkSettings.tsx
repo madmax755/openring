@@ -7,6 +7,11 @@ import { micAvailability, PROBLEM_TEXT } from '@/hooks/useTalk'
 import { api, ApiError, errorMessage } from '@/lib/api'
 import type { TalkStatus } from '@/types'
 
+type LiveSourceSetting = NonNullable<TalkStatus['live_source']>
+
+const isLiveSourceSetting = (value: string): value is LiveSourceSetting =>
+  value === 'auto' || value === 'ring-mqtt'
+
 /**
  * Settings → Two-way talk. Opt-in: talking uses go2rtc's own Ring connection,
  * which needs a second Ring sign-in (with 2FA) separate from ring-mqtt's.
@@ -51,6 +56,20 @@ export default function TalkSettings({ onChanged }: { onChanged?: () => void }) 
       onChanged?.()
     } catch (e) {
       setError(errorMessage(e, 'Could not turn talk off'))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function setLiveSource(value: LiveSourceSetting) {
+    setBusy(true)
+    setError('')
+    try {
+      await api.post('/api/talk/live-source', { value })
+      load()
+      onChanged?.() // the camera list carries each live_source
+    } catch (e) {
+      setError(errorMessage(e, 'Could not change the live view source'))
     } finally {
       setBusy(false)
     }
@@ -108,6 +127,32 @@ export default function TalkSettings({ onChanged }: { onChanged?: () => void }) 
           <p className="px-4 py-3 text-[13px] text-muted-foreground">
             Not on this dashboard: {status.unmatched.join(', ')}
           </p>
+        )}
+
+        {status?.enabled && status.status === 'ok' && (
+          <div className="flex min-h-[56px] items-center justify-between gap-4 px-4 py-2.5">
+            <label htmlFor="live-source" className="min-w-0">
+              <span className="block text-[15px]">Live view source</span>
+              <span className="block text-[13px] text-muted-foreground">
+                {(status.live_source ?? 'auto') === 'auto'
+                  ? 'Video, sound and talk on one Ring connection; ring-mqtt if that fails'
+                  : 'Live view from ring-mqtt; talk opens its own connection'}
+              </span>
+            </label>
+            <select
+              id="live-source"
+              value={status.live_source ?? 'auto'}
+              disabled={busy}
+              onChange={e => {
+                const value = e.target.value
+                if (isLiveSourceSetting(value)) void setLiveSource(value)
+              }}
+              className="h-11 shrink-0 rounded-xl border border-input bg-card px-3 text-base text-foreground sm:text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <option value="auto">Automatic</option>
+              <option value="ring-mqtt">ring-mqtt only</option>
+            </select>
+          </div>
         )}
 
         {insecure && <p className="px-4 py-3 text-[13px] text-warning">{PROBLEM_TEXT[insecure]}</p>}

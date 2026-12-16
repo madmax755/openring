@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type RefObject } from 'react'
 import { Loader2, Mic, MicOff } from 'lucide-react'
 import { PROBLEM_TEXT, useTalk } from '@/hooks/useTalk'
+import type { LiveMic } from '@/lib/ringLive'
 import type { EffectCleanup } from '@/lib/utils'
 
 /**
@@ -16,10 +17,16 @@ export default function TalkButton({
   stream,
   label,
   mediaRoot,
+  link = null,
   compact = false,
 }: {
   stream: string
   label: string
+  /**
+   * The live view's own connection when it plays through go2rtc's Ring
+   * source: the microphone is then added to it, and a press is instant.
+   */
+  link?: LiveMic | null
   /** Contains the live view's <video>, which is muted while transmitting. */
   mediaRoot: RefObject<HTMLElement | null>
   /**
@@ -29,7 +36,7 @@ export default function TalkButton({
    */
   compact?: boolean
 }) {
-  const talk = useTalk(stream)
+  const talk = useTalk(stream, link)
   const holdMode = useHoldMode()
   const pointerActive = useRef(false)
 

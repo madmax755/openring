@@ -233,6 +233,7 @@ def test_foreign_yaml_streams_are_listed_without_go2rtc(app, monkeypatch):
         "device_id": None,
         "has_snapshot": False,
         "talk": False,
+        "live_source": "ring-mqtt",
     }
     assert go2rtc.go2rtc_streams() == {"front": "abc"}, "only Ring cameras have a device id"
 
@@ -1286,8 +1287,9 @@ def test_an_event_is_not_written_on_the_mqtt_thread(app, mqtt_handler, monkeypat
         storage, "atomic_write", lambda path, text: writes.append(path.name) or real(path, text)
     )
 
-    for _ in range(20):
-        mqtt_handler("ring/loc/camera/cam1/motion/state", "ON")
+    # Twenty cameras: twenty motions on one camera are one merged event.
+    for i in range(20):
+        mqtt_handler(f"ring/loc/camera/cam{i}/motion/state", "ON")
 
     assert "events.json" not in writes, "the handler must return without touching the disk"
     storage.flush_pending_writes()

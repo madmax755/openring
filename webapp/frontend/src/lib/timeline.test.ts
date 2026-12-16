@@ -46,15 +46,16 @@ describe('buildTimeline', () => {
       [clip('late.mp4', '2026-01-01T10:00:08Z', '2026-01-01T10:00:40Z')],
     )
     expect(items).toHaveLength(1)
-    expect(items[0]?.clip?.filename).toBe('late.mp4')
+    expect(items[0]?.clips.map(c => c.filename)).toEqual(['late.mp4'])
   })
 
-  it('does not give one clip to two events', () => {
+  it('gives a clip to the visit it started closest to, not to both', () => {
     const items = buildTimeline(
-      [event('e1', '2026-01-01T10:00:00Z'), event('e2', '2026-01-01T10:00:20Z')],
-      [clip('one.mp4', '2026-01-01T10:00:21Z', '2026-01-01T10:00:50Z')],
+      [event('e1', '2026-01-01T10:00:00Z'), event('e2', '2026-01-01T10:01:30Z')],
+      [clip('one.mp4', '2026-01-01T10:01:31Z', '2026-01-01T10:02:00Z')],
     )
-    const withClip = items.filter(i => i.clip)
+    expect(items).toHaveLength(2)
+    const withClip = items.filter(i => i.clips.length > 0)
     expect(withClip).toHaveLength(1)
     expect(withClip[0]?.event?.id).toBe('e2') // the closer one wins
   })
@@ -70,7 +71,11 @@ describe('buildTimeline', () => {
       ],
     )
     expect(items).toHaveLength(2)
-    expect(items.find(i => i.event)?.clip).toBeUndefined()
+    expect(items.find(i => i.event)?.clips).toEqual([])
+    const loose = items.find(i => !i.event)
+    expect(loose?.key).toBe('c:garden/other.mp4')
+    expect(loose?.eventIds).toEqual([])
+    expect(loose?.clips.map(c => c.filename)).toEqual(['other.mp4'])
   })
 
   it('lists newest first and drops duplicate events', () => {
@@ -83,6 +88,174 @@ describe('buildTimeline', () => {
       [],
     )
     expect(items.map(i => i.event?.id)).toEqual(['new', 'old'])
+  })
+})
+
+describe('buildTimeline: visits', () => {
+  it('makes one row of a motion and the ring that followed it', () => {
+    const items = buildTimeline(
+      [event('ring', '2026-01-01T10:00:25Z', { kind: 'ding' }), event('walk', '2026-01-01T10:00:00Z')],
+      [],
+    )
+    expect(items).toHaveLength(1)
+    const visit = items[0]!
+    expect(visit.kind).toBe('ding')
+    expect(visit.key).toBe('e:walk') // the first event's key
+    expect(visit.time).toBe(Date.parse('2026-01-01T10:00:00Z'))
+    expect(visit.eventIds).toEqual(['walk', 'ring'])
+    expect(visit.rangAfter).toBe(25)
+  })
+
+  it('has no "motion first" when the ring came first', () => {
+    const items = buildTimeline(
+      [event('ring', '2026-01-01T10:00:00Z', { kind: 'ding' }), event('after', '2026-01-01T10:00:20Z')],
+      [],
+    )
+    expect(items).toHaveLength(1)
+    expect(items[0]?.kind).toBe('ding')
+    expect(items[0]?.rangAfter).toBeNull()
+  })
+
+  it('measures the window from the start of the visit, not its latest event', () => {
+    const items = buildTimeline(
+      [
+        event('a', '2026-01-01T10:00:00Z'),
+        event('b', '2026-01-01T10:00:40Z'),
+        event('c', '2026-01-01T10:01:10Z'), // 70 s after the visit began
+      ],
+      [],
+    )
+    expect(items.map(i => i.eventIds)).toEqual([['c'], ['a', 'b']])
+  })
+
+  it('keeps cameras apart', () => {
+    const items = buildTimeline(
+      [
+        event('front', '2026-01-01T10:00:00Z'),
+        event('garden', '2026-01-01T10:00:05Z', { device_id: 'garden' }),
+      ],
+      [],
+    )
+    expect(items).toHaveLength(2)
+  })
+
+  it('is labelled by the most important part: ring, then person, then motion', () => {
+    const items = buildTimeline(
+      [event('m', '2026-01-01T10:00:00Z'), event('p', '2026-01-01T10:00:10Z', { person_detected: true })],
+      [],
+    )
+    expect(items).toHaveLength(1)
+    expect(items[0]?.kind).toBe('person')
+    expect(items[0]?.rangAfter).toBeNull()
+  })
+
+  it("reads a merged event's parts", () => {
+    const merged = event('v', '2026-01-01T10:00:00Z', {
+      kind: 'ding',
+      kinds: ['motion', 'ding'],
+      parts: [
+        { kind: 'motion', timestamp: '2026-01-01T10:00:00Z', person_detected: true },
+        { kind: 'ding', timestamp: '2026-01-01T10:00:12Z' },
+      ],
+    })
+    const items = buildTimeline([merged], [])
+    expect(items).toHaveLength(1)
+    expect(items[0]?.kind).toBe('ding')
+    expect(items[0]?.rangAfter).toBe(12)
+    expect(items[0]?.eventIds).toEqual(['v'])
+  })
+
+  it('skips parts without a usable time', () => {
+    const merged = event('v', '2026-01-01T10:00:00Z', {
+      parts: [
+        { kind: 'ding', timestamp: 'not a time' },
+        { kind: 'motion', timestamp: '2026-01-01T10:00:00Z' },
+      ],
+    })
+    const items = buildTimeline([merged], [])
+    expect(items[0]?.kind).toBe('motion')
+  })
+
+  it("shows the picture taken for the visit's kind", () => {
+    const items = buildTimeline(
+      [
+        event('walk', '2026-01-01T10:00:00Z', { thumbnail: true }),
+        event('ring', '2026-01-01T10:00:20Z', { kind: 'ding', thumbnail: true }),
+      ],
+      [],
+    )
+    expect(items[0]?.event?.id).toBe('ring')
+  })
+
+  it('falls back to any event with a picture, then the first', () => {
+    const pictured = buildTimeline(
+      [
+        event('walk', '2026-01-01T10:00:00Z', { thumbnail: true }),
+        event('ring', '2026-01-01T10:00:20Z', { kind: 'ding' }),
+      ],
+      [],
+    )
+    expect(pictured[0]?.event?.id).toBe('walk')
+    const none = buildTimeline(
+      [event('walk', '2026-01-01T10:00:00Z'), event('ring', '2026-01-01T10:00:20Z', { kind: 'ding' })],
+      [],
+    )
+    expect(none[0]?.event?.id).toBe('walk')
+  })
+
+  it('gives a clip to the visit whose moment (motion or ring) it started closest to', () => {
+    const merged = event('a', '2026-01-01T10:00:00Z', {
+      kind: 'ding',
+      parts: [
+        { kind: 'motion', timestamp: '2026-01-01T10:00:00Z' },
+        { kind: 'ding', timestamp: '2026-01-01T10:00:50Z' },
+      ],
+    })
+    const items = buildTimeline(
+      [merged, event('b', '2026-01-01T10:01:10Z')],
+      [
+        clip('ring.mp4', '2026-01-01T10:00:52Z', '2026-01-01T10:01:00Z'), // 2 s after a's ring
+        clip('b.mp4', '2026-01-01T10:01:08Z', '2026-01-01T10:01:30Z'), // 2 s before b
+      ],
+    )
+    const byId = (id: string) => items.find(i => i.event?.id === id)
+    expect(byId('a')?.clips.map(c => c.filename)).toEqual(['ring.mp4'])
+    expect(byId('b')?.clips.map(c => c.filename)).toEqual(['b.mp4'])
+  })
+
+  it("adds a follow-up clip that starts as the visit's clip ends, oldest first", () => {
+    const items = buildTimeline(
+      [event('e1', '2026-01-01T10:00:00Z')],
+      [
+        // Past the 90 s match window, but right where the first clip ended.
+        clip('second.mp4', '2026-01-01T10:02:02Z', '2026-01-01T10:03:00Z'),
+        clip('first.mp4', '2026-01-01T10:00:05Z', '2026-01-01T10:02:00Z'),
+        // Neither: too late for the visit, and not where a clip ended.
+        clip('later.mp4', '2026-01-01T10:10:00Z', '2026-01-01T10:10:30Z'),
+      ],
+    )
+    expect(items).toHaveLength(2)
+    expect(items.find(i => i.event)?.clips.map(c => c.filename)).toEqual(['first.mp4', 'second.mp4'])
+    expect(items.find(i => !i.event)?.clips.map(c => c.filename)).toEqual(['later.mp4'])
+  })
+
+  it('chains follow-ups one after another', () => {
+    const items = buildTimeline(
+      [event('e1', '2026-01-01T10:00:00Z')],
+      [
+        clip('1.mp4', '2026-01-01T10:00:05Z', '2026-01-01T10:02:00Z'),
+        clip('2.mp4', '2026-01-01T10:02:01Z', '2026-01-01T10:04:00Z'),
+        clip('3.mp4', '2026-01-01T10:04:01Z', '2026-01-01T10:05:00Z'),
+      ],
+    )
+    expect(items).toHaveLength(1)
+    expect(items[0]?.clips.map(c => c.filename)).toEqual(['1.mp4', '2.mp4', '3.mp4'])
+  })
+
+  it('keeps events without a usable time as rows of their own', () => {
+    const items = buildTimeline([event('x', 'garbage'), event('y', 'garbage')], [])
+    expect(items).toHaveLength(2)
+    expect(items.every(i => i.time === 0)).toBe(true)
   })
 })
 
@@ -99,5 +272,17 @@ describe('countToday', () => {
       [],
     )
     expect(countToday(items, now)).toEqual({ ding: 1, motion: 2, person: 1 })
+  })
+
+  it('counts a visit once, by its most important part', () => {
+    const now = new Date(2026, 0, 2, 12, 0).getTime()
+    const items = buildTimeline(
+      [
+        event('walk', new Date(2026, 0, 2, 11, 0, 0).toISOString()),
+        event('ring', new Date(2026, 0, 2, 11, 0, 20).toISOString(), { kind: 'ding' }),
+      ],
+      [],
+    )
+    expect(countToday(items, now)).toEqual({ ding: 1, motion: 0, person: 0 })
   })
 })

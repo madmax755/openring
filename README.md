@@ -35,10 +35,11 @@ German translations for older pages live under [`docs/de/`](docs/de/). New Engli
 - **Live streams** — WebRTC, MSE or MJPEG via go2rtc
 - **Snapshot previews** on camera cards before you open a stream
 - **Person detection** badges in the event feed
+- **One event per visit** — motion walking up and the ring seconds later are one event (and usually one clip); `EVENT_MERGE_WINDOW` (default 60 s)
 - **Motion & ding recording** — clips on disk, per-type toggles and retention
 - **Recordings browser** — play and delete clips from the UI
-- **Push notifications** — Web Push, plus optional ntfy / Gotify
-- **Two-way talk** (beta) — microphone over HTTPS (see Settings)
+- **Push notifications** — Web Push, plus optional ntfy / Gotify. A tap opens that camera live (Talk ready); **See event** opens the clip
+- **Two-way talk** (beta) — microphone over HTTPS; **Talk** on the card live view and the large view (see Settings)
 - **Auto-discovery** — cameras from MQTT added to go2rtc automatically
 - **Password protection** — set during setup (skipping needs an explicit confirmation), bcrypt-hashed
 - **Device status** — battery and WiFi where Ring reports them
@@ -147,6 +148,7 @@ Nothing is required for the default compose stack. Override variables under a se
 | `WEBRTC_PORT` | `8555` | Published WebRTC port if remapped on the host |
 | `STREAM_WAKE_TIMEOUT` | `60` | Seconds to wait for a battery camera to wake |
 | `STREAM_LINGER_SECONDS` | `20` | Keep a stream warm after the last viewer leaves (`0` = stop immediately) |
+| `EVENT_MERGE_WINDOW` | `60` | Seconds from the start of an event within which further motion or a ring on the same camera joins it: one doorbell visit is one event and, where possible, one clip. Set on webapp and recorder; `0` keeps them separate |
 | `MQTT_HOST` / `MQTT_PORT` | `mosquitto` / `1883` | Broker for webapp and recorder |
 | `VIDEO_PATH` | `/videos` | Recordings folder inside the containers |
 | `RTSP_HOST` | `ring-mqtt` | How the webapp reaches ring-mqtt RTSP |
@@ -157,6 +159,16 @@ Full list: [`docs/configuration/environment.md`](docs/configuration/environment.
 ### Settings (web UI)
 
 Recording toggles, clip duration/retention, notification URL, Web Push, dashboard password, camera rename/hide — stored in `data/webapp/settings.json`.
+
+### Notifications
+
+Alerts go to every device enabled under **Settings → Notifications** (Web Push) and, optionally, to an ntfy or Gotify URL.
+
+Each alert is titled with the camera name. Tapping it opens that camera live, with the **Talk** button ready if two-way talk is on — after a ring the camera is already awake, so the picture comes up quickly; **See event** opens the event in the timeline with its clip instead. A doorbell alert is sent at once; a picture taken when the camera wakes is added to it a few seconds later (only while the camera is already awake for a recording or a viewer — it is never woken just for a picture). On ntfy the picture is attached as a link when a Dashboard address is set, otherwise uploaded; servers that refuse attachments still get the text.
+
+Rules, all in the same settings section: doorbell, people and other motion separately; a per-camera motion cooldown; muted cameras; quiet hours in your own time zone, optionally letting the doorbell through; and **Snooze** (1 h or until morning), also reachable from the bottom bar.
+
+Two-way talk is turned on per installation under **Settings → Two-way talk**, with one more Ring sign-in for go2rtc's own Ring connection. A **Talk** button then appears on the camera card's live view and in the large view: hold to talk on a phone, click on a computer. The live view of those cameras then also plays through go2rtc's Ring connection, so video, sound and your microphone share one Ring session and Talk starts at once; if that fails, the view falls back to ring-mqtt by itself. **Live view source → ring-mqtt only** in the same section keeps the live view on ring-mqtt (go2rtc 1.10.0 or newer is needed for the Ring-connection live view). See [docs/development/two-way-talk.md](docs/development/two-way-talk.md) for how it works, a test plan and how to turn it off again. Keep go2rtc's port 1984 unpublished: while someone watches or talks, go2rtc's API and error logs can contain the talk sign-in token.
 
 ### Ports
 
