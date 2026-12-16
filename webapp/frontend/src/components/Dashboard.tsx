@@ -339,7 +339,7 @@ export default function Dashboard({ onConnectionRefused }: Props) {
 
       {/* Header */}
       <header className="sticky top-0 z-30 border-b bg-background/80 pt-[var(--safe-top)] backdrop-blur-md">
-        <div className="mx-auto flex h-14 max-w-[1600px] items-center gap-1 px-safe">
+        <div className="relative mx-auto flex h-14 max-w-[1600px] items-center gap-1 px-safe">
           <h1><Wordmark /></h1>
           <span className="flex-1" />
           <HealthIndicator connected={connected} everConnected={everConnected} cameraCount={cameras.length} />
@@ -476,7 +476,7 @@ export default function Dashboard({ onConnectionRefused }: Props) {
       )}
 
       {/* Toasts: above the bottom bar on a phone, bottom-right on a desktop */}
-      <div className="pointer-events-none fixed inset-x-3 bottom-[calc(5rem+var(--safe-bottom))] z-40 flex flex-col items-stretch gap-2
+      <div className="pointer-events-none fixed bottom-[calc(5rem+var(--safe-bottom))] left-[max(0.75rem,var(--safe-left))] right-[max(0.75rem,var(--safe-right))] z-40 flex flex-col items-stretch gap-2
         lg:inset-x-auto lg:bottom-6 lg:right-6 lg:w-[380px]"
         role="status" aria-live="polite">
         {notices.map(notice => (

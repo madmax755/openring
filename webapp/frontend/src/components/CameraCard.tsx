@@ -674,17 +674,20 @@ function CameraCard({ camera, deviceState, snapshot, streamStatus, expandRequest
           className={expanded
             // Full screen on a phone (either orientation); a framed dialog
             // where there is room around it. --avail-h is the height the
-            // picture may use, so a portrait feed never overflows.
+            // picture may use, so a portrait feed never overflows. --ctl-b lifts
+            // the controls on the picture clear of the home indicator where the
+            // picture reaches the bottom of the screen (a phone in landscape).
             ? `relative flex h-full w-full flex-col bg-black text-white focus:outline-none
                [--avail-h:calc(100dvh_-_3.5rem_-_var(--safe-top)_-_var(--safe-bottom))]
                short:[--avail-h:100dvh]
+               short:[--ctl-b:max(0.75rem,var(--safe-bottom))]
                roomy:h-auto roomy:max-w-6xl roomy:overflow-hidden roomy:rounded-2xl roomy:shadow-pop roomy:ring-1 roomy:ring-white/10 roomy:[--avail-h:calc(100dvh_-_9rem)]`
             : undefined}
           onClick={expanded ? e => e.stopPropagation() : undefined}
         >
           {expanded && (
             // Over the picture in landscape on a phone, above it otherwise.
-            <div className="z-10 flex shrink-0 items-center gap-2 px-3 pb-2 pt-[max(0.5rem,var(--safe-top))]
+            <div className="z-10 flex shrink-0 items-center gap-2 pb-2 pl-[max(0.75rem,var(--safe-left))] pr-[max(0.75rem,var(--safe-right))] pt-[max(0.5rem,var(--safe-top))]
               short:absolute short:inset-x-0 short:top-0 short:bg-gradient-to-b short:from-black/70 short:to-transparent
               roomy:pt-2">
               <span className="min-w-0 truncate pl-1 text-[15px] font-semibold">{camera.name}</span>

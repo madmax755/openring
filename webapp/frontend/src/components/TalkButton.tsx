@@ -78,7 +78,7 @@ export default function TalkButton({ stream, label, mediaRoot, compact = false }
 
   return (
     <div className={`pointer-events-none absolute inset-x-0 z-10 flex flex-col items-center gap-2 px-16 ${
-      compact ? 'bottom-3' : 'bottom-6'}`}>
+      compact ? 'bottom-3' : 'bottom-[calc(var(--ctl-b,0.75rem)+0.75rem)]'}`}>
       {/* Always in the tree so screen readers hear changes; hidden when idle in the card. */}
       <p role="status" aria-live="polite"
         className={`max-w-xs rounded-full px-3 py-1 text-center text-xs font-medium ring-1 animate-fade-in ${
