@@ -295,7 +295,7 @@ https://ntfy.sh/your-secret-topic
 https://gotify.yourhost.com/message?token=YOUR_APP_TOKEN
 ```
 
-Each alert is titled with the camera name and opens the right place when tapped — **View live** for that camera, or the event in the timeline with its clip. A doorbell alert is sent at once; a picture taken when the camera wakes is added to it a few seconds later (only while the camera is already awake for a recording or a viewer — it is never woken just for a picture). On ntfy the picture is attached as a link when a Dashboard address is set, otherwise uploaded; servers that refuse attachments still get the text.
+Each alert is titled with the camera name. Tapping it opens that camera live, with the **Talk** button ready if two-way talk is on — after a ring the camera is already awake, so the picture comes up quickly; **See event** opens the event in the timeline with its clip instead. A doorbell alert is sent at once; a picture taken when the camera wakes is added to it a few seconds later (only while the camera is already awake for a recording or a viewer — it is never woken just for a picture). On ntfy the picture is attached as a link when a Dashboard address is set, otherwise uploaded; servers that refuse attachments still get the text.
 
 Rules, all in the same settings section: doorbell, people and other motion separately; a per-camera motion cooldown; muted cameras; quiet hours in your own time zone, optionally letting the doorbell through; and **Snooze** (1 h or until morning), also reachable from the bottom bar.
 

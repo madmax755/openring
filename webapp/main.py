@@ -1211,12 +1211,14 @@ def event_payload(event: dict, image: str | None = None, update: bool = False) -
     kind = event_kind(event)
     device_id = str(event.get("device_id", ""))
     event_id = str(event.get("id", ""))
+    # A tap opens the camera live, with the Talk button: after a ring the point
+    # is to see and answer whoever is there, and the camera is awake already
+    # (the recorder woke it). The event itself is one button away.
     return push_payload(
         kind=kind, title=device_title(device_id), body=ALERT_BODIES[kind],
-        tag=f"event-{event_id}", url=event_link(event_id), camera_id=device_id,
+        tag=f"event-{event_id}", url=live_link(device_id), camera_id=device_id,
         image=image, timestamp=event.get("timestamp"),
-        actions=[{"action": "live", "title": "View live", "url": live_link(device_id)},
-                 {"action": "clip", "title": "Play clip", "url": event_link(event_id)}],
+        actions=[{"action": "event", "title": "See event", "url": event_link(event_id)}],
         # The in-place update adds the picture without buzzing a second time.
         renotify=not update, require_interaction=kind == "ding")
 
@@ -1388,11 +1390,11 @@ async def notify_url_event(event: dict, thumbnail: "asyncio.Future[bool] | None"
         except Exception:
             image = None
 
-    click = absolute_url(event_link(event_id), settings)
+    # Same as Web Push: tapping opens the camera live, the event is a button.
+    click = absolute_url(live_link(device_id), settings)
     actions = None
     if click:
-        actions = [("View live", absolute_url(live_link(device_id), settings)),
-                   ("Open event", click)]
+        actions = [("See event", absolute_url(event_link(event_id), settings))]
     image_url = absolute_url(thumbnail_url(event_id), settings) if image is not None else None
     # Prefer a link ntfy's app can fetch; it needs an address reachable from
     # outside the home network, i.e. the https dashboard URL. Only without

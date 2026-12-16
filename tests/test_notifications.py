@@ -1045,10 +1045,9 @@ def test_a_ding_pushes_at_once_then_updates_with_its_picture(app, fast, push_ser
     alert, update = pushes
     assert alert == {
         "v": 1, "title": "Front Door", "body": "Someone rang the doorbell",
-        "tag": f"event-{event['id']}", "url": f"/#/event/{event['id']}", "image": None,
+        "tag": f"event-{event['id']}", "url": "/#/live/abc", "image": None,
         "kind": "ding", "camera_id": "abc", "timestamp": event["timestamp"],
-        "actions": [{"action": "live", "title": "View live", "url": "/#/live/abc"},
-                    {"action": "clip", "title": "Play clip", "url": f"/#/event/{event['id']}"}],
+        "actions": [{"action": "event", "title": "See event", "url": f"/#/event/{event['id']}"}],
         "renotify": True, "require_interaction": True}
     assert update == {**alert, "image": event["thumbnail_url"], "renotify": False}
     assert update["image"].startswith(f"/public/thumb/{event['id']}.jpg?sig=")
@@ -1134,9 +1133,9 @@ def test_a_ding_goes_to_ntfy_at_once_with_links(app, ntfy):
     assert header(request, "Tags") == "bell"
     assert header(request, "Priority") == "5"
     base = "https://ringoff.tail1234.ts.net"
-    assert header(request, "Click") == f"{base}/#/event/{event['id']}"
-    assert header(request, "Actions") == (f"view, View live, {base}/#/live/abc; "
-                                          f"view, Open event, {base}/#/event/{event['id']}")
+    # A tap opens the camera live (to answer); the event is a button.
+    assert header(request, "Click") == f"{base}/#/live/abc"
+    assert header(request, "Actions") == f"view, See event, {base}/#/event/{event['id']}"
     assert header(request, "Filename") is None
 
 
@@ -1302,7 +1301,7 @@ def test_gotify_gets_a_click_link_and_the_picture(app, gotify, fast, monkeypatch
     assert message["title"] == "Front Door" and message["message"] == "Motion detected"
     extras = message["extras"]["client::notification"]
     base = "https://ringoff.tail1234.ts.net"
-    assert extras["click"] == {"url": f"{base}/#/event/{event['id']}"}
+    assert extras["click"] == {"url": f"{base}/#/live/abc"}
     assert extras["bigImageUrl"] == base + app.thumbnail_url(event["id"])
 
 
