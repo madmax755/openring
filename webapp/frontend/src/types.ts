@@ -6,15 +6,19 @@ export interface Camera {
   has_snapshot?: boolean
   /** Optional: used as the snapshot cache key when the backend provides it. */
   snapshot_version?: number | null
-  /** Two-way talk is set up for this camera (Settings → Two-way talk). */
-  talk?: boolean
   /**
-   * Where the live view comes from: "ring" is go2rtc's own Ring connection,
-   * which carries video, the doorbell's audio and talk on one session (with
-   * ring-mqtt as the automatic fallback); "ring-mqtt" is ring-mqtt's stream.
+   * Whether the live view (go2rtc's Ring connection, which also carries talk)
+   * can start, or what it needs first. An older backend does not send it.
    */
-  live_source?: 'ring' | 'ring-mqtt'
+  live?: LiveState
 }
+
+/**
+ * ready: plays. setup: go2rtc has no Ring sign-in yet. reauth: Ring no longer
+ * accepts it. missing: that sign-in does not see this camera. unsupported: a
+ * go2rtc stream that is not a Ring camera.
+ */
+export type LiveState = 'ready' | 'setup' | 'reauth' | 'missing' | 'unsupported'
 
 export interface TalkStatus {
   enabled: boolean
@@ -24,18 +28,7 @@ export interface TalkStatus {
   error: string | null
   enabled_at: number | null
   token_updated_at: number | null
-  /** Settings → Two-way talk → Live view source. */
-  live_source?: 'auto' | 'ring-mqtt'
 }
-
-/**
- * ring-mqtt's own state of a camera's live stream, relayed over the events
- * socket. `active` also covers streams nobody here is watching: a recording in
- * progress, another viewer, or the backend keeping it warm after the last one left.
- */
-export type StreamStatus = 'inactive' | 'activating' | 'active' | 'failed'
-
-export type StreamStatuses = Record<string, StreamStatus>
 
 /** What the events socket last said about a camera's snapshot. */
 export interface SnapshotInfo {
@@ -132,6 +125,8 @@ export interface Settings {
   /** Unix seconds; alerts suppressed until then. Changed only via /api/notify/snooze. */
   notify_snooze_until?: number
   dashboard_url?: string
+  /** The dashboard starts a live view by itself when it is shown. */
+  live_autostart?: boolean
 }
 
 export interface PushDevice {

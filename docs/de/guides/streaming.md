@@ -1,18 +1,20 @@
 # Live-Streaming
 
-Das Live-Bild liefert **go2rtc**, das die internen RTSP-Streams von ring-mqtt an den Browser weitergibt.
+Das Live-Bild läuft über **go2rtcs eigene Ring-Verbindung**: go2rtc spricht WebRTC mit Ring und mit deinem Browser, Bild und Ton der Klingel kommen also ohne Umwandlung an, und der **Talk**-Knopf hängt dein Mikrofon an dieselbe Verbindung. Die RTSP-Streams von ring-mqtt (über go2rtc) dienen den Aufnahmen und Ereignisbildern, nicht dem Live-Bild.
+
+## Die Ring-Anmeldung des Live-Bilds {#live-sign-in}
+
+go2rtc meldet sich getrennt von ring-mqtt bei Ring an (eigenes Token in `data/webapp/talk-auth.json`; Ring führt es unter Control Center → Authorized Client Devices). Der Einrichtungsassistent erledigt beide Anmeldungen mit derselben E-Mail und demselben Passwort; Ring schickt dabei eventuell einen zweiten Bestätigungscode. Bei einer älteren Installation zeigt jede Kamerakarte **Set up live view**, bis du dich einmal angemeldet hast. **Settings → Live view & talk** zeigt den Stand und bietet **Sign in again**, falls Ring die Anmeldung nicht mehr annimmt. Nötig ist go2rtc **1.10.0** oder neuer (wie mitgeliefert).
 
 ## So startet ein Stream {#how-a-stream-starts}
 
-1. Du öffnest eine Kamerakarte. Sie zeigt zuerst das letzte Vorschaubild.
-2. Startest du den Stream, weckt openring die Kamera und wartet, bis sie wirklich Bild liefert – bis zu [`STREAM_WAKE_TIMEOUT`](/de/configuration/environment#commonly-changed) Sekunden (standardmäßig 60).
-3. Der Player von go2rtc handelt die beste Übertragung aus, die Browser und Netz erlauben: **WebRTC**, dann **MSE**, dann **MJPEG**.
+1. Ist das Dashboard offen und sichtbar, startet ein Live-Bild von selbst: die Kamera, die ein Link oder eine Benachrichtigung nennt, sonst die erste. Nur eine, denn jedes Live-Bild weckt eine Akku-Klingel; die anderen starten per **Watch live**. Abschalten unter **Settings → Live view & talk → Start live view automatically**.
+2. Die Karte zeigt das letzte Vorschaubild mit den Schritten *Contacting Ring…*, *Camera waking up…* und *Connecting video…*. Nach einer Minute ohne Bild erscheint *The camera did not respond* mit **Try again**.
+3. Bild und Ton kommen per WebRTC. Browser starten den Ton stumm; der Lautsprecher-Knopf schaltet ihn ein.
 
-WebRTC-Video geht direkt vom Browser zu go2rtc auf Port **8555** (TCP und UDP). Signalisierung und Player-Skript laufen über die Webapp auf Port 8080. Siehe [Ports & Sicherheit](/de/configuration/ports).
+WebRTC-Video geht direkt vom Browser zu go2rtc auf Port **8555** (TCP und UDP). Die Signalisierung läuft über die Webapp auf Port 8080 (`/ws/ring`). Siehe [Ports & Sicherheit](/de/configuration/ports). Ohne erreichbaren Port 8555 gibt es kein Live-Bild; einen Ausweg ohne WebRTC gibt es nicht mehr.
 
-::: tip MJPEG als Ausweg
-Jede Kamerakarte hat einen **MJPEG**-Knopf. MJPEG wird von der Webapp mit ffmpeg umgewandelt und braucht nur Port 8080 – es funktioniert also auch, wenn WebRTC nicht durchkommt. Dafür kostet es mehr Rechenleistung und hat keinen Ton.
-:::
+Ein Hintergrund-Tab beendet das Live-Bild nach 30 Sekunden und startet es beim Zurückkommen neu; Akku-Kameras fragen nach 5 Minuten **Still watching?**. Die Ring-Sitzung einer Kamera bleibt nach dem letzten Zuschauer noch `STREAM_LINGER_SECONDS` (20 s) bestehen.
 
 ## Automatische Erkennung {#auto-discovery}
 
@@ -22,9 +24,9 @@ Umbenennen oder ausblenden geht unter **Settings → Cameras**, ganz ohne Dateie
 
 ## Akku-Kameras {#battery-cameras}
 
-Akku-Klingeln schlafen, um Strom zu sparen, und brauchen teils 20 Sekunden oder mehr bis zum ersten Bild. openring wartet auf die Kamera, bevor es den Stream an go2rtc übergibt; im Log der Webapp steht dann `Camera <id> awake after …s`.
+Akku-Klingeln schlafen, um Strom zu sparen, und brauchen teils 20 Sekunden oder mehr bis zum ersten Bild; das Live-Bild zeigt solange *Camera waking up…*. Für Aufnahmen weckt der Recorder die Kamera über ring-mqtt und wartet bis zu `STREAM_WAKE_TIMEOUT` Sekunden (standardmäßig 60).
 
-Braucht eine Kamera regelmäßig länger als eine Minute, erhöhe den Wert für **Webapp und Recorder**:
+Braucht eine Kamera regelmäßig länger als eine Minute, erhöhe den Wert für den **Recorder** (die Webapp nutzt ihn für Ereignisbilder):
 
 ```yaml
 # docker-compose.override.yml

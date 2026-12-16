@@ -14,12 +14,12 @@ Or **Settings → Run setup again** → **Checks**.
 
 ## No live stream / black screen {#no-live-stream-black-screen}
 
-1. **go2rtc ↔ ring-mqtt RTSP** — `docker compose logs go2rtc | grep -i 'error\|rtsp'`  
-2. **`config/go2rtc.yaml` URLs** match livestream credentials in `data/ring-mqtt/config.json` (or no auth). openring rewrites these automatically.  
-3. **Port 8555** reachable from the phone: **TCP and UDP**, at an address the browser can use.  
-4. **`WEBRTC_CANDIDATE_HOST`** — if you use Tailscale MagicDNS, a public hostname, or a reverse proxy on another machine, set this to the Docker host’s Tailscale/LAN IP(s). Setup preflight warns when the browser host cannot be resolved inside the container. See [Exposing → WebRTC](/guide/exposing#webrtc-candidate-host).  
-5. **Try MJPEG** on the camera card. If MJPEG works but WebRTC does not, it is ICE / 8555, not Ring auth.  
-6. **Battery cameras** — raise `STREAM_WAKE_TIMEOUT` (default 60s) on webapp **and** recorder.  
+1. **“Set up live view” on the card** — go2rtc has no Ring sign-in of its own yet (installs from before it was part of setup). Click it and sign in; **Sign in again** means Ring no longer accepts it. **Settings → Live view & talk** shows the state.
+2. **The live view’s log** — `docker compose logs webapp | grep -i 'ring live view\|live view:'` and `docker compose logs go2rtc`. go2rtc **1.10.0** or newer is needed.
+3. **Port 8555** reachable from the phone: **TCP and UDP**, at an address the browser can use. There is no fallback without WebRTC.
+4. **`WEBRTC_CANDIDATE_HOST`** — if you use Tailscale MagicDNS, a public hostname, or a reverse proxy on another machine, set this to the Docker host’s Tailscale/LAN IP(s). Setup preflight warns when the browser host cannot be resolved inside the container. See [Exposing → WebRTC](/guide/exposing#webrtc-candidate-host).
+5. **Firefox** needs its OpenH264 plugin for Ring’s H.264 video (go2rtc then reports “codecs not matched”).
+6. **Battery cameras** can take 20–30 s (*Camera waking up…*); after a minute without a picture the card offers **Try again**.
 7. go2rtc logs should show **both** WebRTC listeners (TCP and UDP on 8555).
 
 ---

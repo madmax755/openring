@@ -1,17 +1,15 @@
 """
 Live view and two-way talk through go2rtc's native Ring source.
 
-When talk is set up for a camera, its live view no longer goes through
-ring-mqtt. The webapp registers a go2rtc stream
-`<stream>_ring: ring:?camera_id=…&device_id=…&refresh_token=…` while someone
-watches, and the browser opens one WebRTC connection to it carrying the
-doorbell's video and audio. The first Talk press adds the browser's microphone
-to that same connection by WebRTC renegotiation (go2rtc ≥ 1.10.0,
+This is the dashboard's only live-view path. The webapp registers a go2rtc
+stream `<stream>_ring: ring:?camera_id=…&device_id=…&refresh_token=…` while
+someone watches, and the browser opens one WebRTC connection to it carrying
+the doorbell's video and audio. The first Talk press adds the browser's
+microphone to that same connection by WebRTC renegotiation (go2rtc ≥ 1.10.0,
 internal/webrtc/webrtc.go renegotiate()), so video, the doorbell's audio and
-the microphone share ONE Ring session and talking starts without a second
-connection. If that live view fails, the browser falls back to ring-mqtt's
-stream (/ws/video) and talk to its older mode: a separate, microphone-only
-connection to the same `<stream>_ring` stream (/ws/talk).
+the microphone share ONE Ring session. ring-mqtt is not involved in the live
+view; it still delivers events, snapshots and device status, and its stream
+is what the recorder and the event thumbnails use.
 
 Why the webapp owns the Ring token (see docs/development/two-way-talk.md):
 go2rtc v1.10.0 refreshes the Ring token it is given and keeps the rotated one
@@ -34,6 +32,9 @@ while their access token is valid. So this module:
 
 Nothing here logs or returns a token; `redact()` is applied to every message
 that originates from go2rtc or Ring before it is printed or sent anywhere.
+
+The module, its routes (/api/talk/…) and talk-auth.json keep the name "talk"
+from when this sign-in was only used for talking.
 """
 
 from __future__ import annotations
@@ -50,7 +51,6 @@ from urllib.parse import parse_qs, quote, urlencode, urlsplit
 
 import websockets as ws_lib
 from fastapi import APIRouter, HTTPException, WebSocket
-from pydantic import BaseModel
 
 router = APIRouter()
 
@@ -58,10 +58,6 @@ router = APIRouter()
 RING_SUFFIX = "_ring"
 # Older webapps named it `_talk`; such a stream may still be in a running go2rtc.
 _RUNTIME_SUFFIXES = (RING_SUFFIX, "_talk")
-# Hard upper bound for one microphone-only talk connection (/ws/talk), enforced
-# on the server as well as in the browser: a forgotten session keeps a Ring
-# live session (and a battery doorbell's radio) up.
-TALK_MAX_SECONDS = float(os.getenv("TALK_MAX_SECONDS", "300"))
 # How long a key (a token go2rtc has a fresh client for) is used before it is
 # rolled over. go2rtc reuses its cached client until Ring's access token is
 # 60 s from expiry; Ring's access tokens last an hour.
@@ -70,11 +66,14 @@ RING_KEY_FRESH_SECONDS = float(os.getenv("RING_KEY_FRESH_SECONDS", "1800"))
 RING_KEY_CHECK_SECONDS = 60.0
 # go2rtc's own RTSP server (default port 8554, internal to the Docker network).
 # A DESCRIBE-only session on it keeps a Ring stream's producer running through
-# the linger period after the last viewer, like RtspHold does on ring-mqtt.
+# the linger period after the last viewer.
 GO2RTC_RTSP_URL = os.getenv("GO2RTC_RTSP_URL", "")
-
-LIVE_SOURCE_SETTING = "live_view_source"
-LIVE_SOURCES = ("auto", "ring-mqtt")
+# Sent to the browser with errors that a sign-in fixes, so the camera card can
+# offer one instead of a "Try again" that would fail the same way.
+SETUP_NEEDED = "setup"
+# Sent with an error that a new attempt fixes by itself (go2rtc no longer had
+# the Ring client for the key; the next registration rolls over).
+RETRY = "retry"
 
 
 def _main():
@@ -154,29 +153,19 @@ def hardware_id() -> str:
     return load_state().get("hardware_id") or str(uuid.uuid4())
 
 
-def enabled() -> bool:
-    state = load_state()
-    return bool(state.get("token")) and state.get("status") == "ok"
-
-
-def available(device_id: str | None) -> bool:
-    """Whether this ring-mqtt camera can be talked to."""
+def live_state(device_id: str | None) -> str:
+    """What this camera's live view needs, for the dashboard's camera card:
+    "ready"; "setup" (go2rtc has no Ring sign-in yet); "reauth" (Ring no
+    longer accepts it); "missing" (go2rtc's sign-in does not see this camera);
+    "unsupported" (a go2rtc stream that is not a Ring camera)."""
     if not device_id:
-        return False
+        return "unsupported"
     state = load_state()
-    return (bool(state.get("token")) and state.get("status") == "ok"
-            and device_id in (state.get("cameras") or {}))
-
-
-def live_source_setting() -> str:
-    value = _main().load_settings().get(LIVE_SOURCE_SETTING)
-    return value if value in LIVE_SOURCES else "auto"
-
-
-def live_source(device_id: str | None) -> str:
-    """Where this camera's live view comes from: "ring" (go2rtc's Ring source,
-    one session for video, audio and talk) or "ring-mqtt"."""
-    return "ring" if available(device_id) and live_source_setting() == "auto" else "ring-mqtt"
+    if not state.get("token"):
+        return "setup"
+    if state.get("status") != "ok":
+        return "reauth"
+    return "ready" if device_id in (state.get("cameras") or {}) else "missing"
 
 
 def is_ring_stream(name: str, configured: set[str] | dict | None = None) -> bool:
@@ -194,21 +183,29 @@ def talk_source(device_id: str, camera_id: int, token: str) -> str:
                                  "refresh_token": token})
 
 
+def _dashboard_devices() -> set[str]:
+    m = _main()
+    return set(m.go2rtc_streams().values()) | set(m.device_states)
+
+
 def public_status() -> dict:
-    """Talk status for the settings sheet — never the token."""
+    """Status of the live view's Ring sign-in for the settings sheet — never
+    the token. `cameras` are the ones on this dashboard; `unmatched` are Ring
+    cameras go2rtc sees that the dashboard does not show."""
     state = load_state()
     names = (_main().load_settings().get("camera_names") or {})
     cameras = state.get("cameras") or {}
+    known = _dashboard_devices()
     return {
         "enabled":          bool(state.get("token")),
         "status":           state.get("status") or ("ok" if state.get("token") else "off"),
         "cameras":          [{"device_id": d, "name": names.get(d) or c.get("name") or d}
-                             for d, c in sorted(cameras.items())],
-        "unmatched":        state.get("unmatched") or [],
+                             for d, c in sorted(cameras.items()) if d in known],
+        "unmatched":        [c.get("name") or d for d, c in sorted(cameras.items())
+                             if d not in known],
         "error":            state.get("error"),
         "enabled_at":       state.get("enabled_at"),
         "token_updated_at": state.get("token_updated_at"),
-        "live_source":      live_source_setting(),
         "secure_hint":      "Talking needs the dashboard to be opened over HTTPS.",
     }
 
@@ -278,32 +275,6 @@ async def discover(token: str) -> tuple[str, list[dict]]:
     return current, cameras
 
 
-_version_checked: tuple[float, bool] | None = None
-
-
-async def go2rtc_renegotiates() -> bool:
-    """Whether the running go2rtc accepts a second offer on a WebRTC
-    connection as renegotiation (1.10.0, "Add WebRTC renegotiation for two-way
-    audio"). An older one answers it with a new connection of its own, which
-    would break the live view the moment Talk is pressed. An answer that does
-    not say is given the benefit of the doubt: the browser also checks that the
-    renegotiation answer belongs to its connection."""
-    global _version_checked
-    now = time.monotonic()
-    if _version_checked is not None and now - _version_checked[0] < 300:
-        return _version_checked[1]
-    ok = True
-    try:
-        status, text = await _go2rtc("GET", "/api", {})
-        found = re.match(r"v?(\d+)\.(\d+)\.(\d+)", str(json.loads(text).get("version") or ""))
-        if status < 300 and found:
-            ok = tuple(int(n) for n in found.groups()) >= (1, 10, 0)
-    except Exception:
-        pass
-    _version_checked = (now, ok)
-    return ok
-
-
 async def _register(name: str, src: str) -> bool:
     # PATCH, not PUT: PUT also tries to write the stream (and its token) into
     # go2rtc.yaml (internal/streams/api.go PatchConfig). PATCH stays in memory.
@@ -323,49 +294,43 @@ async def _unregister(name: str) -> None:
         pass
 
 
-def _match_cameras(found: list[dict]) -> tuple[dict, list[str]]:
-    """Ring cameras (as go2rtc sees them) → ring-mqtt device ids.
+def _cameras(found: list[dict]) -> dict:
+    """Every Ring camera go2rtc's sign-in sees, by Ring's `device_id`.
 
-    ring-mqtt names cameras by Ring's `device_id` (the MAC-like id in its MQTT
-    topics), and go2rtc's source URLs carry the same field, so this is a plain
-    lookup. Cameras unknown to this dashboard are reported, not dropped
-    silently.
+    ring-mqtt names cameras by the same `device_id` (the MAC-like id in its
+    MQTT topics), so the dashboard looks its cameras up here. All of them are
+    kept, not only those the dashboard knows right now: during setup this
+    sign-in happens before ring-mqtt has announced a single camera.
     """
-    m = _main()
-    known = set(m.go2rtc_streams().values()) | set(m.device_states)
-    matched, unmatched = {}, []
-    for cam in found:
-        if cam["device_id"] in known:
-            matched[cam["device_id"]] = {"camera_id": cam["camera_id"], "name": cam["name"]}
-        else:
-            unmatched.append(cam["name"] or cam["device_id"])
-    return matched, unmatched
+    return {cam["device_id"]: {"camera_id": cam["camera_id"], "name": cam["name"]}
+            for cam in found if cam["device_id"]}
 
 
 async def enable(refresh_token: str, hw_id: str) -> dict:
-    """Finish the talk sign-in: hand the fresh token to go2rtc once, so it is
-    proven to work there, and store what go2rtc rotated it to."""
+    """Finish the sign-in for go2rtc: hand the fresh token to go2rtc once, so
+    it is proven to work there, and store what go2rtc rotated it to."""
     token = encode_token(refresh_token, hw_id)
     try:
         current, found = await discover(token)
     except TalkError as e:
-        print(f"Talk: enabling failed: {e}")
+        print(f"Live view: Ring sign-in for go2rtc failed: {e}")
         raise HTTPException(502, str(e))
-    matched, unmatched = _match_cameras(found)
     now = time.time()
     state = load_state()
     state.update({
         "version": 1, "hardware_id": hw_id, "token": current, "status": "ok",
-        "error": None, "cameras": matched, "unmatched": unmatched,
-        "enabled_at": now, "token_updated_at": now,
+        "error": None, "cameras": _cameras(found), "enabled_at": now,
+        "token_updated_at": now,
     })
+    state.pop("unmatched", None)        # older files; now computed when asked for
     save_state(state)
     # go2rtc now has a fresh client cached under the token it was just given:
     # the first live views can use it without another refresh.
     _set_key(token)
-    print(f"Talk enabled for {len(matched)} camera(s)"
-          + (f"; {len(unmatched)} Ring camera(s) not on this dashboard" if unmatched else ""))
-    return {"success": True, "cameras": len(matched), "unmatched": unmatched}
+    status = public_status()
+    print(f"Live view: go2rtc signed in to Ring, {len(found)} camera(s)")
+    return {"success": True, "cameras": len(status["cameras"]),
+            "unmatched": status["unmatched"]}
 
 
 def _mark(status: str, error: str | None) -> None:
@@ -414,27 +379,26 @@ async def fresh_key() -> str:
         state = load_state()
         stored = state.get("token")
         if not stored or state.get("status") != "ok":
-            raise TalkError("Talk is not enabled. Enable it in Settings → Two-way talk.")
+            raise TalkError("The live view is not set up: go2rtc has no Ring sign-in yet.")
         try:
             current, found = await discover(stored)
         except TalkError as e:
-            print(f"Talk: could not refresh the Ring sign-in through go2rtc: {e}")
+            print(f"Live view: could not refresh the Ring sign-in through go2rtc: {e}")
             if e.auth_failed:
-                _mark("reauth", "Ring no longer accepts the talk sign-in. Enable talk again.")
+                _mark("reauth", "Ring no longer accepts go2rtc's sign-in. Sign in again.")
             raise
         state = load_state()
         if current != stored:
             state["token"] = current
             state["token_updated_at"] = time.time()
-        # The camera list may have changed since talk was enabled.
+        # The camera list may have changed since the sign-in.
         if found:
-            matched, unmatched = _match_cameras(found)
-            if matched:
-                state["cameras"], state["unmatched"] = matched, unmatched
+            state["cameras"] = _cameras(found)
+            state.pop("unmatched", None)
         state["status"], state["error"] = "ok", None
         save_state(state)
         _set_key(stored)
-        print("Talk: Ring sign-in refreshed through go2rtc; stored the rotated token")
+        print("Live view: Ring sign-in refreshed through go2rtc; stored the rotated token")
         return stored
 
 # ── Ring streams: registration, sharing, linger ───────────────────────────────
@@ -446,47 +410,96 @@ def _go2rtc_rtsp_base() -> str:
     return f"rtsp://{host}:8554"
 
 
-_hold_class = None
-
-
-def _make_hold(name: str):
+class RtspKeepAlive:
     """A DESCRIBE-only RTSP session on go2rtc's own RTSP server for stream
     `name`. go2rtc's RTSP server adds a consumer on DESCRIBE
     (internal/rtsp/rtsp.go tcpHandler) and drops its packets until PLAY
     (pkg/rtsp/consumer.go packetWriter), so this keeps the Ring session running
-    at no cost while nobody watches, exactly as RtspHold does on ring-mqtt."""
-    global _hold_class
-    if _hold_class is None:
-        m = _main()
+    at no cost while nobody watches. OPTIONS every few seconds answers the
+    server's 5 s idle deadline. Opened only once the Ring session is up, so
+    go2rtc answers at once; never retried, since each retry would be another
+    Ring dial."""
 
-        class GoHold(m.RtspHold):
-            def __init__(self, stream: str):
-                super().__init__(stream)
-                self.url = f"{_go2rtc_rtsp_base()}/{quote(stream, safe='')}"
+    KEEPALIVE_INTERVAL = 2.0
 
-            async def open(self) -> bool:
-                parts = urlsplit(self.url)
-                host, port = parts.hostname or "go2rtc", parts.port or 8554
-                # Only opened once the Ring session is up, so go2rtc answers at
-                # once; no retries, which would each be another Ring dial.
-                reader, problem, _ = await self._describe(
-                    host, port, self.url, "", time.monotonic() + 10)
-                if reader is None:
-                    self.close()
-                    print(f"Ring stream {self.device_id}: no keep-alive through go2rtc's "
-                          f"RTSP server ({problem}); it ends with its last viewer")
-                    return False
-                self._tasks = [asyncio.create_task(self._drain(reader)),
-                               asyncio.create_task(self._keepalive(self.url, ""))]
-                return True
+    def __init__(self, name: str):
+        self.name = name
+        self.url = f"{_go2rtc_rtsp_base()}/{quote(name, safe='')}"
+        self._writer: asyncio.StreamWriter | None = None
+        self._tasks: list[asyncio.Task] = []
 
-        _hold_class = GoHold
-    return _hold_class(name)
+    def _request(self, method: str, cseq: int) -> bytes:
+        extra = "Accept: application/sdp\r\n" if method == "DESCRIBE" else ""
+        return (f"{method} {self.url} RTSP/1.0\r\nCSeq: {cseq}\r\n"
+                f"User-Agent: {_main().USER_AGENT}\r\n{extra}\r\n").encode()
+
+    async def open(self) -> bool:
+        parts = urlsplit(self.url)
+        problem = ""
+        try:
+            reader, self._writer = await asyncio.wait_for(
+                asyncio.open_connection(parts.hostname or "go2rtc", parts.port or 8554), 5)
+            self._writer.write(self._request("DESCRIBE", 1))
+            await self._writer.drain()
+            status = await asyncio.wait_for(reader.readline(), 10)
+            if not status.startswith(b"RTSP/1.0 200"):
+                problem = status.decode(errors="replace").strip() or "closed without an answer"
+        except Exception as e:
+            problem = f"{e.__class__.__name__}"
+        if problem:
+            self.close()
+            print(f"Ring stream {self.name}: no keep-alive through go2rtc's RTSP server "
+                  f"({problem}); it ends with its last viewer")
+            return False
+        self._tasks = [asyncio.create_task(self._drain(reader)),
+                       asyncio.create_task(self._keepalive())]
+        return True
+
+    async def _drain(self, reader: asyncio.StreamReader) -> None:
+        # The SDP body and OPTIONS replies are of no interest; reading them
+        # keeps the server from blocking on a full socket.
+        try:
+            while await reader.read(65536):
+                pass
+        except Exception:
+            pass
+
+    async def _keepalive(self) -> None:
+        cseq = 2
+        try:
+            while self._writer is not None:
+                await asyncio.sleep(self.KEEPALIVE_INTERVAL)
+                self._writer.write(self._request("OPTIONS", cseq))
+                await self._writer.drain()
+                cseq += 1
+        except Exception:
+            pass
+
+    @property
+    def is_open(self) -> bool:
+        return (self._writer is not None and bool(self._tasks)
+                and not any(t.done() for t in self._tasks))
+
+    def close(self) -> None:
+        for task in self._tasks:
+            task.cancel()
+        self._tasks = []
+        if self._writer is not None:
+            try:
+                self._writer.close()
+            except Exception:
+                pass
+            self._writer = None
+
+
+def _make_hold(name: str) -> RtspKeepAlive:
+    """A seam for the tests."""
+    return RtspKeepAlive(name)
 
 
 class RingStream:
-    """One camera's `<stream>_ring` in go2rtc, shared by every live view and
-    talk connection on that camera. go2rtc gives a stream one producer for all
+    """One camera's `<stream>_ring` in go2rtc, shared by every live view of
+    that camera. go2rtc gives a stream one producer for all
     its consumers (internal/streams/add_consumer.go), so two tabs on the same
     camera share one Ring session."""
 
@@ -557,9 +570,8 @@ class _Sessions:
         entry.viewers -= 1
         if entry.viewers > 0 or self.streams.get(entry.name) is not entry:
             return
-        # The same grace period as ring-mqtt's streams (SharedHold): the hold
-        # keeps the Ring session up, so reopening the view, reloading the page
-        # or a second tab within it starts at once. A stream whose session
+        # A grace period: the hold keeps the Ring session up, so reopening the
+        # view, reloading the page or a second tab within it starts at once. A stream whose session
         # never came up is kept registered just as long; that costs nothing.
         linger = _main().STREAM_LINGER_SECONDS
         if linger <= 0:
@@ -605,9 +617,9 @@ class _Sessions:
                 for entry in list(self.streams.values()):
                     await self.ensure_registered(entry)
             except TalkError as e:
-                print(f"Talk: could not roll the Ring sign-in over: {e}")
+                print(f"Live view: could not roll the Ring sign-in over: {e}")
             except Exception as e:
-                print(f"Talk: key roll-over failed: {redact(e)}")
+                print(f"Live view: key roll-over failed: {redact(e)}")
 
     async def close_all(self) -> None:
         for entry in list(self.streams.values()):
@@ -642,55 +654,41 @@ async def talk_status():
 
 @router.delete("/api/talk")
 async def talk_disable():
-    """Forget the talk sign-in. Ring still lists the device until it is
-    removed in the Ring app (Control Center → Authorized Client Devices)."""
+    """Forget go2rtc's Ring sign-in; the live view then needs a new one. Ring
+    still lists the device until it is removed in the Ring app (Control
+    Center → Authorized Client Devices)."""
     await sessions().close_all()
     _set_key(None)
     try:
         auth_file().unlink()
     except FileNotFoundError:
         pass
-    print("Talk disabled")
+    print("Live view: go2rtc's Ring sign-in removed")
     return {"success": True}
 
 
-class LiveSourceRequest(BaseModel):
-    value: str
-
-
-@router.post("/api/talk/live-source")
-async def set_live_source(req: LiveSourceRequest):
-    """Settings → Two-way talk → Live view source: "auto" plays the live view
-    through go2rtc's Ring source where talk is set up (falling back to
-    ring-mqtt when that fails); "ring-mqtt" always uses ring-mqtt."""
-    if req.value not in LIVE_SOURCES:
-        raise HTTPException(422, f"live view source must be one of {', '.join(LIVE_SOURCES)}")
-    m = _main()
-    settings = m.load_settings()
-    settings[LIVE_SOURCE_SETTING] = req.value
-    m.save_settings(settings)
-    return {"success": True, "live_source": req.value}
-
-
-async def _send_error(websocket: WebSocket, text: str) -> None:
+def _error_value(text: str) -> str:
     try:
-        await websocket.send_text(json.dumps({"type": "error", "value": text}))
+        return str(json.loads(text).get("value") or text)
+    except Exception:
+        return text
+
+
+async def _send_error(websocket: WebSocket, text: str, code: str | None = None) -> None:
+    message = {"type": "error", "value": text}
+    if code:
+        message["code"] = code
+    try:
+        await websocket.send_text(json.dumps(message))
     except Exception:
         pass
 
 
-def _camera_for(src: str) -> tuple[str, dict] | None:
-    """The talk-enabled camera behind live stream `src`, if any."""
-    device_id = _main().go2rtc_streams().get(src)
-    camera = (load_state().get("cameras") or {}).get(device_id or "")
-    if not camera or not available(device_id):
-        return None
-    return device_id, camera
-
-
-async def _ring_session(websocket: WebSocket, src: str, kind: str,
-                        max_seconds: float | None) -> None:
-    """WebRTC signalling between the browser and `<src>_ring` in go2rtc.
+@router.websocket("/ws/ring")
+async def ring_live_proxy(websocket: WebSocket, src: str):
+    """The live view: WebRTC signalling between the browser and `<src>_ring`
+    in go2rtc. Video and the doorbell's audio, and — once the user presses
+    Talk — the microphone, on one connection.
 
     Registers the stream (shared with any other viewer of the camera), relays
     the browser's offers — including later ones on the same connection, which
@@ -699,14 +697,43 @@ async def _ring_session(websocket: WebSocket, src: str, kind: str,
     kept through the linger period after the last viewer leaves.
     """
     m = _main()
+    if not m.request_is_authorized(websocket.cookies):
+        await websocket.close(code=1008)
+        return
+    await websocket.accept()
+    try:
+        await _live_session(websocket, src)
+    finally:
+        try:
+            await websocket.close()
+        except Exception:
+            pass
+
+
+async def _live_session(websocket: WebSocket, src: str) -> None:
+    m = _main()
     host_header = (websocket.headers.get("x-forwarded-host", "").split(",")[0]
                    or websocket.headers.get("host", ""))
-    found = _camera_for(src)
-    if found is None:
-        await _send_error(websocket, "Talk is not enabled for this camera. "
-                                     "Enable it in Settings → Two-way talk.")
+    device_id = m.go2rtc_streams().get(src)
+    state = live_state(device_id)
+    if state == "missing":
+        # A camera added to the Ring account after the sign-in: rolling the
+        # key over asks go2rtc for the camera list again.
+        invalidate_key()
+        try:
+            await fresh_key()
+        except TalkError:
+            pass
+        state = live_state(device_id)
+    if state != "ready":
+        await _send_error(websocket, {
+            "unsupported": "This stream is not a Ring camera.",
+            "setup": "The live view is not set up yet: go2rtc needs its own Ring sign-in.",
+            "reauth": "Ring no longer accepts go2rtc's sign-in. Sign in again.",
+            "missing": "go2rtc's Ring sign-in does not include this camera. Sign in again.",
+        }[state], None if state == "unsupported" else SETUP_NEEDED)
         return
-    device_id, camera = found
+    camera = load_state()["cameras"][device_id]
 
     # The browser's offer arrives at once, but go2rtc may only be asked once
     # the stream is registered. Reading continuously also notices a viewer
@@ -739,11 +766,12 @@ async def _ring_session(websocket: WebSocket, src: str, kind: str,
         try:
             registering.result()
         except TalkError as e:
-            await _send_error(websocket, str(e))
+            await _send_error(websocket, str(e),
+                              SETUP_NEEDED if live_state(device_id) != "ready" else None)
             return
         # Tells the browser's waiting screen that Ring is being asked now.
         await websocket.send_text(json.dumps({"type": "ringoff/stage", "value": "dialing"}))
-        print(f"Ring {kind} on {src} started")
+        print(f"Ring live view on {src} started")
 
         upstream_url = f"{m.GO2RTC_WS}/api/ws?src={quote(entry.name, safe='')}"
         async with ws_lib.connect(upstream_url) as upstream:
@@ -761,6 +789,17 @@ async def _ring_session(websocket: WebSocket, src: str, kind: str,
                         if isinstance(message, bytes):
                             continue
                         text = redact(message, entry.key)
+                        if ('"type":"error"' in message.replace(" ", "")
+                                and _AUTH_FAILURE.search(message)):
+                            # Not proof that the stored token is dead (it was
+                            # never given to a dial): go2rtc lost or refused its
+                            # cached client — after a go2rtc restart, typically.
+                            # The next viewer rolls over, which says for sure;
+                            # "retry" lets this one be that viewer at once.
+                            print(f"Ring live view on {src}: go2rtc reported {text[:300]}")
+                            invalidate_key()
+                            await _send_error(websocket, _error_value(text), RETRY)
+                            continue
                         await websocket.send_text(text)
                         if '"webrtc/answer"' in message:
                             # Ring's session is up (go2rtc answers only after
@@ -773,78 +812,28 @@ async def _ring_session(websocket: WebSocket, src: str, kind: str,
                                 await websocket.send_text(json.dumps(
                                     {"type": "webrtc/candidate", "value": candidate}))
                         elif '"type":"error"' in message.replace(" ", ""):
-                            print(f"Ring {kind} on {src}: go2rtc reported {text[:300]}")
-                            if _AUTH_FAILURE.search(message):
-                                # Not proof that the stored token is dead (it was
-                                # never given to a dial): go2rtc lost or refused its
-                                # cached client. The next viewer rolls over, which
-                                # says for sure.
-                                invalidate_key()
+                            print(f"Ring live view on {src}: go2rtc reported {text[:300]}")
                 except Exception:
                     pass
 
+            # Whichever side ends first ends the session: once WebRTC is up
+            # go2rtc sends nothing more over this socket unless the browser
+            # renegotiates, so waiting for both would keep the go2rtc consumer
+            # (and the Ring session) open after the viewer left.
             tasks = [asyncio.create_task(to_upstream()), asyncio.create_task(to_client())]
-            done, _ = await asyncio.wait(tasks, timeout=max_seconds,
-                                         return_when=asyncio.FIRST_COMPLETED)
-            if not done:
-                await _send_error(websocket, "Talk session reached its time limit.")
+            await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
             for task in tasks:
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
     except Exception as e:
-        print(f"Ring {kind} proxy error ({src}): {redact(e)}")
+        print(f"Ring live view proxy error ({src}): {redact(e)}")
         await _send_error(websocket, "Could not reach go2rtc.")
     finally:
         reader_task.cancel()
         s.leave(entry)
-        print(f"Ring {kind} on {src} ended after {time.monotonic() - started:.0f}s")
+        print(f"Ring live view on {src} ended after {time.monotonic() - started:.0f}s")
         # Without a linger the stream is removed right away; finish that while
         # this connection's task still runs.
         removal = s.removing.get(entry.name)
         if removal is not None:
             await asyncio.wait({removal}, timeout=5)
-
-
-@router.websocket("/ws/ring")
-async def ring_live_proxy(websocket: WebSocket, src: str):
-    """Live view through go2rtc's Ring source: video, the doorbell's audio and,
-    once the user presses Talk, the microphone on one connection. `src` is the
-    camera's live stream name; any error before the picture makes the browser
-    fall back to /ws/video (ring-mqtt)."""
-    if not _main().request_is_authorized(websocket.cookies):
-        await websocket.close(code=1008)
-        return
-    await websocket.accept()
-    try:
-        found = _camera_for(src)
-        if found is not None and live_source(found[0]) != "ring":
-            await _send_error(websocket, "The live view is set to use ring-mqtt only.")
-            return
-        if found is not None and not await go2rtc_renegotiates():
-            await _send_error(websocket, "The live view through go2rtc's Ring source needs "
-                                         "go2rtc 1.10.0 or newer.")
-            return
-        await _ring_session(websocket, src, "live view", None)
-    finally:
-        try:
-            await websocket.close()
-        except Exception:
-            pass
-
-
-@router.websocket("/ws/talk")
-async def talk_proxy(websocket: WebSocket, src: str):
-    """Talk while the live view plays from ring-mqtt (the fallback): a
-    microphone-only connection to the same `<src>_ring` stream, so with a
-    ring-source live view of the camera open elsewhere it joins that session."""
-    if not _main().request_is_authorized(websocket.cookies):
-        await websocket.close(code=1008)
-        return
-    await websocket.accept()
-    try:
-        await _ring_session(websocket, src, "talk", TALK_MAX_SECONDS)
-    finally:
-        try:
-            await websocket.close()
-        except Exception:
-            pass

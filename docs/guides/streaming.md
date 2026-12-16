@@ -1,30 +1,36 @@
 # Live streaming
 
-Live streams are served by **go2rtc**, which re-streams ring-mqtt's internal RTSP feeds to the browser.
+The live view plays through **go2rtc's own Ring connection**: go2rtc talks WebRTC to Ring and to your browser, so the doorbell's video and sound reach the browser without being transcoded, and the **Talk** button adds your microphone to the same connection. ring-mqtt's RTSP streams (re-streamed by go2rtc) are used for recordings and event pictures, not for the live view.
+
+## The live view's Ring sign-in
+
+go2rtc signs in to Ring separately from ring-mqtt (its own token in `data/webapp/talk-auth.json`, listed by Ring under Control Center → Authorized Client Devices). The setup wizard does both sign-ins with the same email and password; Ring may send a second verification code for go2rtc's. On an install set up before this, each camera card shows **Set up live view** until you sign in once. **Settings → Live view & talk** shows the sign-in's state and offers **Sign in again** if Ring stops accepting it. go2rtc **1.10.0** or newer is needed (the bundled version).
 
 ## How a stream starts
 
-1. You open a camera card. It first shows the latest snapshot.
-2. When you start the stream, openring wakes the camera and waits until it actually sends video — up to [`STREAM_WAKE_TIMEOUT`](/configuration/environment#commonly-changed) seconds (60 by default).
-3. go2rtc's player negotiates the best transport the browser and network allow: **WebRTC**, then **MSE**, then **MJPEG**.
+1. When the dashboard is open and visible, one live view starts by itself: the camera a link or notification named, otherwise the first one. Only one, because every live view wakes a battery doorbell; the others start with their **Watch live** button. Turn this off under **Settings → Live view & talk → Start live view automatically**.
+2. The card shows the latest snapshot with the stages *Contacting Ring…*, *Camera waking up…* (Ring is waking the camera) and *Connecting video…*. A minute without a picture ends in *The camera did not respond* and **Try again**.
+3. Video and sound arrive over WebRTC. Browsers start the sound muted; the speaker button turns it on.
 
-WebRTC media goes straight from the browser to go2rtc on port **8555** (TCP and UDP). Signalling and the player script go through the webapp on port 8080. See [Ports & security](/configuration/ports).
+WebRTC media goes straight from the browser to go2rtc on port **8555** (TCP and UDP). Signalling goes through the webapp on port 8080 (`/ws/ring`). See [Ports & security](/configuration/ports). There is no fallback that works without WebRTC: if 8555 is not reachable, the live view does not play.
 
-::: tip MJPEG fallback
-Every camera card has an **MJPEG** button. MJPEG is transcoded by the webapp with ffmpeg and only needs port 8080, so it works even when WebRTC can't get through — at the cost of more CPU and no audio.
-:::
+A camera's Ring session is shared by everyone watching it and kept up for [`STREAM_LINGER_SECONDS`](/configuration/environment#commonly-changed) (20 s) after the last viewer leaves, so Stop then Play, closing the large view or a reload are instant.
+
+## Battery safeguards
+
+- A tab in the background stops the live view after 30 seconds (not in Picture-in-Picture). Coming back starts it again if the dashboard starts live views by itself.
+- Battery cameras ask **Still watching?** after 5 minutes and stop a minute later unless you answer.
+- **Stop** ends it; it stays stopped while the tab stays open in front of you.
 
 ## Auto-discovery
 
-You normally don't configure anything. openring watches MQTT for cameras and adds each one to `config/go2rtc.yaml` automatically. Start the stack, sign in, and the cameras appear within a few seconds.
+You normally don't configure anything. openring watches MQTT for cameras and adds each one to `config/go2rtc.yaml` automatically (for the recorder and the event pictures). Start the stack, sign in, and the cameras appear within a few seconds.
 
 To rename or hide a camera, use **Settings → Cameras** — no file editing needed.
 
 ## Battery cameras
 
-Battery doorbells sleep to save power and can take 20 seconds or more to send the first frame. openring waits for the camera before handing the stream to go2rtc, and the webapp log shows `Camera <id> awake after …s`.
-
-If a camera regularly needs longer than a minute, raise the timeout for **both** the webapp and the recorder:
+Battery doorbells sleep to save power and can take 20 seconds or more to send the first frame; the live view shows *Camera waking up…* meanwhile. For recordings the recorder wakes the camera through ring-mqtt and waits up to [`STREAM_WAKE_TIMEOUT`](/configuration/environment#commonly-changed) seconds (60 by default). If a camera regularly needs longer than a minute, raise it for the recorder (the webapp uses it for event pictures):
 
 ```yaml
 # docker-compose.override.yml
@@ -52,7 +58,7 @@ Port 8555 must be reachable from the browser directly; it is not proxied over HT
 
 ## Manual go2rtc entries
 
-Editing `config/go2rtc.yaml` by hand is only for unusual setups, such as streams that point at other hardware. openring leaves entries it did not create alone.
+Editing `config/go2rtc.yaml` by hand is only for unusual setups. openring leaves entries it did not create alone. A stream that is not a Ring camera is listed on the dashboard but has no live view (the live view needs go2rtc's Ring source).
 
 ### Finding device IDs
 

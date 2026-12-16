@@ -10,15 +10,14 @@ import { SnoozeBanner, SnoozeButton } from '@/components/SnoozeControl'
 import { ThemeToggle } from '@/components/ThemeToggle'
 import Timeline from '@/components/Timeline'
 import { useEvents } from '@/hooks/useEvents'
-import { preloadVideoRtc } from '@/hooks/useVideoRtc'
 import { api, errorMessage } from '@/lib/api'
 import { takeBoot } from '@/lib/boot'
 import { findCamera, mergeCameras } from '@/lib/cameras'
-import { useMediaQuery } from '@/lib/time'
+import { useDocumentVisible, useMediaQuery } from '@/lib/time'
 import { clearRoute, parseRoute, type Route } from '@/lib/route'
 import { loadSnooze, useSnooze } from '@/lib/snooze'
 import { cn } from '@/lib/utils'
-import type { Camera, RingEvent, SnapshotInfo } from '@/types'
+import type { Camera, RingEvent, Settings as AppSettings, SnapshotInfo } from '@/types'
 
 // Most visits never open these, so they are not part of the first download.
 // The import functions are kept so the chunks can be warmed up ahead of a tap.
@@ -26,6 +25,7 @@ const importSettings = () => import('@/components/SettingsSheet')
 const importMobilePanel = () => import('@/components/MobilePanel')
 const SettingsSheet = lazy(importSettings)
 const MobilePanel = lazy(importMobilePanel)
+const LiveSetupSheet = lazy(() => import('@/components/LiveSetupSheet'))
 
 type AsideTab = 'activity' | 'ha'
 
@@ -92,6 +92,17 @@ export default function Dashboard({ onConnectionRefused }: Props) {
   // Phones get one long page; wider screens a side column. Rendered for one
   // or the other, never both, so the timeline fetches once.
   const isDesktop = useMediaQuery('(min-width: 1024px)')
+  const visible = useDocumentVisible()
+  // Settings → Start live view automatically; null until known, so a live
+  // view the user turned off is never started "just in case".
+  const [autoStartEnabled, setAutoStartEnabled] = useState<boolean | null>(null)
+  // "Start this camera's live view", whenever the dashboard is (again) shown.
+  const [autoStart, setAutoStart] = useState<{ cameraId: string; token: number } | null>(null)
+  // The camera the user last asked for by a link or a notification: it is the
+  // one started again when they come back, not the first one.
+  const preferredLive = useRef<string | null>(null)
+  const [liveSetupOpen, setLiveSetupOpen] = useState(false)
+  const [liveSetupUsed, setLiveSetupUsed] = useState(false)
 
   const toastTimers = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map())
   const camerasRef = useRef(cameras)
@@ -153,7 +164,7 @@ export default function Dashboard({ onConnectionRefused }: Props) {
     })
   }, [])
 
-  const { events, deviceStates, streamStatuses, connected, historyLoaded } = useEvents({
+  const { events, deviceStates, connected, historyLoaded } = useEvents({
     onEvent: (ev) => {
       setLastEventAt(Date.now())
       // Only the event is stored; the camera name is looked up when rendering.
@@ -191,20 +202,44 @@ export default function Dashboard({ onConnectionRefused }: Props) {
     }
   }, [])
 
-  // Once the dashboard is up and idle, fetch what the next tap will need:
-  // the go2rtc player (otherwise requested only on "start stream", in front of
-  // an already slow start) and, on phones, the sheet behind the bottom bar.
-  const hasCameras = cameras.length > 0
+  // Once the dashboard is up and idle, fetch what the next tap will need: on
+  // phones, the sheet behind the bottom bar.
   useEffect(() => {
     if (!camsLoaded) return
     return whenIdle(() => {
-      if (hasCameras) preloadVideoRtc()
       if (!isDesktop) void importMobilePanel().catch(() => {})
       // Whether alerts are snoozed — shown on the bell. After the first
       // paint: nothing on screen waits for it.
       void loadSnooze()
     })
-  }, [camsLoaded, hasCameras, isDesktop])
+  }, [camsLoaded, isDesktop])
+
+  // Whether to start a live view by itself. Asked for by index.html already;
+  // a failure falls back on the default (on).
+  useEffect(() => {
+    let cancelled = false
+    takeBoot('settings', () => api.get<AppSettings>('/api/settings'))
+      .then(s => { if (!cancelled) setAutoStartEnabled(s?.live_autostart ?? true) })
+      .catch(() => { if (!cancelled) setAutoStartEnabled(true) })
+    return () => { cancelled = true }
+  }, [])
+
+  // Auto-start: whenever the dashboard is visible — opened, or shown again
+  // after the tab was in the background (where the card stops its live view
+  // after 30 s) — start ONE live view: the camera a link or notification
+  // named, otherwise the first that can play. Each live view is a Ring session
+  // that wakes a battery doorbell and keeps it awake, so several cameras are
+  // never started at once; the others start with a tap. A deep link waiting
+  // for the camera list goes first: it opens its own camera large.
+  const readyIds = cameras.filter(c => (c.live ?? 'ready') === 'ready').map(c => c.id).join('\n')
+  const linkPending = route?.type === 'live'
+  useEffect(() => {
+    if (!autoStartEnabled || !visible || !camsLoaded || linkPending) return
+    const ids = readyIds ? readyIds.split('\n') : []
+    const id = preferredLive.current && ids.includes(preferredLive.current)
+      ? preferredLive.current : ids[0]
+    if (id) setAutoStart({ cameraId: id, token: Date.now() })
+  }, [autoStartEnabled, visible, camsLoaded, linkPending, readyIds])
 
   const showNotice = useCallback((text: string) => {
     const id = Date.now() + Math.random()
@@ -230,8 +265,9 @@ export default function Dashboard({ onConnectionRefused }: Props) {
       clearRoute(); setRoute(null)
       const camera = findCamera(cameras, route.id)
       // Opening the live view starts the stream — that is what the tap on
-      // "View live" asked for. Nothing starts without such a tap.
+      // "View live" asked for.
       if (camera) {
+        preferredLive.current = camera.id
         // A notification tapped while a sheet was open: the live view goes on
         // top, not underneath it (the sheets are later in the page).
         setSettingsOpen(false)
@@ -318,15 +354,24 @@ export default function Dashboard({ onConnectionRefused }: Props) {
     </section>
   )
 
+  const openLiveSetup = useCallback(() => {
+    setLiveSetupUsed(true)
+    setLiveSetupOpen(true)
+  }, [])
+  const reloadCameras = useCallback(() => { void loadCameras() }, [loadCameras])
+
   const cards = cameras.map(cam => (
     <CameraCard
       key={cam.id}
       camera={cam}
       deviceState={cam.device_id ? deviceStates[cam.device_id] : undefined}
       snapshot={cam.device_id ? snapshots[cam.device_id] : undefined}
-      streamStatus={cam.device_id ? streamStatuses[cam.device_id] : undefined}
       expandRequest={expandRequest?.cameraId === cam.id ? expandRequest.token : 0}
+      autoStart={autoStart?.cameraId === cam.id ? autoStart.token : 0}
+      autoStartEnabled={!!autoStartEnabled}
       lastEvent={cam.device_id ? lastEventByDevice[cam.device_id] : undefined}
+      onSetUpLive={openLiveSetup}
+      onLiveFailed={reloadCameras}
     />
   ))
 
@@ -492,11 +537,10 @@ export default function Dashboard({ onConnectionRefused }: Props) {
           const tint = event.kind === 'ding' ? 'bg-primary/10 text-primary'
             : isPerson ? 'bg-person/10 text-person' : 'bg-motion/10 text-motion'
           const Icon = event.kind === 'ding' ? Bell : isPerson ? PersonStanding : Footprints
-          // Someone is at the door: one tap to the large live view. The stream
-          // is usually already running for the recording, so it starts fast.
-          // Only ever on a tap — nothing here wakes a camera by itself.
+          // Someone is at the door: one tap to the large live view.
           const watch = event.kind === 'ding' && camera
             ? () => {
+                preferredLive.current = camera.id
                 setExpandRequest({ cameraId: camera.id, token: Date.now() })
                 setHaSheetOpen(false)
                 setSettingsOpen(false)
@@ -540,8 +584,18 @@ export default function Dashboard({ onConnectionRefused }: Props) {
             open={settingsOpen}
             onOpenChange={setSettingsOpen}
             onCamerasChanged={loadCameras}
+            onSaved={saved => {
+              if (saved.live_autostart !== undefined) setAutoStartEnabled(saved.live_autostart)
+            }}
             cameras={cameras}
           />
+        </Suspense>
+      )}
+
+      {liveSetupUsed && (
+        <Suspense fallback={null}>
+          <LiveSetupSheet open={liveSetupOpen} onOpenChange={setLiveSetupOpen}
+            onDone={reloadCameras} />
         </Suspense>
       )}
     </div>

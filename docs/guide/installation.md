@@ -68,7 +68,7 @@ The wizard runs once (or again from **Settings → Run setup again**).
 | Step | What happens |
 |---|---|
 | **Checks** | Health of MQTT, ring-mqtt, go2rtc, and data folders. Fix anything red before continuing. |
-| **Ring** | Email + password. If Ring asks for 2FA, enter the code. |
+| **Ring** | Email + password, used for two sign-ins: ring-mqtt, then go2rtc for the live view. If Ring asks for 2FA, enter the code; it may send a second one for go2rtc. |
 | **Devices** | Cameras and chimes appear as ring-mqtt announces them (can take a short while). |
 | **Cameras** | Rename (“Front Door”) and hide ones you don’t want on the dashboard. |
 | **Alerts** | Optional recording + notifications; send a test. |
@@ -80,6 +80,7 @@ The wizard runs once (or again from **Settings → Run setup again**).
 2. If Ring requires 2FA, the UI asks for a code (`POST /api/auth/ring/verify`). The pending login lives in **memory for five minutes**, not on disk.
 3. On success, openring writes a refresh token to **`data/ring-mqtt/ring-state.json`** (field `ring_token`).
 4. `config/ring-mqtt-init.sh` notices the token and restarts ring-mqtt so it loads it. You normally only do this once.
+5. The same email and password then sign go2rtc in (`target: "both"`); Ring may send a second code. go2rtc's token goes to **`data/webapp/talk-auth.json`**. If this part fails or is skipped, setup carries on and each camera card offers **Set up live view** later.
 
 ::: warning Token file
 The token is in **`ring-state.json`**, not `config.json`. Back that file up with the rest of `data/` — see [Updating & backups](/guide/updating).

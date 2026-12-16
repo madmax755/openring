@@ -1,7 +1,7 @@
 # Umgebungsvariablen
 
 ::: tip English reference is complete
-Die englische Seite [Environment variables](/configuration/environment) listet zusätzlich VAPID-/Push-Dateien, `STREAM_LINGER_SECONDS`, MJPEG-Limits und WebRTC-Kandidaten — bitte dort nachschlagen, bis diese DE-Seite nachgezogen ist.
+Die englische Seite [Environment variables](/configuration/environment) listet zusätzlich VAPID-/Push-Dateien, `STREAM_LINGER_SECONDS`, die Variablen des Live-Bilds und WebRTC-Kandidaten — bitte dort nachschlagen, bis diese DE-Seite nachgezogen ist.
 :::
 
 **Keine davon ist Pflicht.** `docker-compose.yml` setzt bereits alles, was die Dienste brauchen, und es gibt keine `.env`-Datei. Diese Seite listet alle Variablen, die **Webapp** und **Recorder** lesen – damit du weißt, was du ändern musst, wenn dein Aufbau vom Standard abweicht.
@@ -38,7 +38,7 @@ Die Spalte **Dienst** zeigt, welcher Container eine Variable liest. Wo es beide 
 | `TZ` | webapp, recorder | `UTC` | Zeitzone für Clip-Dateinamen und Logs. Passend zur Oberfläche setzen, z. B. `Europe/Berlin`. |
 | `WEBRTC_CANDIDATE_HOST` | webapp | Host, den der Browser benutzt hat | Adresse, über die Browser Port 8555 für WebRTC erreichen. Nur hinter einem Reverse Proxy auf einem anderen Rechner nötig – dann die IP des Docker-Hosts eintragen. |
 | `WEBRTC_PORT` | webapp | `8555` | Freigegebener WebRTC-Port, falls du 8555 auf dem Host auf einen anderen Port legst. |
-| `STREAM_WAKE_TIMEOUT` | webapp, recorder | `60` | Sekunden, die auf den Stream-Start einer Kamera gewartet wird – für Live-Bild, MJPEG-Fallback und Aufnahmen. Akku-Klingeln brauchen teils über 20 s. |
+| `STREAM_WAKE_TIMEOUT` | webapp, recorder | `60` | Sekunden, die der Recorder (und in der Webapp das Ereignisbild) auf den ring-mqtt-Stream einer aufwachenden Kamera wartet. Akku-Klingeln brauchen teils über 20 s. |
 | `MQTT_HOST` | webapp, recorder | `mosquitto` | Host des MQTT-Brokers. Siehe [Eigener MQTT-Broker](/de/guides/mqtt-broker). |
 | `MQTT_PORT` | webapp, recorder | `1883` | Port des MQTT-Brokers. |
 | `VIDEO_PATH` | webapp, recorder | `/videos` | Aufnahmeordner **innerhalb** der Container. Um Aufnahmen woanders abzulegen, änderst du stattdessen das Volume – siehe [Aufnahmen & NAS](/de/guides/recording#store-recordings-on-a-nas). |
@@ -56,7 +56,7 @@ docker compose up -d
 
 | Variable | Dienst | Standard | Beschreibung |
 |---|---|---|---|
-| `RTSP_HOST` | webapp, recorder | `ring-mqtt` | Wie Webapp (MJPEG-Umwandlung) und Recorder den RTSP-Server von ring-mqtt erreichen. |
+| `RTSP_HOST` | webapp, recorder | `ring-mqtt` | Wie Webapp (nur für die Prüfung beim Einrichten) und Recorder den RTSP-Server von ring-mqtt erreichen. |
 | `RTSP_PORT` | webapp, recorder | `8554` | RTSP-Port von ring-mqtt. |
 | `GO2RTC_RTSP_HOST` | webapp | `ring-mqtt` | Wie **go2rtc** ring-mqtt erreicht. Wird in `config/go2rtc.yaml` geschrieben und muss daher *im* go2rtc-Container auflösbar sein – bleibt also ein Dienstname, auch wenn das Backend direkt auf deinem Rechner läuft. |
 | `RTSP_USER` / `RTSP_PASS` | webapp, recorder | – | Ersatz-Zugangsdaten, nur für Setups mit von Hand eingerichteter RTSP-Anmeldung bei ring-mqtt. **Nicht** deine Ring-Zugangsdaten. Normalerweise aus der `config.json` von ring-mqtt gelesen. |

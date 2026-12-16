@@ -1,208 +1,147 @@
 import { memo, useCallback, useEffect, useRef, useState } from 'react'
-import { Battery, BatteryFull, BatteryLow, BatteryMedium, Loader2, Maximize2, Play, Square, VideoOff, Volume2, VolumeX, Wifi, WifiLow, X } from 'lucide-react'
+import { Battery, BatteryFull, BatteryLow, BatteryMedium, KeyRound, Loader2, Maximize2, Play, Square, VideoOff, Volume2, VolumeX, Wifi, WifiLow, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import TalkButton from '@/components/TalkButton'
 import { useBackToClose } from '@/hooks/useBackToClose'
 import { useModal } from '@/hooks/useModal'
-import { useVideoRtc } from '@/hooks/useVideoRtc'
 import { RingLive, type LiveMic } from '@/lib/ringLive'
 import { reportAspect, useAspect } from '@/lib/aspect'
 import { formatAbsoluteTime, formatRelativeTime, useDocumentVisible, useNow } from '@/lib/time'
-import type { Camera, DeviceState, RingEvent, SnapshotInfo, StreamStatus as RingStreamStatus } from '@/types'
-
-// Tell TypeScript about the go2rtc custom element
-declare global {
-  namespace JSX {
-    interface IntrinsicElements {
-      'video-rtc': React.DetailedHTMLProps<
-        React.HTMLAttributes<HTMLElement> & { src?: string },
-        HTMLElement
-      >
-    }
-  }
-}
-
-/** The parts of go2rtc's VideoRTC element this file touches. */
-type VideoRtcElement = HTMLElement & { src?: string; ondisconnect?: () => void }
+import type { Camera, DeviceState, RingEvent, SnapshotInfo } from '@/types'
 
 interface Props {
   camera: Camera
   deviceState?: DeviceState
   /** Latest snapshot announced over the events socket, if any. */
   snapshot?: SnapshotInfo
-  /** ring-mqtt's state of this camera's stream, if the backend reports it. */
-  streamStatus?: RingStreamStatus
   /**
    * Changes (to a new non-zero value) when the user asked for this camera's
    * large live view from elsewhere — tapping a doorbell notification.
    */
   expandRequest?: number
+  /**
+   * Changes (to a new non-zero value) when the dashboard wants this camera's
+   * live view running: it has just been shown and starts live views by
+   * itself (Settings → Start live view automatically).
+   */
+  autoStart?: number
+  /** The dashboard starts live views by itself; closing the large view then
+   *  leaves this one playing in the card. */
+  autoStartEnabled?: boolean
   /** This camera's most recent event, for the "Rang 4 min ago" line. */
   lastEvent?: RingEvent
+  /** Opens the Ring sign-in for go2rtc that the live view needs. */
+  onSetUpLive?: () => void
+  /** The live view failed in a way a fresh camera list may explain (sign-in). */
+  onLiveFailed?: () => void
 }
 
 // Until the first frame: a spinner, then a hint once it is clearly taking a
-// while, then a way out. Battery doorbells can need 25 s or more to wake, and
-// the backend waits up to STREAM_WAKE_TIMEOUT (60 s) for them — a silent black
-// box for that long looked broken.
+// while, then a way out. go2rtc answers only once Ring's session is up, which
+// for a battery doorbell can take 25 s or more.
 const WAKING_HINT_AFTER_MS = 3_000
-const GIVE_UP_AFTER_MS = 75_000
+const GIVE_UP_AFTER_MS = 60_000
 
-// A live view keeps a battery doorbell awake for as long as it runs, and every
-// viewer is one more stream the Pi has to serve. Nobody watches a hidden tab,
-// and a visible one is asked now and then whether anyone is still there.
+// A live view keeps a battery doorbell awake for as long as it runs. Nobody
+// watches a hidden tab, and a visible one is asked now and then whether
+// anyone is still there.
 const HIDDEN_STOP_AFTER_MS = 30_000
 const STILL_WATCHING_AFTER_MS = 5 * 60_000
 const STILL_WATCHING_GRACE_MS = 60_000
 
 type StreamPhase = 'connecting' | 'waking' | 'failed'
 
-// go2rtc's Ring source: how long the live view may take before it falls back
-// to ring-mqtt. Ring answers once the camera is awake (a battery doorbell can
-// take 20 s or more); after that the picture should follow within seconds.
-const RING_ANSWER_WITHIN_MS = 35_000
-const RING_PICTURE_AFTER_ANSWER_MS = 12_000
-// A camera whose ring-source view just failed is played from ring-mqtt for a
-// while, rather than making every reopen wait for the same failure again.
-const RING_RETRY_AFTER_MS = 10 * 60_000
-const ringFailedAt = new Map<string, number>()
-
-function ringRecentlyFailed(stream: string): boolean {
-  const at = ringFailedAt.get(stream)
-  return at !== undefined && Date.now() - at < RING_RETRY_AFTER_MS
-}
-
-function VideoPlayer({ streamName, label, status, snapshotUrl, onPictureChange, ringSource = false, onTalkLink }: {
+/**
+ * The live view: go2rtc's Ring connection (lib/ringLive.ts), one WebRTC
+ * connection for the picture, the doorbell's audio and, once Talk is pressed,
+ * the microphone.
+ */
+function VideoPlayer({ streamName, label, snapshotUrl, onPictureChange, onTalkLink, onFailed }: {
   streamName: string
   label: string
   /** Told when the first frame is on screen, and when a new attempt starts over. */
   onPictureChange?: (hasPicture: boolean) => void
-  status?: RingStreamStatus
   /** Shown behind the waiting state, so the wait is not spent looking at black. */
   snapshotUrl?: string | null
-  /** Play through go2rtc's Ring source (one session for video, audio and talk). */
-  ringSource?: boolean
-  /** The ring-source connection, for talking on it; null when there is none. */
+  /** The connection, for talking on it; null when there is none. */
   onTalkLink?: (link: LiveMic | null) => void
+  /** The live view failed; `code` is "setup" when a Ring sign-in would fix it. */
+  onFailed?: (code?: string) => void
 }) {
-  const rtcState = useVideoRtc()
-  const rtcReady = rtcState === 'ready'
-  const [mode, setMode] = useState<'webrtc' | 'mjpeg'>('webrtc')
-  // 'ring' until it fails once; then ring-mqtt for the rest of this view.
-  const [source, setSource] = useState<'ring' | 'mqtt'>(
-    () => (ringSource && !ringRecentlyFailed(streamName) ? 'ring' : 'mqtt'))
-  const [ringStage, setRingStage] = useState<0 | 1 | 2>(0)
+  const [stage, setStage] = useState<0 | 1 | 2>(0)
   const [attempt, setAttempt] = useState(0)
   const [hasPicture, setHasPicture] = useState(false)
   const [phase, setPhase] = useState<StreamPhase>('connecting')
+  const [reason, setReason] = useState<string | null>(null)
   const [muted, setMuted] = useState(true)
   const [startedAt, setStartedAt] = useState(() => Date.now())
-  const playerRef = useRef<VideoRtcElement | null>(null)
-  const ringVideoRef = useRef<HTMLVideoElement | null>(null)
-  const statusRef = useRef(status)
-  statusRef.current = status
-  // `failed` only counts once the status has moved during this attempt: the
-  // value present at the start may be left over from an earlier failure.
-  const statusAtStart = useRef(status)
-  const statusMoved = useRef(false)
-  const ring = mode === 'webrtc' && source === 'ring'
+  const videoRef = useRef<HTMLVideoElement | null>(null)
+  const onFailedRef = useRef(onFailed)
+  onFailedRef.current = onFailed
 
-  const proto = location.protocol === 'https:' ? 'wss:' : 'ws:'
-  const wsUrl = `${proto}//${location.host}/ws/video?src=${encodeURIComponent(streamName)}`
-
-  // Gave up without ever showing a picture. The player is unmounted in this
-  // state: video-rtc reconnects every 15 s for as long as it is in the page,
-  // so a card left on "The camera did not respond" kept asking the backend to
-  // wake the doorbell, indefinitely, with nothing on screen to show for it.
-  const gaveUp = phase === 'failed' && !hasPicture
+  // Gave up without a picture. The connection is closed in this state, so a
+  // card left on "The camera did not respond" no longer keeps a Ring session
+  // (and a battery doorbell) busy.
+  const failed = phase === 'failed'
 
   // Every new connection starts without a picture.
   useEffect(() => {
     setHasPicture(false)
     setPhase('connecting')
+    setReason(null)
     setStartedAt(Date.now())
-    setRingStage(0)
-    statusAtStart.current = statusRef.current
-    statusMoved.current = false
-  }, [streamName, mode, attempt, source])
+    setStage(0)
+  }, [streamName, attempt])
 
-  // Never without video: anything that goes wrong with the Ring source
-  // switches this view to ring-mqtt, and talking to its separate connection.
-  const fallBack = useCallback((reason: string) => {
-    console.warn(`Live view of ${label}: go2rtc's Ring source failed (${reason}); using ring-mqtt.`)
-    ringFailedAt.set(streamName, Date.now())
-    setSource('mqtt')
-  }, [label, streamName])
+  // go2rtc no longer had the Ring client the backend registered the stream
+  // with (go2rtc restarted): the backend has noticed, and a new attempt rolls
+  // the sign-in over. Done once without bothering the viewer.
+  const retried = useRef(false)
 
-  // The ring-source connection. Its own player, not video-rtc: see lib/ringLive.ts.
+  const fail = useCallback((why: string, code?: string) => {
+    if (code === 'retry' && !retried.current) {
+      retried.current = true
+      console.info(`Live view of ${label}: ${why}; trying again`)
+      setAttempt(n => n + 1)
+      return
+    }
+    console.warn(`Live view of ${label}: ${why}`)
+    setReason(why)
+    setHasPicture(false)
+    setPhase('failed')
+    onFailedRef.current?.(code)
+  }, [label])
+
   useEffect(() => {
-    const video = ringVideoRef.current
-    if (!ring || !video) return
+    const video = videoRef.current
+    if (failed || !video) return
     const live = new RingLive(streamName, video, {
-      onStage: stage => setRingStage(s => (stage > s ? stage : s)),
-      onFail: fallBack,
+      onStage: s => setStage(current => (s > current ? s : current)),
+      onFail: fail,
     })
     onTalkLink?.(live)
     return () => {
       onTalkLink?.(null)
       live.close()
     }
-  }, [ring, streamName, attempt, fallBack, onTalkLink])
-
-  // Ring says the stream could not be started: say so now, rather than leave
-  // the viewer waiting out the rest of the 75 seconds. (ring-mqtt's state;
-  // it says nothing about go2rtc's own Ring session.)
-  useEffect(() => {
-    if (ring) return
-    if (status !== statusAtStart.current) statusMoved.current = true
-    if (status === 'failed' && statusMoved.current && !hasPicture) setPhase('failed')
-  }, [status, hasPicture, ring])
+  }, [streamName, attempt, failed, fail, onTalkLink])
 
   // The waiting timers only run until the first frame; a stream that is
-  // playing must not be declared failed 75 s in.
+  // playing must not be declared failed a minute in.
   useEffect(() => {
-    if (hasPicture) return
+    if (hasPicture || failed) return
     const hint = setTimeout(() => setPhase(p => (p === 'connecting' ? 'waking' : p)),
       WAKING_HINT_AFTER_MS)
-    const giveUp = ring
-      ? setTimeout(() => fallBack(ringStage === 2 ? 'no picture after Ring answered' : 'Ring did not answer in time'),
-        ringStage === 2 ? RING_PICTURE_AFTER_ANSWER_MS : RING_ANSWER_WITHIN_MS)
-      : setTimeout(() => setPhase('failed'), GIVE_UP_AFTER_MS)
+    const giveUp = setTimeout(() => fail('The camera did not respond.'), GIVE_UP_AFTER_MS)
     return () => { clearTimeout(hint); clearTimeout(giveUp) }
-  }, [streamName, mode, attempt, hasPicture, ring, ringStage, fallBack])
-
-  // `src` must be assigned as a *property*, not a JSX attribute. VideoRTC starts
-  // the connection from its `set src()` accessor and defines no
-  // attributeChangedCallback, while React 18 writes unknown custom-element props
-  // as attributes — so the setter never ran, wsURL stayed undefined, and
-  // onconnect() returned early every time, leaving the player permanently black.
-  useEffect(() => {
-    const el = playerRef.current
-    if (!el || ring) return
-    el.src = wsUrl
-    return () => {
-      // VideoRTC keeps its socket and peer connection for another 5 s after it
-      // leaves the DOM (DISCONNECT_TIMEOUT, meant for elements that are being
-      // moved). Here it is never coming back, and those 5 s overlapped with
-      // whatever replaced it: the MJPEG fallback, or the retry's connection.
-      try { el.ondisconnect?.() } catch { /* never connected — nothing to close */ }
-    }
-  }, [wsUrl, rtcReady, mode, attempt, gaveUp, ring])
+  }, [streamName, attempt, hasPicture, failed, fail])
 
   // The live picture is the authority on the camera's shape ('resize' also
   // fires when a camera switches resolution mid-stream) and ends the waiting
-  // state. video-rtc keeps one <video> whether it plays WebRTC or MSE; the
-  // ring-source player is a plain <video>.
+  // state.
   useEffect(() => {
-    const video = ring ? ringVideoRef.current : playerRef.current?.querySelector('video')
+    const video = videoRef.current
     if (!video) return
-    // video-rtc turns the browser's own controls on. They covered the Talk
-    // button and offered play/pause and a seek bar that mean nothing for a
-    // live feed; sound has its own button below. Re-applied on every load in
-    // case the player resets them when it reconnects.
-    const noControls = () => { video.controls = false }
-    noControls()
-    video.playsInline = true
     const update = () => reportAspect(streamName, video.videoWidth, video.videoHeight)
     const picture = () => { if (video.videoWidth > 0) setHasPicture(true) }
     const sound = () => setMuted(video.muted)
@@ -211,22 +150,20 @@ function VideoPlayer({ streamName, label, status, snapshotUrl, onPictureChange, 
     sound()
     video.addEventListener('resize', update)
     video.addEventListener('loadedmetadata', update)
-    video.addEventListener('loadedmetadata', noControls)
     video.addEventListener('playing', picture)
     video.addEventListener('loadeddata', picture)
     video.addEventListener('volumechange', sound)
     return () => {
       video.removeEventListener('resize', update)
       video.removeEventListener('loadedmetadata', update)
-      video.removeEventListener('loadedmetadata', noControls)
       video.removeEventListener('playing', picture)
       video.removeEventListener('loadeddata', picture)
       video.removeEventListener('volumechange', sound)
     }
-  }, [streamName, rtcReady, mode, attempt, gaveUp, ring])
+  }, [streamName, attempt, failed])
 
   const toggleSound = () => {
-    const video = ring ? ringVideoRef.current : playerRef.current?.querySelector('video')
+    const video = videoRef.current
     if (!video) return
     video.muted = !video.muted
     // Unmuting is a user gesture, which is what lets a muted autoplay start
@@ -234,118 +171,46 @@ function VideoPlayer({ streamName, label, status, snapshotUrl, onPictureChange, 
     if (!video.muted) video.play().catch(() => { /* still playing muted */ })
   }
 
-  const markPicture = useCallback(() => setHasPicture(true), [])
-
   useEffect(() => { onPictureChange?.(hasPicture) }, [hasPicture, onPictureChange])
 
   const waiting = !hasPicture && (
-    <StreamStatus phase={phase} status={status} startedAt={startedAt} snapshotUrl={snapshotUrl}
-      // ring-mqtt's stream state says nothing about go2rtc's Ring session;
-      // there the backend's "dialing" message and Ring's answer mark the stages.
-      stage={ring ? ringStage : undefined}
-      onRetry={() => setAttempt(n => n + 1)} />
+    <StreamStatus phase={phase} stage={stage} reason={reason} startedAt={startedAt}
+      snapshotUrl={snapshotUrl} onRetry={() => setAttempt(n => n + 1)} />
   )
 
-  const soundButton = hasPicture && (
-    <button
-      type="button"
-      className="absolute bottom-[var(--ctl-b,0.75rem)] left-3 z-10 flex h-11 w-11 items-center justify-center rounded-full bg-black/55 text-white/90 ring-1 ring-white/10 transition-colors hover:bg-black/70 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-      aria-label={muted ? `Turn sound on: ${label}` : `Turn sound off: ${label}`}
-      aria-pressed={!muted}
-      title={muted ? 'Sound on' : 'Sound off'}
-      onClick={toggleSound}
-    >
-      {muted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
-    </button>
-  )
-
-  if (gaveUp) {
+  if (failed && !hasPicture) {
     return <div className="relative w-full h-full">{waiting}</div>
-  }
-
-  if (ring) {
-    return (
-      <div className="relative w-full h-full" data-live-source="ring">
-        <video
-          key={attempt}
-          ref={ringVideoRef}
-          aria-label={`Live video: ${label}`}
-          playsInline
-          autoPlay
-          style={{ width: '100%', height: '100%', display: 'block' }}
-        />
-        {waiting}
-        {soundButton}
-        <TransportSwitch label="MJPEG" title="Switch to the MJPEG fallback"
-          onClick={() => setMode('mjpeg')} />
-      </div>
-    )
-  }
-
-  // Exactly one transport is ever mounted: WebRTC, or — when the player script
-  // could not be loaded, or on request — MJPEG. While the script is still
-  // loading neither is, so the fallback cannot start "just in case".
-  if (mode === 'webrtc' && rtcReady) {
-    return (
-      <div className="relative w-full h-full" data-live-source="ring-mqtt">
-        {/* eslint-disable-next-line @typescript-eslint/ban-ts-comment */}
-        {/* @ts-ignore */}
-        <video-rtc
-          key={attempt}
-          ref={playerRef}
-          aria-label={`Live video: ${label}`}
-          style={{ width: '100%', height: '100%', display: 'block' }}
-        />
-        {waiting}
-        {soundButton}
-        <TransportSwitch label="MJPEG" title="Switch to the MJPEG fallback"
-          onClick={() => setMode('mjpeg')} />
-      </div>
-    )
-  }
-
-  if (mode === 'webrtc' && rtcState === 'loading') {
-    return (
-      <div className="w-full h-full flex items-center justify-center" role="status" aria-label="Loading player">
-        <Loader2 className="h-6 w-6 animate-spin text-white/40" />
-      </div>
-    )
   }
 
   return (
     <div className="relative w-full h-full">
-      <MjpegStream key={attempt} streamName={streamName} label={label} onPicture={markPicture} />
+      <video
+        key={attempt}
+        ref={videoRef}
+        aria-label={`Live video: ${label}`}
+        playsInline
+        autoPlay
+        style={{ width: '100%', height: '100%', display: 'block' }}
+      />
       {waiting}
-      {/* Only offered when the user chose MJPEG; if the player script failed
-          to load there is nothing to switch back to. */}
-      {(rtcReady || source === 'ring') && (
-        <TransportSwitch label="WebRTC" title="Switch back to WebRTC"
-          onClick={() => setMode('webrtc')} />
+      {hasPicture && (
+        <button
+          type="button"
+          className="absolute bottom-[var(--ctl-b,0.75rem)] left-3 z-10 flex h-11 w-11 items-center justify-center rounded-full bg-black/55 text-white/90 ring-1 ring-white/10 transition-colors hover:bg-black/70 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          aria-label={muted ? `Turn sound on: ${label}` : `Turn sound off: ${label}`}
+          aria-pressed={!muted}
+          title={muted ? 'Sound on' : 'Sound off'}
+          onClick={toggleSound}
+        >
+          {muted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
+        </button>
       )}
     </div>
   )
 }
 
-function TransportSwitch({ label, title, onClick }: {
-  label: string; title: string; onClick: () => void
-}) {
-  return (
-    <button
-      type="button"
-      // Bottom right: top right holds Stop and the expand button, bottom left
-      // the sound button, and the Talk button sits in the middle.
-      className="absolute bottom-[var(--ctl-b,0.75rem)] right-3 z-10 rounded-full bg-black/55 px-2.5 py-1 text-[11px] after:absolute after:-inset-x-1 after:-inset-y-[10px] after:content-[''] font-medium text-white/75 ring-1 ring-white/10 transition-colors hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-      title={title}
-      aria-label={title}
-      onClick={onClick}
-    >
-      {label}
-    </button>
-  )
-}
-
-// What is known about the wait, in order. The first is ours (the request has
-// gone out, Ring has not reacted yet); the other two are ring-mqtt's states.
+// What is known about the wait, in order: the backend is asking Ring; Ring is
+// waking the camera (go2rtc has not answered yet); the picture is on its way.
 const STAGES = ['Contacting Ring…', 'Camera waking up…', 'Connecting video…']
 
 /** Seconds since `since`, ticking. Its own component: one text node per second. */
@@ -360,28 +225,20 @@ function Elapsed({ since }: { since: number }) {
   return <span aria-hidden className="tabular-nums">{Math.max(0, Math.round((now - since) / 1000))} s</span>
 }
 
-function StreamStatus({ phase, status, stage: given, startedAt, snapshotUrl, onRetry }: {
+function StreamStatus({ phase, stage, reason, startedAt, snapshotUrl, onRetry }: {
   phase: StreamPhase
-  status?: RingStreamStatus
-  /** The stage, when it is known otherwise than from ring-mqtt's state. */
-  stage?: 0 | 1 | 2
+  /** 0: request sent; 1: the backend is asking Ring; 2: Ring answered. */
+  stage: 0 | 1 | 2
+  reason: string | null
   startedAt: number
   snapshotUrl?: string | null
   onRetry: () => void
 }) {
-  // With a backend that reports no status, fall back on time: a few seconds
-  // in, the camera waking up is the only thing left to be waiting for.
-  const stage = given !== undefined ? given
-    : status === 'active' ? 2
-    : status === 'activating' ? 1
-    : status === undefined && phase === 'waking' ? 1
-    : 0
   return (
     <div
       role="status"
-      // Opaque, with the last snapshot on it: sixteen seconds pass more easily
-      // looking at the front door than at a black box, and it hides the empty
-      // player's controls until there is something to control.
+      // Opaque, with the last snapshot on it: the wait passes more easily
+      // looking at the front door than at a black box.
       className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center bg-black px-4 text-center text-white"
     >
       {snapshotUrl && (
@@ -397,8 +254,8 @@ function StreamStatus({ phase, status, stage: given, startedAt, snapshotUrl, onR
             <span className="flex h-10 w-10 items-center justify-center rounded-full bg-white/10">
               <VideoOff className="h-5 w-5 text-white/80" />
             </span>
-            <p className="text-sm font-medium leading-snug">
-              {status === 'failed' ? 'Ring could not start the stream.' : 'The camera did not respond.'}
+            <p className="text-sm font-medium leading-snug" title={reason ?? undefined}>
+              {stage === 2 ? 'The picture did not arrive.' : 'The camera did not respond.'}
             </p>
             <Button size="sm" className="pointer-events-auto h-11 rounded-full px-4" onClick={onRetry}>
               Try again
@@ -428,51 +285,49 @@ function StreamStatus({ phase, status, stage: given, startedAt, snapshotUrl, onR
   )
 }
 
-// A 1×1 transparent GIF, used to abort the MJPEG request on unmount.
-const BLANK_IMAGE = 'data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw=='
+const SETUP_TEXT: Record<string, { title: string; body: string; action: string }> = {
+  setup: {
+    title: 'Set up live view',
+    body: 'The live view uses its own Ring sign-in. It takes a minute, once.',
+    action: 'Set up live view',
+  },
+  reauth: {
+    title: 'Sign in to Ring again',
+    body: 'Ring no longer accepts the live view’s sign-in.',
+    action: 'Sign in again',
+  },
+  missing: {
+    title: 'Camera not in the live view’s sign-in',
+    body: 'Sign in again with the Ring account this camera belongs to.',
+    action: 'Sign in again',
+  },
+}
 
-/**
- * Chrome keeps a multipart/x-mixed-replace image downloading after the <img>
- * leaves the DOM. Each one is an ffmpeg process in the backend holding the Ring
- * livestream open — so "Stop" left the doorbell streaming (and draining its
- * battery). Pointing src elsewhere before unmount aborts the request.
- */
-function MjpegStream({ streamName, label, onPicture }: {
-  streamName: string
-  label: string
-  onPicture: () => void
+/** In place of the Play button while the live view cannot start yet. */
+function LiveSetupPrompt({ live, cameraName, onSetUp }: {
+  live: string
+  cameraName: string
+  onSetUp?: () => void
 }) {
-  const imgRef = useRef<HTMLImageElement | null>(null)
-
-  useEffect(() => {
-    const img = imgRef.current
-    return () => { if (img) img.src = BLANK_IMAGE }
-  }, [streamName])
-
-  // 'load' is not reliably fired for the first part of a multipart stream, so
-  // also watch for the first decoded frame giving the image a size.
-  useEffect(() => {
-    const timer = setInterval(() => {
-      const img = imgRef.current
-      if (img && img.naturalWidth > 0) {
-        clearInterval(timer)
-        reportAspect(streamName, img.naturalWidth, img.naturalHeight)
-        onPicture()
-      }
-    }, 500)
-    return () => clearInterval(timer)
-  }, [streamName, onPicture])
-
+  if (live === 'unsupported') {
+    return (
+      <span className="absolute inset-0 flex items-center justify-center px-6 text-center">
+        <span className="rounded-full bg-black/55 px-3 py-1 text-xs font-medium text-white ring-1 ring-white/10">
+          Live view is only available for Ring cameras
+        </span>
+      </span>
+    )
+  }
+  const text = SETUP_TEXT[live] ?? SETUP_TEXT.setup
   return (
-    <img
-      ref={imgRef}
-      src={`/stream/${encodeURIComponent(streamName)}`}
-      onLoad={onPicture}
-      // contain, not cover: the box already has the camera's shape, and until
-      // that shape is known cropping would hide part of the picture.
-      className="w-full h-full object-contain"
-      alt={`Live video: ${label}`}
-    />
+    <span className="absolute inset-0 flex flex-col items-center justify-center gap-2 px-6 text-center text-white">
+      <span className="text-sm font-semibold">{text.title}</span>
+      <span className="max-w-xs text-xs text-white/75">{text.body}</span>
+      <Button size="sm" className="mt-1 h-11 rounded-full px-4"
+        aria-label={`${text.action}: ${cameraName}`} onClick={onSetUp}>
+        <KeyRound className="h-4 w-4" /> {text.action}
+      </Button>
+    </span>
   )
 }
 
@@ -548,7 +403,8 @@ function LastActivity({ event }: { event?: RingEvent }) {
   )
 }
 
-function CameraCard({ camera, deviceState, snapshot, streamStatus, expandRequest = 0, lastEvent }: Props) {
+function CameraCard({ camera, deviceState, snapshot, expandRequest = 0, autoStart = 0,
+  autoStartEnabled = false, lastEvent, onSetUpLive, onLiveFailed }: Props) {
   const [active, setActive] = useState(false)
   const [expanded, setExpanded] = useState(false)
   const [stillWatching, setStillWatching] = useState(false)
@@ -560,8 +416,11 @@ function CameraCard({ camera, deviceState, snapshot, streamStatus, expandRequest
   const startedByExpand = useRef(false)
   // "Live" is only claimed once there is a picture, not during the wait for one.
   const [hasPicture, setHasPicture] = useState(false)
-  // The ring-source live view's connection, which Talk adds the microphone to.
+  // The live view's connection, which Talk adds the microphone to.
   const [talkLink, setTalkLink] = useState<LiveMic | null>(null)
+  // An older backend does not say; it can only have meant "plays".
+  const live = camera.live ?? 'ready'
+  const canPlay = live === 'ready'
   const dialogRef = useRef<HTMLDivElement | null>(null)
   const cardRef = useRef<HTMLElement | null>(null)
   const expandButtonRef = useRef<HTMLButtonElement | null>(null)
@@ -589,9 +448,10 @@ function CameraCard({ camera, deviceState, snapshot, streamStatus, expandRequest
   const batteryPowered = !deviceState || deviceState.battery_level != null
 
   const start = useCallback(() => {
+    if (!canPlay) return
     setNotice(null)
     setActive(true)
-  }, [])
+  }, [canPlay])
 
   const stop = useCallback((reason?: string) => {
     setActive(false)
@@ -607,7 +467,7 @@ function CameraCard({ camera, deviceState, snapshot, streamStatus, expandRequest
   // area is restyled into the dialog — same element, same connection, and no
   // reconnect when going in or out.
   const expand = () => {
-    startedByExpand.current = !active
+    startedByExpand.current = !active && canPlay
     if (!active) start()
     setExpanded(true)
   }
@@ -621,11 +481,30 @@ function CameraCard({ camera, deviceState, snapshot, streamStatus, expandRequest
     if (expandRequest && !expanded) expand()
   })
   const collapse = useCallback(() => {
-    // Opened straight into the large view: closing it ends the stream, as it
-    // always has. A card that was already live carries on in the grid.
-    if (startedByExpand.current) stop()
+    // Opened straight into the large view: closing it ends the stream —
+    // unless the dashboard starts live views by itself, which would only
+    // start it again. A card that was already live carries on in the grid.
+    if (startedByExpand.current && !autoStartEnabled) stop()
     else setExpanded(false)
-  }, [stop])
+  }, [stop, autoStartEnabled])
+
+  // The dashboard was opened or shown again and starts this camera by itself.
+  // Like expandRequest, compared against the value seen at mount.
+  const handledAutoStart = useRef(autoStart)
+  useEffect(() => {
+    if (autoStart === handledAutoStart.current) return
+    handledAutoStart.current = autoStart
+    if (autoStart && !active) start()
+  })
+
+  // The backend says a Ring sign-in for go2rtc is needed (none yet, or Ring
+  // refused it): stop, and let a fresh camera list turn the card into the
+  // "Set up live view" prompt.
+  const onFailed = useCallback((code?: string) => {
+    if (code !== 'setup') return
+    stop()
+    onLiveFailed?.()
+  }, [stop, onLiveFailed])
 
   useModal(dialogRef, expanded, collapse)
   // The phone's Back closes the large view rather than leaving the app.
@@ -648,10 +527,9 @@ function CameraCard({ camera, deviceState, snapshot, streamStatus, expandRequest
     wasExpanded.current = expanded
   }, [expanded])
 
-  // Hidden tab: stop. video-rtc pauses itself after 5 s hidden but reconnects
-  // — and wakes the camera — the moment the tab is shown again; the MJPEG
-  // fallback never stops by itself at all. After half a minute the stream is
-  // ended for real and has to be started again on purpose.
+  // Hidden tab: after half a minute the live view is ended for real (the Ring
+  // session follows after the backend's linger). Shown again, the dashboard
+  // starts it again if it starts live views by itself; otherwise Play does.
   useEffect(() => {
     if (!active) return
     let hiddenAt = document.hidden ? Date.now() : 0
@@ -717,14 +595,6 @@ function CameraCard({ camera, deviceState, snapshot, streamStatus, expandRequest
       STILL_WATCHING_GRACE_MS)
     return () => clearTimeout(timeout)
   }, [stillWatching, stop])
-
-  // The stream is already running on the Ring side — a recording after motion
-  // or a ring, another viewer, or the backend keeping it warm for a moment
-  // after "Stop". Starting now skips the wake-up, and that is worth saying.
-  const liveNow = streamStatus === 'active'
-  const startLabel = liveNow
-    ? <><span className="mr-1.5 inline-block h-2 w-2 rounded-full bg-red-500 align-[1px] animate-breathe" />Live now · starts instantly</>
-    : 'Watch live'
 
   const keepWatching = () => {
     setStillWatching(false)
@@ -799,13 +669,25 @@ function CameraCard({ camera, deviceState, snapshot, streamStatus, expandRequest
           >
             {active ? (
               <VideoPlayer streamName={camera.stream} label={camera.name}
-                status={streamStatus} snapshotUrl={snapshotUrl} onPictureChange={setHasPicture}
-                ringSource={camera.live_source === 'ring'} onTalkLink={setTalkLink} />
+                snapshotUrl={snapshotUrl} onPictureChange={setHasPicture}
+                onTalkLink={setTalkLink} onFailed={onFailed} />
+            ) : !canPlay ? (
+              <div className="relative h-full w-full">
+                {snapshotUrl ? (
+                  <img src={snapshotUrl} alt="" decoding="async"
+                    className="absolute inset-0 h-full w-full object-cover opacity-60"
+                    onError={() => setFailedSnapshot(snapshotUrl)} />
+                ) : (
+                  <span aria-hidden className="absolute inset-0 bg-[radial-gradient(ellipse_at_50%_30%,#2a2c33,#0b0c0e_70%)]" />
+                )}
+                <span aria-hidden className="absolute inset-0 bg-black/55" />
+                <LiveSetupPrompt live={live} cameraName={camera.name} onSetUp={onSetUpLive} />
+              </div>
             ) : (
               <button
                 type="button"
                 className="group/play relative block h-full w-full text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-                aria-label={`Start live stream: ${camera.name}${liveNow ? ' (live now, starts at once)' : ''}`}
+                aria-label={`Start live stream: ${camera.name}`}
                 onClick={start}
               >
                 {snapshotUrl ? (
@@ -830,7 +712,7 @@ function CameraCard({ camera, deviceState, snapshot, streamStatus, expandRequest
                     <Play className="h-7 w-7 translate-x-0.5 fill-current" />
                   </span>
                   <span className="rounded-full bg-black/55 px-3 py-1 text-xs font-medium ring-1 ring-white/10">
-                    {startLabel}
+                    Watch live
                   </span>
                 </span>
                 {snapshotUrl && shown?.takenAt != null && <SnapshotAge takenAt={shown.takenAt} />}
@@ -867,12 +749,12 @@ function CameraCard({ camera, deviceState, snapshot, streamStatus, expandRequest
               <div className="absolute left-3 top-3">{liveBadge}</div>
             )}
 
-            {/* Only once the picture is up: the camera is awake then, so the
-                talk session does not start a second wake-up in parallel.
-                Rendered in the card and the large view alike — it is the same
-                element, so expanding or collapsing mid-sentence keeps talking. */}
-            {active && hasPicture && camera.talk && (
-              <TalkButton stream={camera.stream} label={camera.name} mediaRoot={dialogRef}
+            {/* Only once the picture is up: the microphone is added to that
+                connection. Rendered in the card and the large view alike — it
+                is the same element, so expanding or collapsing mid-sentence
+                keeps talking. */}
+            {active && hasPicture && (
+              <TalkButton label={camera.name} mediaRoot={dialogRef}
                 link={talkLink} compact={!expanded} />
             )}
 

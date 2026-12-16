@@ -32,14 +32,14 @@ German translations for older pages live under [`docs/de/`](docs/de/). New Engli
 
 ## Features
 
-- **Live streams** — WebRTC, MSE or MJPEG via go2rtc
+- **Live view** — starts by itself when you open the dashboard; WebRTC through go2rtc's own Ring connection, picture, sound and talk on one session
 - **Snapshot previews** on camera cards before you open a stream
 - **Person detection** badges in the event feed
 - **One event per visit** — motion walking up and the ring seconds later are one event (and usually one clip); `EVENT_MERGE_WINDOW` (default 60 s)
 - **Motion & ding recording** — clips on disk, per-type toggles and retention
 - **Recordings browser** — play and delete clips from the UI
 - **Push notifications** — Web Push, plus optional ntfy / Gotify. A tap opens that camera live (Talk ready); **See event** opens the clip
-- **Two-way talk** — microphone over HTTPS; **Talk** on the card live view and the large view (see Settings)
+- **Two-way talk** — microphone over HTTPS; **Talk** on the card live view and the large view, on the live view's own connection
 - **Auto-discovery** — cameras from MQTT added to go2rtc automatically
 - **Optional password** — bcrypt login for the dashboard
 - **Device status** — battery and WiFi where Ring reports them
@@ -111,7 +111,7 @@ services:
 
 Go to **http://\<your-server-ip\>:8080** and follow the setup wizard (health checks → Ring sign-in → devices → cameras → alerts → optional password).
 
-The refresh token is stored in `data/ring-mqtt/ring-state.json`. You only need to sign in once.
+The Ring sign-in signs in twice with the same email and password: once for ring-mqtt (events, snapshots, recordings) and once for go2rtc (the live view and talk). Ring may send a verification code for each. The tokens are stored in `data/ring-mqtt/ring-state.json` and `data/webapp/talk-auth.json`. You only need to sign in once.
 
 ---
 
@@ -126,29 +126,35 @@ Nothing is required for the default compose stack. Override variables under a se
 | `TZ` | `UTC` | Timezone for clip filenames and logs |
 | `WEBRTC_CANDIDATE_HOST` | host from the browser | Address(es) for WebRTC to port 8555 (comma-separated). Needed behind a reverse proxy on another host, or Tailscale MagicDNS |
 | `WEBRTC_PORT` | `8555` | Published WebRTC port if remapped on the host |
-| `STREAM_WAKE_TIMEOUT` | `60` | Seconds to wait for a battery camera to wake |
-| `STREAM_LINGER_SECONDS` | `20` | Keep a stream warm after the last viewer leaves (`0` = stop immediately) |
+| `STREAM_WAKE_TIMEOUT` | `60` | Seconds the recorder (and an event's thumbnail) wait for a battery camera to wake |
+| `STREAM_LINGER_SECONDS` | `20` | Keep a camera's Ring live session up after the last viewer leaves (`0` = stop immediately) |
 | `EVENT_MERGE_WINDOW` | `60` | Seconds from the start of an event within which further motion or a ring on the same camera joins it: one doorbell visit is one event and, where possible, one clip. Set on webapp and recorder; `0` keeps them separate |
 | `MQTT_HOST` / `MQTT_PORT` | `mosquitto` / `1883` | Broker for webapp and recorder |
 | `VIDEO_PATH` | `/videos` | Recordings folder inside the containers |
-| `RTSP_HOST` | `ring-mqtt` | How the webapp reaches ring-mqtt RTSP |
+| `RTSP_HOST` | `ring-mqtt` | How the webapp reaches ring-mqtt (setup checks) |
 | `GO2RTC_URL` | `http://go2rtc:1984` | go2rtc API (webapp and recorder) |
 
 Full list: [`docs/configuration/environment.md`](docs/configuration/environment.md).
 
 ### Settings (web UI)
 
-Recording toggles, clip duration/retention, notification URL, Web Push, dashboard password, Home Assistant URL/token, camera rename/hide — stored in `data/webapp/settings.json`.
+Recording toggles, clip duration/retention, notification URL, Web Push, dashboard password, Home Assistant URL/token, camera rename/hide, **Start live view automatically** — stored in `data/webapp/settings.json`.
 
 ### Notifications
 
 Alerts go to every device enabled under **Settings → Notifications** (Web Push) and, optionally, to an ntfy or Gotify URL.
 
-Each alert is titled with the camera name. Tapping it opens that camera live, with the **Talk** button ready if two-way talk is on — after a ring the camera is already awake, so the picture comes up quickly; **See event** opens the event in the timeline with its clip instead. A doorbell alert is sent at once; a picture taken when the camera wakes is added to it a few seconds later (only while the camera is already awake for a recording or a viewer — it is never woken just for a picture). On ntfy the picture is attached as a link when a Dashboard address is set, otherwise uploaded; servers that refuse attachments still get the text.
+Each alert is titled with the camera name. Tapping it opens that camera live, with the **Talk** button ready; **See event** opens the event in the timeline with its clip instead. A doorbell alert is sent at once; a picture taken when the camera wakes is added to it a few seconds later (only while the camera is already awake for a recording or a viewer — it is never woken just for a picture). On ntfy the picture is attached as a link when a Dashboard address is set, otherwise uploaded; servers that refuse attachments still get the text.
 
 Rules, all in the same settings section: doorbell, people and other motion separately; a per-camera motion cooldown; muted cameras; quiet hours in your own time zone, optionally letting the doorbell through; and **Snooze** (1 h or until morning), also reachable from the bottom bar.
 
-Two-way talk is turned on per installation under **Settings → Two-way talk**, with one more Ring sign-in for go2rtc's own Ring connection. A **Talk** button then appears on the camera card's live view and in the large view: hold to talk on a phone, click on a computer. The live view of those cameras then also plays through go2rtc's Ring connection, so video, sound and your microphone share one Ring session and Talk starts at once; if that fails, the view falls back to ring-mqtt by itself. **Live view source → ring-mqtt only** in the same section keeps the live view on ring-mqtt (go2rtc 1.10.0 or newer is needed for the Ring-connection live view). See [docs/development/two-way-talk.md](docs/development/two-way-talk.md) for how it works, a test plan and how to turn it off again. Keep go2rtc's port 1984 unpublished: while someone watches or talks, go2rtc's API and error logs can contain the talk sign-in token.
+### Live view and talk
+
+The live view plays through go2rtc's own Ring connection: video, the doorbell's sound and, when you press **Talk**, your microphone share one Ring session (go2rtc 1.10.0 or newer). It needs a Ring sign-in for go2rtc, separate from ring-mqtt's. The setup wizard does both; an install set up before this shows **Set up live view** on its camera cards instead of a player. **Settings → Live view & talk** shows its state and signs in again if Ring stops accepting it.
+
+When the dashboard is open and visible, the live view starts by itself: the camera a link or notification named, otherwise the first one. Only one starts, because every live view wakes a battery doorbell. A tab in the background stops it after 30 s and starts it again when you come back; battery cameras ask "Still watching?" after 5 minutes. Turn this off under **Settings → Live view & talk → Start live view automatically**. **Talk** sits on the card's live view and in the large view: hold to talk on a phone, click on a computer.
+
+ring-mqtt still delivers events, snapshots and battery/Wi-Fi status, and its stream is what the recorder records. See [docs/development/two-way-talk.md](docs/development/two-way-talk.md) for how it works and a test plan. Keep go2rtc's port 1984 unpublished: while someone watches, go2rtc's API and error logs can contain the live view's sign-in token.
 
 ### Ports
 
@@ -158,9 +164,9 @@ Only two ports are published. Everything else talks over the Docker network.
 |---|---|---|---|
 | webapp | **8080** | yes | UI + API |
 | go2rtc | **8555** tcp+udp | yes | WebRTC media |
-| go2rtc | 1984 | no | go2rtc API (proxied by webapp) |
+| go2rtc | 1984 | no | go2rtc API (used by the webapp) |
 | mosquitto | 1883 | no | MQTT |
-| ring-mqtt | 8554 | no | RTSP |
+| ring-mqtt | 8554 | no | RTSP (recorder, via go2rtc) |
 | ring-mqtt | 55123 | no | ring-mqtt token UI (fallback only) |
 
 Persistent data lives under `data/` (gitignored) and `config/go2rtc.yaml`.

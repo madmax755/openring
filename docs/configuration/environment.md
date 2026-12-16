@@ -15,8 +15,8 @@ Where both **webapp** and **recorder** read a name (`TZ`, `STREAM_WAKE_TIMEOUT`,
 | `TZ` | webapp, recorder | `UTC` | Timezone for clip filenames and logs |
 | `WEBRTC_CANDIDATE_HOST` | webapp | _(empty)_ | Extra host(s)/IP(s) for WebRTC ICE — see [WebRTC](#webrtc) |
 | `WEBRTC_PORT` | webapp | `8555` | Host port browsers use for WebRTC (if you remap 8555) |
-| `STREAM_WAKE_TIMEOUT` | webapp, recorder | `60` | Seconds to wait for a camera to start streaming |
-| `STREAM_LINGER_SECONDS` | webapp | `20` | Keep a stream warm after the last viewer leaves (`0` = stop immediately) |
+| `STREAM_WAKE_TIMEOUT` | webapp, recorder | `60` | Seconds the recorder (and an event's picture, in the webapp) waits for ring-mqtt's stream of a waking camera |
+| `STREAM_LINGER_SECONDS` | webapp | `20` | Keep a camera's Ring live session up after the last viewer leaves (`0` = stop immediately) |
 | `EVENT_MERGE_WINDOW` | webapp, recorder | `60` | Seconds from the start of an event within which further motion or a ring on the same camera joins it: one visit is one event and, where possible, one clip. `0` keeps them separate. Set on **both** services. |
 | `MQTT_HOST` / `MQTT_PORT` | webapp, recorder | `mosquitto` / `1883` | Broker address |
 | `VIDEO_PATH` | webapp, recorder | `/videos` | Recordings directory **inside** the container |
@@ -30,7 +30,7 @@ docker compose up -d
 
 ## WebRTC {#webrtc}
 
-Live video uses go2rtc on port **8555** (TCP+UDP). After WebRTC answer, the webapp injects ICE **host** candidates.
+The live view uses go2rtc on port **8555** (TCP+UDP). After go2rtc's WebRTC answer, the webapp injects ICE **host** candidates.
 
 | Behaviour | Detail |
 |---|---|
@@ -69,7 +69,7 @@ There are **no** env vars to paste VAPID keys by hand — only the file path. Ge
 
 | Variable | Service | Default | Meaning |
 |---|---|---|---|
-| `RTSP_HOST` / `RTSP_PORT` | webapp, recorder | `ring-mqtt` / `8554` | How this process reaches ring-mqtt RTSP |
+| `RTSP_HOST` / `RTSP_PORT` | webapp, recorder | `ring-mqtt` / `8554` | How this process reaches ring-mqtt's RTSP server (the webapp only checks it during setup) |
 | `GO2RTC_RTSP_HOST` | webapp | `ring-mqtt` | Host written into `go2rtc.yaml` (must resolve **inside** go2rtc) |
 | `RTSP_USER` / `RTSP_PASS` | webapp, recorder | empty | Fallback only; normally read from ring-mqtt `config.json` — **not** your Ring login |
 | `GO2RTC_URL` | webapp, recorder | `http://go2rtc:1984` | go2rtc HTTP API |
@@ -77,26 +77,14 @@ There are **no** env vars to paste VAPID keys by hand — only the file path. Ge
 | `GO2RTC_CONFIG` | webapp, recorder | `/config/go2rtc.yaml` | Stream config file |
 | `RING_MQTT_UI_PORT` | webapp | `55123` | Used by setup health checks |
 
-## MJPEG fallback (webapp)
-
-Software transcode for the MJPEG button. Defaults are sized for small SBCs.
-
-| Variable | Default | Range / notes |
-|---|---|---|
-| `MJPEG_FPS` | `5` | 1–30 |
-| `MJPEG_HEIGHT` | `480` | 0 = source height |
-| `MJPEG_QUALITY` | `8` | ffmpeg `-q:v` (lower is better quality) |
-| `MJPEG_MAX_PER_STREAM` | `2` | Concurrent viewers per stream; `0` = unlimited |
-| `MJPEG_MAX_TOTAL` | `4` | Concurrent viewers total; `0` = unlimited |
-
-## Two-way talk (webapp)
+## Live view and talk (webapp)
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `TALK_MAX_SECONDS` | `300` | Server-side cap on one talk connection |
-| `TALK_CONNECT_TIMEOUT` | `90` | Seconds to wait for go2rtc to answer (includes waking a battery doorbell) |
+| `RING_KEY_FRESH_SECONDS` | `1800` | How long one Ring token handed to go2rtc is used before go2rtc refreshes it again; lower it if the live view's sign-in keeps asking to sign in again |
+| `GO2RTC_RTSP_URL` | `rtsp://<go2rtc host>:8554` | go2rtc's own RTSP server, used to keep a Ring session up during `STREAM_LINGER_SECONDS` |
 
-The browser has its own, shorter limits: the mic is released after 1 minute of speaking and a session ends after 4 minutes.
+Talk limits are in the browser: the mic is released after 1 minute of speaking and a microphone session ends after 4 minutes. A forgotten live view is ended by the hidden-tab stop and *Still watching?*.
 
 ## Files and paths
 
@@ -110,7 +98,7 @@ The browser has its own, shorter limits: the mic is released after 1 minute of s
 | `THUMB_DIR` | webapp | `…/thumbnails` | Event notification thumbnails |
 | `SESSIONS_FILE` | webapp | `…/sessions.json` | Dashboard login sessions |
 | `SECRET_FILE` | webapp | `…/secret.key` | HMAC for public thumb URLs |
-| `TALK_AUTH_FILE` | webapp | next to settings → `talk-auth.json` | Two-way talk Ring token / camera map |
+| `TALK_AUTH_FILE` | webapp | next to settings → `talk-auth.json` | go2rtc's Ring sign-in for the live view and talk (token, cameras), mode `0600` |
 | `STATIC_DIR` | webapp | `static` | Built frontend (optional in dev) |
 
 ## Rarely needed

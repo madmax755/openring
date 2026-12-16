@@ -187,7 +187,7 @@ def test_a_merged_event_reaches_a_connected_browser(app, mqtt_handler, monkeypat
     from fastapi.testclient import TestClient
     monkeypatch.setattr(app, "process_event", lambda *a, **k: asyncio.sleep(0))
     with TestClient(app.app).websocket_connect("/ws/events") as ws:
-        for _ in range(3):
+        for _ in range(2):   # history, device_states
             ws.receive_json()
         app._loop = ws.portal.call(asyncio.get_running_loop)
         try:
