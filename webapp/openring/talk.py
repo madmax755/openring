@@ -55,7 +55,7 @@ from urllib.parse import parse_qs, quote, urlencode, urlsplit
 
 import httpx
 import websockets as ws_lib
-from fastapi import HTTPException, WebSocket, WebSocketDisconnect
+from fastapi import HTTPException, Response, WebSocket, WebSocketDisconnect
 
 from openring import (
     config,
@@ -723,6 +723,17 @@ async def shutdown() -> None:
 @router.get("/api/talk/status")
 async def talk_status() -> dict[str, object]:
     return public_status()
+
+
+@router.get(
+    "/api/webrtc/ice-servers",
+    response_model=webrtc.IceServersResponse,
+    response_model_exclude_none=True,
+)
+async def webrtc_ice_servers(response: Response) -> webrtc.IceServersResponse:
+    """STUN and any configured TURN relays for the browser's RTCPeerConnection."""
+    response.headers["Cache-Control"] = "no-store"
+    return webrtc.IceServersResponse(ice_servers=await webrtc.ice_servers())
 
 
 @router.delete("/api/talk")

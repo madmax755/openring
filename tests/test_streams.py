@@ -1,7 +1,13 @@
 import asyncio
+import base64
+import hashlib
+import hmac
 import socket
 
-from openring import config, discovery, go2rtc, ring_mqtt, wizard
+import httpx
+from fastapi.testclient import TestClient
+
+from openring import config, discovery, go2rtc, httpclient, ring_mqtt, wizard
 from openring import webrtc as webrtc_mod
 from openring.routes import setup as setup_routes
 
@@ -237,3 +243,136 @@ def test_mdns_names_are_left_to_the_browser(app, monkeypatch):
     monkeypatch.setattr(socket, "getaddrinfo", no_mdns)
     assert addresses(webrtc_mod.webrtc_candidates("ringpi.local:8080")) == ["ringpi.local"]
     assert webrtc_mod.state.unresolved_hosts is None
+
+
+def test_ice_servers_defaults_to_stun_only(app, monkeypatch):
+    webrtc_mod.clear_ice_cache()
+    monkeypatch.setattr(config, "WEBRTC_TURN_URLS", "")
+    monkeypatch.setattr(config, "CLOUDFLARE_TURN_KEY_ID", "")
+    monkeypatch.setattr(config, "CLOUDFLARE_TURN_API_TOKEN", "")
+
+    res = TestClient(app).get("/api/webrtc/ice-servers")
+    assert res.status_code == 200
+    assert res.headers["cache-control"] == "no-store"
+    assert res.json() == {"iceServers": [{"urls": list(webrtc_mod.DEFAULT_STUN_URLS)}]}
+
+
+def test_ice_servers_mints_coturn_hmac_credentials(app, monkeypatch):
+    webrtc_mod.clear_ice_cache()
+    monkeypatch.setattr(
+        config,
+        "WEBRTC_TURN_URLS",
+        "turns:turn.example.com:443?transport=tcp, turn:turn.example.com:3478",
+    )
+    monkeypatch.setattr(config, "WEBRTC_TURN_SECRET", "super-shared-secret")
+    monkeypatch.setattr(config, "WEBRTC_TURN_TTL", 600)
+    monkeypatch.setattr(config, "CLOUDFLARE_TURN_KEY_ID", "")
+    monkeypatch.setattr(config, "CLOUDFLARE_TURN_API_TOKEN", "")
+
+    res = TestClient(app).get("/api/webrtc/ice-servers")
+    assert res.status_code == 200
+    servers = res.json()["iceServers"]
+    assert len(servers) == 2
+    turn = servers[1]
+    assert turn["urls"] == [
+        "turns:turn.example.com:443?transport=tcp",
+        "turn:turn.example.com:3478",
+    ]
+    expiry_str, tag = turn["username"].split(":")
+    assert tag == "openring"
+    assert int(expiry_str) > 0
+    expected = base64.b64encode(
+        hmac.new(b"super-shared-secret", turn["username"].encode(), hashlib.sha1).digest()
+    ).decode("ascii")
+    assert turn["credential"] == expected
+
+
+def test_ice_servers_supports_static_turn_credentials(app, monkeypatch):
+    webrtc_mod.clear_ice_cache()
+    monkeypatch.setattr(config, "WEBRTC_TURN_URLS", "turns:turn.example.com:443?transport=tcp")
+    monkeypatch.setattr(config, "WEBRTC_TURN_SECRET", "")
+    monkeypatch.setattr(config, "WEBRTC_TURN_USERNAME", "relay-user")
+    monkeypatch.setattr(config, "WEBRTC_TURN_CREDENTIAL", "relay-pass")
+    monkeypatch.setattr(config, "CLOUDFLARE_TURN_KEY_ID", "")
+    monkeypatch.setattr(config, "CLOUDFLARE_TURN_API_TOKEN", "")
+
+    res = TestClient(app).get("/api/webrtc/ice-servers")
+    assert res.status_code == 200
+    servers = res.json()["iceServers"]
+    assert servers[1] == {
+        "urls": ["turns:turn.example.com:443?transport=tcp"],
+        "username": "relay-user",
+        "credential": "relay-pass",
+    }
+
+
+def test_ice_servers_fetches_and_caches_cloudflare_turn(app, monkeypatch):
+    webrtc_mod.clear_ice_cache()
+    monkeypatch.setattr(config, "WEBRTC_TURN_URLS", "")
+    monkeypatch.setattr(config, "CLOUDFLARE_TURN_KEY_ID", "cf-key-123")
+    monkeypatch.setattr(config, "CLOUDFLARE_TURN_API_TOKEN", "cf-token-xyz")
+    monkeypatch.setattr(config, "WEBRTC_TURN_TTL", 3600)
+
+    calls = 0
+
+    class FakeClient:
+        async def post(self, url, headers=None, json=None):
+            nonlocal calls
+            calls += 1
+            assert (
+                url
+                == "https://rtc.live.cloudflare.com/v1/turn/keys/cf-key-123/credentials/generate-ice-servers"
+            )
+            assert headers == {"Authorization": "Bearer cf-token-xyz"}
+            assert json == {"ttl": 3600}
+            return httpx.Response(
+                200,
+                request=httpx.Request("POST", url),
+                json={
+                    "iceServers": {
+                        "urls": [
+                            "stun:stun.cloudflare.com:3478",
+                            "turns:turn.cloudflare.com:443?transport=tcp",
+                        ],
+                        "username": "cf-u",
+                        "credential": "cf-p",
+                    }
+                },
+            )
+
+    monkeypatch.setattr(httpclient, "http_client", FakeClient)
+
+    tc = TestClient(app)
+    first = tc.get("/api/webrtc/ice-servers")
+    second = tc.get("/api/webrtc/ice-servers")
+    assert first.status_code == 200
+    assert second.status_code == 200
+    assert calls == 1
+    assert first.json()["iceServers"][1] == {
+        "urls": [
+            "stun:stun.cloudflare.com:3478",
+            "turns:turn.cloudflare.com:443?transport=tcp",
+        ],
+        "username": "cf-u",
+        "credential": "cf-p",
+    }
+
+    webrtc_mod.clear_ice_cache()
+
+
+def test_ice_servers_falls_back_to_stun_when_cloudflare_errors(app, monkeypatch):
+    webrtc_mod.clear_ice_cache()
+    monkeypatch.setattr(config, "WEBRTC_TURN_URLS", "")
+    monkeypatch.setattr(config, "CLOUDFLARE_TURN_KEY_ID", "cf-key-123")
+    monkeypatch.setattr(config, "CLOUDFLARE_TURN_API_TOKEN", "cf-token-xyz")
+
+    class FailingClient:
+        async def post(self, url, headers=None, json=None):
+            raise httpx.ConnectError("network down")
+
+    monkeypatch.setattr(httpclient, "http_client", FailingClient)
+
+    res = TestClient(app).get("/api/webrtc/ice-servers")
+    assert res.status_code == 200
+    assert res.json() == {"iceServers": [{"urls": list(webrtc_mod.DEFAULT_STUN_URLS)}]}
+    webrtc_mod.clear_ice_cache()
