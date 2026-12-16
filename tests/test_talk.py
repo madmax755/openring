@@ -22,6 +22,7 @@ def talk(app):
     module._sessions = None
     module._set_key(None)
     module._hold_class = None
+    module._version_checked = None
     yield module
     module._sessions = None
     module._set_key(None)
@@ -698,6 +699,30 @@ def test_a_live_view_set_to_ring_mqtt_only_is_refused(app, talk, front_door, go2
         message = ws.receive_json()
     assert message["type"] == "error" and "ring-mqtt only" in message["value"]
     assert go2rtc.calls == []
+
+
+@pytest.mark.parametrize("version, refused", [("1.9.13", True), ("1.10.0", False),
+                                              ("1.11.2", False), ("unknown", False)])
+def test_a_go2rtc_without_renegotiation_is_refused(app, talk, front_door, go2rtc, upstream,
+                                                   monkeypatch, version, refused):
+    from fastapi.testclient import TestClient
+    monkeypatch.setattr(app, "STREAM_LINGER_SECONDS", 0)
+    enable_directly(talk)
+
+    async def versioned(method, path, params):
+        if path == "/api":
+            go2rtc.calls.append((method, path, dict(params)))
+            return 200, json.dumps({"version": version})
+        return await go2rtc(method, path, params)
+
+    monkeypatch.setattr(talk, "_go2rtc", versioned)
+    with TestClient(app.app).websocket_connect("/ws/ring?src=front_door") as ws:
+        message = ws.receive_json()
+    if refused:
+        assert message["type"] == "error" and "1.10.0" in message["value"]
+        assert calls_of(go2rtc, "PATCH") == []
+    else:
+        assert message == {"type": "ringoff/stage", "value": "dialing"}
 
 
 def test_a_registration_failure_reaches_the_browser(app, talk, front_door, monkeypatch, no_hold):

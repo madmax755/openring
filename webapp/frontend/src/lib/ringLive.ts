@@ -1,0 +1,229 @@
+/**
+ * Live view over go2rtc's own Ring connection, with the microphone added to
+ * the same connection on the first Talk press.
+ *
+ * One WebSocket (/ws/ring → go2rtc's `<stream>_ring` Ring source) and one
+ * RTCPeerConnection that receives the doorbell's video and audio. Pressing
+ * Talk renegotiates that connection: the audio transceiver goes from recvonly
+ * to sendrecv with the microphone attached, and go2rtc (≥ 1.10.0, its
+ * internal/webrtc renegotiate()) matches the new direction to the doorbell's
+ * speaker without touching the video. Video, the visitor and the user share
+ * one Ring session, and talking starts without a second connection.
+ *
+ * go2rtc's player (video-rtc.js) is not used here: it closes its WebSocket as
+ * soon as WebRTC plays, and go2rtc only accepts a renegotiation on the socket
+ * the connection was set up on. It also starts an MSE stream alongside.
+ */
+
+/** go2rtc's player uses the same STUN servers. The backend adds go2rtc's own
+ *  reachable address as candidates after each answer. */
+export const PC_CONFIG: RTCConfiguration = {
+  bundlePolicy: 'max-bundle',
+  iceServers: [{ urls: ['stun:stun.cloudflare.com:3478', 'stun:stun.l.google.com:19302'] }],
+}
+
+/** How long go2rtc may take to answer a renegotiation (the Ring session is
+ *  already up, so this is a local round trip). */
+const RENEGOTIATE_TIMEOUT_MS = 10_000
+
+/** The live view's side of talking. */
+export interface LiveMic {
+  /** Adds the microphone to the live connection. Renegotiates the first time;
+   *  instant afterwards. Rejects if the connection cannot carry it. */
+  attach(track: MediaStreamTrack): Promise<void>
+  /** Sends `track` to the doorbell, or nothing (null). Needs attach() first. */
+  send(track: MediaStreamTrack | null): Promise<void>
+}
+
+export interface RingLiveHandlers {
+  /** 1: the backend is asking Ring (registered, offer sent); 2: Ring answered. */
+  onStage(stage: 1 | 2): void
+  /** The live view cannot work this way; play it from ring-mqtt instead. */
+  onFail(reason: string): void
+}
+
+function fingerprint(sdp: string | undefined): string {
+  return /a=fingerprint:(\S+ \S+)/.exec(sdp ?? '')?.[1] ?? ''
+}
+
+export class RingLive implements LiveMic {
+  private readonly ws: WebSocket
+  private readonly pc: RTCPeerConnection
+  private readonly audio: RTCRtpTransceiver
+  private readonly media = new MediaStream()
+  private closed = false
+  private answered = false
+  private pending: { resolve: (sdp: string) => void; reject: (e: Error) => void } | null = null
+  private attached = false
+  // Renegotiations and track swaps run one at a time.
+  private queue: Promise<unknown> = Promise.resolve()
+
+  constructor(stream: string, private readonly video: HTMLVideoElement,
+              private readonly handlers: RingLiveHandlers) {
+    const pc = this.pc = new RTCPeerConnection(PC_CONFIG)
+    pc.addTransceiver('video', { direction: 'recvonly' })
+    this.audio = pc.addTransceiver('audio', { direction: 'recvonly' })
+
+    pc.addEventListener('track', ev => {
+      if (this.closed) return
+      this.media.addTrack(ev.track)
+      if (video.srcObject !== this.media) {
+        video.srcObject = this.media
+        this.play()
+      }
+    })
+    pc.addEventListener('icecandidate', ev => {
+      this.post({ type: 'webrtc/candidate', value: ev.candidate ? ev.candidate.candidate : '' })
+    })
+    pc.addEventListener('connectionstatechange', () => {
+      if (this.closed) return
+      if (pc.connectionState === 'failed') this.fail('The connection to the camera was lost.')
+      // 'disconnected' often recovers by itself; 'failed' follows if not.
+    })
+
+    const proto = location.protocol === 'https:' ? 'wss:' : 'ws:'
+    const ws = this.ws = new WebSocket(`${proto}//${location.host}/ws/ring?src=${encodeURIComponent(stream)}`)
+    ws.addEventListener('open', async () => {
+      try {
+        const offer = await pc.createOffer()
+        await pc.setLocalDescription(offer)
+        this.post({ type: 'webrtc/offer', value: offer.sdp })
+      } catch (e) {
+        this.fail(e instanceof Error ? e.message : 'Could not create the offer.')
+      }
+    })
+    ws.addEventListener('message', ev => this.onMessage(ev))
+    ws.addEventListener('close', () => {
+      if (this.closed) return
+      this.pending?.reject(new Error('The connection to the backend closed.'))
+      this.pending = null
+      // Before the answer the live view cannot start; afterwards the picture
+      // carries on, only talking (renegotiation) is no longer possible.
+      if (!this.answered) this.fail('The backend closed the connection.')
+    })
+  }
+
+  private post(msg: unknown) {
+    if (this.ws.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify(msg))
+  }
+
+  private onMessage(ev: MessageEvent) {
+    if (this.closed || typeof ev.data !== 'string') return
+    let msg: { type?: string; value?: string }
+    try { msg = JSON.parse(ev.data) } catch { return }
+    switch (msg.type) {
+      case 'ringoff/stage':
+        this.handlers.onStage(1)
+        break
+      case 'webrtc/answer':
+        if (!msg.value) break
+        if (this.pending) {
+          this.pending.resolve(msg.value)
+          this.pending = null
+        } else if (!this.answered) {
+          this.answered = true
+          this.handlers.onStage(2)
+          this.pc.setRemoteDescription({ type: 'answer', sdp: msg.value }).catch(e =>
+            this.fail(e instanceof Error ? e.message : 'The answer was not accepted.'))
+        }
+        break
+      case 'webrtc/candidate':
+        if (msg.value) {
+          this.pc.addIceCandidate({ candidate: msg.value, sdpMid: '0' })
+            .catch(() => { /* one bad candidate is no reason to stop */ })
+        }
+        break
+      case 'error':
+        if (this.pending) {
+          // A refused renegotiation leaves the live view as it was.
+          this.pending.reject(new Error(msg.value ?? 'go2rtc refused the microphone.'))
+          this.pending = null
+        } else if (!this.answered) {
+          this.fail(msg.value ?? 'go2rtc reported an error.')
+        }
+        break
+    }
+  }
+
+  private play() {
+    this.video.play().catch(e => {
+      // Browsers only autoplay sound after a user gesture; start muted then,
+      // like go2rtc's own player. The sound button unmutes.
+      if (!this.video.muted && e instanceof DOMException && e.name === 'NotAllowedError') {
+        this.video.muted = true
+        this.video.play().catch(() => { /* paused; the next gesture resumes it */ })
+      }
+    })
+  }
+
+  private fail(reason: string) {
+    if (this.closed) return
+    this.close()
+    this.handlers.onFail(reason)
+  }
+
+  private serial<T>(job: () => Promise<T>): Promise<T> {
+    const next = this.queue.then(job, job)
+    this.queue = next.catch(() => undefined)
+    return next
+  }
+
+  attach(track: MediaStreamTrack): Promise<void> {
+    return this.serial(async () => {
+      if (this.closed) throw new Error('The live view has ended.')
+      if (this.attached) { await this.audio.sender.replaceTrack(track); return }
+      if (!this.answered || this.ws.readyState !== WebSocket.OPEN) {
+        throw new Error('The live connection cannot add the microphone.')
+      }
+      const before = fingerprint(this.pc.remoteDescription?.sdp)
+      // The track goes in before the offer, so the offer declares it and
+      // go2rtc knows the stream it is about to receive.
+      await this.audio.sender.replaceTrack(track)
+      this.audio.direction = 'sendrecv'
+      try {
+        const offer = await this.pc.createOffer()
+        await this.pc.setLocalDescription(offer)
+        const answer = new Promise<string>((resolve, reject) => { this.pending = { resolve, reject } })
+        const timeout = new Promise<never>((_, reject) => setTimeout(
+          () => reject(new Error('go2rtc did not answer the renegotiation.')), RENEGOTIATE_TIMEOUT_MS))
+        this.post({ type: 'webrtc/offer', value: offer.sdp })
+        const sdp = await Promise.race([answer, timeout])
+        // A go2rtc without renegotiation answers a second offer with a new
+        // connection of its own; applying that would break the live view.
+        if (fingerprint(sdp) !== before) throw new Error('go2rtc answered with a new connection.')
+        await this.pc.setRemoteDescription({ type: 'answer', sdp })
+        this.attached = true
+      } catch (e) {
+        this.pending = null
+        try {
+          if (this.pc.signalingState === 'have-local-offer') {
+            await this.pc.setLocalDescription({ type: 'rollback' })
+          }
+        } catch { /* nothing to roll back */ }
+        this.audio.direction = 'recvonly'
+        await this.audio.sender.replaceTrack(null).catch(() => undefined)
+        throw e
+      }
+    })
+  }
+
+  send(track: MediaStreamTrack | null): Promise<void> {
+    return this.serial(async () => {
+      if (this.closed || !this.attached) return
+      // null sends nothing at all, rather than the silence a disabled track
+      // sends: with two viewers talking on one camera, only the one who
+      // holds the button reaches the doorbell.
+      await this.audio.sender.replaceTrack(track)
+    })
+  }
+
+  close() {
+    if (this.closed) return
+    this.closed = true
+    this.pending?.reject(new Error('The live view has ended.'))
+    this.pending = null
+    try { this.ws.close() } catch { /* already closed */ }
+    try { this.pc.close() } catch { /* already closed */ }
+    if (this.video.srcObject === this.media) this.video.srcObject = null
+  }
+}

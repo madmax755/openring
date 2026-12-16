@@ -1,13 +1,20 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { PC_CONFIG, type LiveMic } from '@/lib/ringLive'
 
 /**
  * Two-way talk: the browser's microphone, sent to the doorbell's speaker.
  *
- * One WebSocket (/ws/talk → go2rtc's `<stream>_talk` Ring source) and one
- * RTCPeerConnection carrying a single send-only Opus track, opened on the
- * first press and closed again shortly after the last release. Nothing is
- * received on it: the visitor is heard through the live view that is already
- * playing.
+ * With a live view that plays through go2rtc's Ring connection (`link`), the
+ * microphone is added to that connection on the first press (lib/ringLive.ts):
+ * no second connection, so talking starts at once. Otherwise — the live view
+ * fell back to ring-mqtt, or adding the microphone failed — one WebSocket
+ * (/ws/talk → go2rtc's `<stream>_ring` Ring source) and one RTCPeerConnection
+ * carrying a single send-only Opus track are opened on the first press and
+ * closed again shortly after the last release. Nothing is received on that
+ * one: the visitor is heard through the live view that is already playing.
+ *
+ * Either way the microphone stays open between presses and is released after
+ * TALK_IDLE_CLOSE_MS; between presses nothing is sent.
  *
  * go2rtc's own player (video-rtc.js) can request the microphone too, but it
  * swallows getUserMedia errors (an offer without a mic then fails with "codecs
@@ -31,13 +38,6 @@ export const TALK_MAX_SESSION_MS = 4 * 60_000
  *  battery doorbell; the backend allows 90 s. */
 export const TALK_CONNECT_TIMEOUT_MS = 60_000
 
-// The same STUN servers go2rtc's player uses. The backend adds go2rtc's own
-// reachable address as candidates after the answer, as it does for live view.
-const PC_CONFIG: RTCConfiguration = {
-  bundlePolicy: 'max-bundle',
-  iceServers: [{ urls: ['stun:stun.cloudflare.com:3478', 'stun:stun.l.google.com:19302'] }],
-}
-
 export function micAvailability(): TalkProblem | null {
   if (typeof window === 'undefined') return 'unsupported'
   // Browsers only offer the microphone to secure pages (HTTPS or localhost).
@@ -57,13 +57,18 @@ export const PROBLEM_TEXT: Record<TalkProblem, string> = {
 }
 
 interface Session {
-  ws: WebSocket
-  pc: RTCPeerConnection
   track: MediaStreamTrack
+  /** Whether the doorbell hears the microphone now. */
+  transmit(on: boolean): void
+  close(): void
   timers: ReturnType<typeof setTimeout>[]
 }
 
-export function useTalk(stream: string) {
+/**
+ * @param link The ring-source live view's connection, when the live view
+ *   plays through go2rtc's Ring source; null when it plays from ring-mqtt.
+ */
+export function useTalk(stream: string, link: LiveMic | null = null) {
   const [phase, setPhase] = useState<TalkPhase>('idle')
   const [transmitting, setTransmitting] = useState(false)
   const [problem, setProblem] = useState<TalkProblem | null>(() => micAvailability())
@@ -76,6 +81,9 @@ export function useTalk(stream: string) {
   const idleTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const transmitTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const mounted = useRef(true)
+  // Adding the microphone to the live connection failed once: use a
+  // connection of its own from then on, for as long as this live view lasts.
+  const linkFailed = useRef(false)
 
   const end = useCallback((reason?: string) => {
     clearTimeout(idleTimer.current)
@@ -86,9 +94,8 @@ export function useTalk(stream: string) {
     starting.current = null
     if (s) {
       s.timers.forEach(clearTimeout)
+      s.close()
       s.track.stop()               // the browser's mic indicator goes off
-      try { s.pc.close() } catch { /* already closed */ }
-      try { s.ws.close() } catch { /* already closed */ }
     }
     if (!mounted.current) return
     setTransmitting(false)
@@ -107,9 +114,37 @@ export function useTalk(stream: string) {
   const applyTransmit = useCallback(() => {
     const s = session.current
     const on = wantTransmit.current && !!s
-    if (s) s.track.enabled = on
+    if (s) s.transmit(on)
     setTransmitting(on)
   }, [])
+
+  /** The microphone on the live view's own connection. */
+  const openOnLiveView = useCallback(async (live: LiveMic, track: MediaStreamTrack): Promise<Session | null> => {
+    const s: Session = {
+      track,
+      timers: [],
+      transmit: on => {
+        track.enabled = on
+        live.send(on ? track : null).catch(() => { /* the live view has ended */ })
+      },
+      close: () => { live.send(null).catch(() => { /* the live view has ended */ }) },
+    }
+    setPhase('connecting')
+    try {
+      await live.attach(track)
+    } catch (e) {
+      console.warn('Talk: could not add the microphone to the live view; using a connection of its own.', e)
+      linkFailed.current = true
+      return null
+    }
+    if (!mounted.current || !starting.current) { s.close(); track.stop(); return null }
+    session.current = s
+    s.timers.push(setTimeout(() => {
+      if (session.current === s) end('Talk ended after 4 minutes. Press again to keep talking.')
+    }, TALK_MAX_SESSION_MS))
+    setPhase('live')
+    return s
+  }, [end])
 
   const open = useCallback(async (): Promise<Session | null> => {
     const unavailable = micAvailability()
@@ -137,11 +172,26 @@ export function useTalk(stream: string) {
     track.enabled = false
     if (!mounted.current || !starting.current) { track.stop(); return null }
 
+    if (link && !linkFailed.current) {
+      const s = await openOnLiveView(link, track)
+      if (s) return s
+      if (!mounted.current || !starting.current) { track.stop(); return null }
+      // Fall through: a connection of its own, as with a ring-mqtt live view.
+    }
+
     const pc = new RTCPeerConnection(PC_CONFIG)
     pc.addTransceiver(track, { direction: 'sendonly' })
     const proto = location.protocol === 'https:' ? 'wss:' : 'ws:'
     const ws = new WebSocket(`${proto}//${location.host}/ws/talk?src=${encodeURIComponent(stream)}`)
-    const s: Session = { ws, pc, track, timers: [] }
+    const s: Session = {
+      track,
+      timers: [],
+      transmit: on => { track.enabled = on },
+      close: () => {
+        try { pc.close() } catch { /* already closed */ }
+        try { ws.close() } catch { /* already closed */ }
+      },
+    }
     session.current = s
     setPhase('connecting')
 
@@ -199,7 +249,7 @@ export function useTalk(stream: string) {
       if (session.current === s) end('Talk ended after 4 minutes. Press again to keep talking.')
     }, TALK_MAX_SESSION_MS))
     return s
-  }, [stream, fail, end, applyTransmit])
+  }, [stream, link, openOnLiveView, fail, end, applyTransmit])
 
   const scheduleIdleClose = useCallback(() => {
     clearTimeout(idleTimer.current)
@@ -247,9 +297,11 @@ export function useTalk(stream: string) {
     setPhase('idle')
   }, [end])
 
-  // Closing the view, switching camera or leaving the page ends the session.
+  // Closing the view, switching camera or leaving the page ends the session,
+  // and so does the live view changing connection (it fell back to ring-mqtt).
   useEffect(() => {
     mounted.current = true
+    linkFailed.current = false
     const onHide = () => end()
     window.addEventListener('pagehide', onHide)
     return () => {
@@ -257,7 +309,7 @@ export function useTalk(stream: string) {
       mounted.current = false
       end()
     }
-  }, [stream, end])
+  }, [stream, link, end])
 
   return { phase, transmitting, problem, detail, notice, press, release, toggle, end, reset }
 }

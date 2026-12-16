@@ -278,6 +278,32 @@ async def discover(token: str) -> tuple[str, list[dict]]:
     return current, cameras
 
 
+_version_checked: tuple[float, bool] | None = None
+
+
+async def go2rtc_renegotiates() -> bool:
+    """Whether the running go2rtc accepts a second offer on a WebRTC
+    connection as renegotiation (1.10.0, "Add WebRTC renegotiation for two-way
+    audio"). An older one answers it with a new connection of its own, which
+    would break the live view the moment Talk is pressed. An answer that does
+    not say is given the benefit of the doubt: the browser also checks that the
+    renegotiation answer belongs to its connection."""
+    global _version_checked
+    now = time.monotonic()
+    if _version_checked is not None and now - _version_checked[0] < 300:
+        return _version_checked[1]
+    ok = True
+    try:
+        status, text = await _go2rtc("GET", "/api", {})
+        found = re.match(r"v?(\d+)\.(\d+)\.(\d+)", str(json.loads(text).get("version") or ""))
+        if status < 300 and found:
+            ok = tuple(int(n) for n in found.groups()) >= (1, 10, 0)
+    except Exception:
+        pass
+    _version_checked = (now, ok)
+    return ok
+
+
 async def _register(name: str, src: str) -> bool:
     # PATCH, not PUT: PUT also tries to write the stream (and its token) into
     # go2rtc.yaml (internal/streams/api.go PatchConfig). PATCH stays in memory.
@@ -793,6 +819,10 @@ async def ring_live_proxy(websocket: WebSocket, src: str):
         found = _camera_for(src)
         if found is not None and live_source(found[0]) != "ring":
             await _send_error(websocket, "The live view is set to use ring-mqtt only.")
+            return
+        if found is not None and not await go2rtc_renegotiates():
+            await _send_error(websocket, "The live view through go2rtc's Ring source needs "
+                                         "go2rtc 1.10.0 or newer.")
             return
         await _ring_session(websocket, src, "live view", None)
     finally:
