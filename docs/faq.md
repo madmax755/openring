@@ -27,7 +27,7 @@ Battery cameras, wired doorbells, and indoor/outdoor cams that ring-mqtt support
 
 ## Can multiple people use it?
 
-There is **one shared dashboard password** (optional), not separate user accounts. Several browsers can stay logged in at once (each gets its own session cookie, up to 30 days). Everyone shares the same cameras, settings, and recordings.
+There is **one shared dashboard password** (set during setup), not separate user accounts. Several browsers can stay logged in at once (each gets its own session cookie, up to 30 days). Everyone shares the same cameras, settings, and recordings.
 
 ## Where is my data? Is it private?
 

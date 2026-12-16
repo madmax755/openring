@@ -2,31 +2,23 @@
 
 ## Branches
 
-Work lands on `staging` first; `main` only ever receives merges from it.
+Open pull requests against `main`. CI runs on every pull request; images are only published from `main` and from version tags.
 
-| Branch | CI | Image tag |
+| Ref | CI | Image tag |
 |---|---|---|
-| `staging` | tests + typecheck, then build | `ghcr.io/…:staging` |
-| `main` | tests + typecheck, then build | `ghcr.io/…:main` and `:latest` |
-| tag `v*` | — | `:1.4.2`, `:1.4` + GitHub release |
+| pull request | backend tests, frontend typecheck, lint, unit tests, build | — (built, not pushed) |
+| `main` | the same, then build and push | `ghcr.io/…:main` and `:latest` |
+| tag `v*` | the same, then build and push | `:2.0.0`, `:2.0` + GitHub release with a ZIP |
 
-`main` is protected: no direct pushes, and the `Tests` job has to pass before a pull request can be merged. To try a change before it reaches `main`, point the images at `:staging` in `docker-compose.override.yml`:
-
-```yaml
-services:
-  webapp:   { image: ghcr.io/madmax755/ring-off-webapp:staging }
-  recorder: { image: ghcr.io/madmax755/ring-off-recorder:staging }
-```
+See [CONTRIBUTING.md](https://github.com/madmax755/ring-off/blob/main/CONTRIBUTING.md) for the checklist.
 
 ## Build from source
 
-`docker-compose.yml` still lists historical upstream GHCR image names. For openring, build locally (recommended) with the dev override:
-
 ```bash
-docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d
+docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --build
 ```
 
-This builds `webapp` and `recorder` from source and tags them `ring-off-webapp:dev` / `ring-off-recorder:dev`. The other services (`mosquitto`, `ring-mqtt`, `go2rtc`) are unchanged.
+This builds `webapp` and `recorder` from source and tags them `ring-off-webapp:dev` / `ring-off-recorder:dev`, and publishes the internal ports on `127.0.0.1`. The other services (`mosquitto`, `ring-mqtt`, `go2rtc`) are unchanged.
 
 ## Backend hot-reload
 

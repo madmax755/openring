@@ -33,7 +33,7 @@ jobs:
       - name: Build release archive
         run: |
           version="${{ steps.version.outputs.version }}"
-          dir="ring-off-v${version}"
+          dir="openring-v${version}"
           mkdir -p "${dir}/config"
           cp docker-compose.yml "${dir}/"
           cp docker-compose.override.yml.example "${dir}/"
@@ -47,6 +47,6 @@ jobs:
         with:
           name: v${{ steps.version.outputs.version }}
           body_path: release_notes.md
-          files: ring-off-v${{ steps.version.outputs.version }}.zip
+          files: openring-v${{ steps.version.outputs.version }}.zip
           draft: false
           prerelease: false

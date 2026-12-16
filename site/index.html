@@ -240,7 +240,7 @@
           <div class="tile"><svg><use href="#i-home"/></svg><b><span lang="de">Lokal gespeichert</span><span lang="en">Stored locally</span></b><span lang="de">Alles in <code>data/</code> auf deinem Rechner.</span><span lang="en">Everything in <code>data/</code> on your machine.</span></div>
           <div class="tile"><svg><use href="#i-card"/></svg><b><span lang="de">Kein Abo</span><span lang="en">No subscription</span></b><span lang="de">Aufnahmen und Verlauf ohne Ring Protect.</span><span lang="en">Recordings and history without Ring Protect.</span></div>
           <div class="tile"><svg><use href="#i-db"/></svg><b><span lang="de">NAS-fähig</span><span lang="en">NAS-ready</span></b><span lang="de">Aufnahmeordner mit zwei Zeilen aufs NAS legen.</span><span lang="en">Point recordings at your NAS in two lines.</span></div>
-          <div class="tile"><svg><use href="#i-lock"/></svg><b><span lang="de">Passwortschutz</span><span lang="en">Password protection</span></b><span lang="de">Optionales Login, Passwort als bcrypt-Hash.</span><span lang="en">Optional login, password stored as bcrypt hash.</span></div>
+          <div class="tile"><svg><use href="#i-lock"/></svg><b><span lang="de">Passwortschutz</span><span lang="en">Password protection</span></b><span lang="de">Login bei der Einrichtung, Passwort als bcrypt-Hash.</span><span lang="en">Login set up by the wizard, password stored as bcrypt hash.</span></div>
         </div>
       </div>
     </div>
@@ -267,9 +267,7 @@
             </div>
             <div class="cmd">
               <div class="cmd-h"><b>2</b><span lang="de">Stack starten</span><span lang="en">Start the stack</span></div>
-              <pre><button class="copy" type="button"><span lang="de">Kopieren</span><span lang="en">Copy</span></button><code><span class="p">$ </span>docker build -t ring-off-webapp:local ./webapp
-<span class="p">$ </span>docker build -t ring-off-recorder:local ./recorder
-<span class="p">$ </span>docker compose up -d</code></pre>
+              <pre><button class="copy" type="button"><span lang="de">Kopieren</span><span lang="en">Copy</span></button><code><span class="p">$ </span>docker compose up -d</code></pre>
             </div>
             <div class="cmd">
               <div class="cmd-h"><b>3</b><span lang="de">Browser öffnen und Assistent folgen</span><span lang="en">Open the browser and follow the wizard</span></div>

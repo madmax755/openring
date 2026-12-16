@@ -20,24 +20,20 @@ git clone https://github.com/madmax755/ring-off.git
 cd ring-off
 ```
 
-### 2. Build and start
-
-`docker-compose.yml` still lists historical upstream image names. **Build from this repo** and point Compose at local tags:
+### 2. Start
 
 ```bash
-docker build -t ring-off-webapp:local ./webapp
-docker build -t ring-off-recorder:local ./recorder
-
-cat > docker-compose.override.yml <<'EOF'
-services:
-  webapp:
-    image: ring-off-webapp:local
-  recorder:
-    image: ring-off-recorder:local
-EOF
-
 docker compose up -d
 ```
+
+This pulls the prebuilt multi-arch images (amd64 and arm64) for the webapp and recorder from `ghcr.io/madmax755`, plus ring-mqtt, go2rtc and Mosquitto.
+
+::: details Build from source instead
+```bash
+docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --build
+```
+The dev override builds webapp and recorder from your checkout and publishes the internal ports on `127.0.0.1`.
+:::
 
 Check the five containers:
 
@@ -72,7 +68,7 @@ The wizard runs once (or again from **Settings → Run setup again**).
 | **Devices** | Cameras and chimes appear as ring-mqtt announces them (can take a short while). |
 | **Cameras** | Rename (“Front Door”) and hide ones you don’t want on the dashboard. |
 | **Alerts** | Optional recording + notifications; send a test. |
-| **Finish** | Optional dashboard password. |
+| **Finish** | Dashboard password (at least 8 characters). Skipping it needs an explicit confirmation. |
 
 ### How Ring login / 2FA works
 

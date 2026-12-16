@@ -3,7 +3,7 @@
 How to reach the dashboard safely from phones away from home.
 
 ::: danger Do not publish plain HTTP to the internet
-PWA install, Web Push, and the microphone for two-way talk need a **secure context** (HTTPS or localhost). The optional dashboard password is **not** a full edge firewall. Prefer a VPN (Tailscale) or a reverse proxy with TLS.
+PWA install, Web Push, and the microphone for two-way talk need a **secure context** (HTTPS or localhost). The dashboard password is **not** a full edge firewall. Prefer a VPN (Tailscale) or a reverse proxy with TLS.
 :::
 
 ## What must stay reachable

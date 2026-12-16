@@ -5,8 +5,7 @@
 ```bash
 cd ring-off   # your clone
 git pull
-docker build -t ring-off-webapp:local ./webapp
-docker build -t ring-off-recorder:local ./recorder
+docker compose pull
 docker compose up -d
 ```
 
@@ -25,15 +24,17 @@ Or keep your edits: `git stash && git pull && git stash pop`. See [Installation]
 
 Read **Upgrading** notes in the [changelog](https://github.com/madmax755/ring-off/blob/main/CHANGELOG.md) before jumping minor versions.
 
-### Images from CI (optional)
+### Pinning a version
 
-CI publishes `ghcr.io/madmax755/ring-off-webapp` and `…-recorder`. Stock `docker-compose.yml` still lists historical upstream names — prefer `:local` builds (above) until that follow-up lands. To pin a CI tag explicitly:
+`docker-compose.yml` follows `latest`. To stay on one release, pin it in `docker-compose.override.yml`:
 
 ```yaml
 services:
-  webapp:   { image: ghcr.io/madmax755/ring-off-webapp:1.4.2 }
-  recorder: { image: ghcr.io/madmax755/ring-off-recorder:1.4.2 }
+  webapp:   { image: ghcr.io/madmax755/ring-off-webapp:2.0.0 }
+  recorder: { image: ghcr.io/madmax755/ring-off-recorder:2.0.0 }
 ```
+
+Tags: `latest` (main), `X.Y.Z`, `X.Y`.
 
 ## What to back up
 

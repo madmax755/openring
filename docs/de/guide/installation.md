@@ -20,30 +20,20 @@ git clone https://github.com/madmax755/ring-off.git
 cd ring-off
 ```
 
-### 2. Stack bauen und starten
-
-`docker-compose.yml` listet aus Deploy-Kompatibilitätsgründen noch historische Upstream-Image-Namen. **Baue webapp und recorder aus diesem Repository**, statt jene Images als openring-Releases zu ziehen:
+### 2. Stack starten
 
 ```bash
-docker build -t ring-off-webapp:local ./webapp
-docker build -t ring-off-recorder:local ./recorder
-
-cat > docker-compose.override.yml <<'EOF'
-services:
-  webapp:
-    image: ring-off-webapp:local
-  recorder:
-    image: ring-off-recorder:local
-EOF
-
 docker compose up -d
 ```
 
-Für eine lokale Entwicklungsmaschine reicht auch das Dev-Override (veröffentlicht zusätzlich interne Ports auf localhost):
+Das lädt die fertigen Multi-Arch-Images (amd64 und arm64) für webapp und recorder von `ghcr.io/madmax755` sowie ring-mqtt, go2rtc und Mosquitto.
 
+::: details Stattdessen aus dem Quellcode bauen
 ```bash
 docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --build
 ```
+Das Dev-Override baut webapp und recorder aus deinem Checkout und veröffentlicht die internen Ports auf `127.0.0.1`.
+:::
 
 ::: tip Keine Config-Dateien kopieren
 `config/go2rtc.yaml` wird beim ersten Start automatisch angelegt, und Kameras werden eingetragen, sobald sie gefunden werden. Es gibt keine `.env` zum Ausfüllen – die RTSP-Zugangsdaten für den internen Stream-Server von ring-mqtt erzeugt ring-mqtt selbst, openring übernimmt sie automatisch.

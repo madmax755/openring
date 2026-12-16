@@ -2,25 +2,17 @@
 
 ## Branches {#branches}
 
-Änderungen landen zuerst auf `staging`; `main` bekommt nur Merges von dort.
+Pull Requests gehen gegen `main`. Die CI läuft bei jedem Pull Request; Images werden nur von `main` und von Versions-Tags veröffentlicht.
 
-| Branch | CI | Image-Tag |
+| Ref | CI | Image-Tag |
 |---|---|---|
-| `staging` | Tests + Typecheck, dann Build | `ghcr.io/…:staging` |
-| `main` | Tests + Typecheck, dann Build | `ghcr.io/…:main` und `:latest` |
-| Tag `v*` | – | `:1.4.2`, `:1.4` + GitHub-Release |
+| Pull Request | Backend-Tests, Frontend-Typecheck, Lint, Unit-Tests, Build | – (gebaut, nicht gepusht) |
+| `main` | dasselbe, dann Build und Push | `ghcr.io/…:main` und `:latest` |
+| Tag `v*` | dasselbe, dann Build und Push | `:2.0.0`, `:2.0` + GitHub-Release mit ZIP |
 
-`main` ist geschützt: keine direkten Pushes, und der Job `Tests` muss grün sein, bevor ein Pull Request gemergt werden kann. Um eine Änderung vor `main` auszuprobieren, zeig die Images in `docker-compose.override.yml` auf `:staging`:
-
-```yaml
-services:
-  webapp:   { image: ghcr.io/madmax755/ring-off-webapp:staging }
-  recorder: { image: ghcr.io/madmax755/ring-off-recorder:staging }
-```
+Die Checkliste steht in [CONTRIBUTING.md](https://github.com/madmax755/ring-off/blob/main/CONTRIBUTING.md).
 
 ## Aus dem Quellcode bauen {#build-from-source}
-
-`docker-compose.yml` listet noch historische Upstream-GHCR-Image-Namen. Für openring lokal bauen (empfohlen) mit dem Dev-Override:
 
 ```bash
 docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d
