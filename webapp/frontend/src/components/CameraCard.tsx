@@ -1,6 +1,7 @@
 import { memo, useCallback, useEffect, useRef, useState } from 'react'
 import { Battery, BatteryFull, BatteryLow, BatteryMedium, Loader2, Maximize2, Play, Square, VideoOff, Wifi, WifiLow, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import TalkButton from '@/components/TalkButton'
 import { useModal } from '@/hooks/useModal'
 import { useVideoRtc } from '@/hooks/useVideoRtc'
 import { reportAspect, useAspect } from '@/lib/aspect'
@@ -740,6 +741,12 @@ function CameraCard({ camera, deviceState, snapshot, streamStatus, expandRequest
 
             {!expanded && active && hasPicture && (
               <div className="absolute left-3 top-3">{liveBadge}</div>
+            )}
+
+            {/* Only once the picture is up: the camera is awake then, so the
+                talk session does not start a second wake-up in parallel. */}
+            {expanded && active && hasPicture && camera.talk && (
+              <TalkButton stream={camera.stream} label={camera.name} mediaRoot={dialogRef} />
             )}
 
             {active && stillWatching && (

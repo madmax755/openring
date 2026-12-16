@@ -9,6 +9,7 @@ import { Badge } from '@/components/ui/badge'
 import CameraEditor from '@/components/CameraEditor'
 import NotificationSettings, { IosInstallGuide } from '@/components/NotificationSettings'
 import { Field, NumberField, Row, Section, ToggleRow } from '@/components/SettingsParts'
+import TalkSettings from '@/components/TalkSettings'
 import { ThemeSegmented } from '@/components/ThemeToggle'
 import { api, errorMessage } from '@/lib/api'
 import { isIos, isStandalone, promptInstall, usePwa } from '@/lib/pwa'
@@ -255,6 +256,8 @@ export default function SettingsSheet({ open, onOpenChange, onCamerasChanged, ca
                 </Section>
               </>
             )}
+
+            <TalkSettings onChanged={onCamerasChanged} />
 
             <Section icon={RotateCcw} title="Ring account">
               <div className="flex items-center justify-between gap-3 px-4 py-3.5">

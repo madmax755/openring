@@ -6,6 +6,18 @@ export interface Camera {
   has_snapshot?: boolean
   /** Optional: used as the snapshot cache key when the backend provides it. */
   snapshot_version?: number | null
+  /** Two-way talk is set up for this camera (Settings → Two-way talk). */
+  talk?: boolean
+}
+
+export interface TalkStatus {
+  enabled: boolean
+  status: 'off' | 'ok' | 'reauth'
+  cameras: { device_id: string; name: string }[]
+  unmatched: string[]
+  error: string | null
+  enabled_at: number | null
+  token_updated_at: number | null
 }
 
 /**
