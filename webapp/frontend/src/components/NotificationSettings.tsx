@@ -388,7 +388,7 @@ function OtherChannels({ settings, patch }: Pick<Props, 'settings' | 'patch'>) {
               value={settings.dashboard_url} onChange={e => patch({ dashboard_url: e.target.value })} />
           </Field>
           {settings.dashboard_url !== location.origin && (
-            <Button type="button" variant="outline" size="sm" className="h-10 w-full rounded-xl"
+            <Button type="button" variant="outline" size="sm" className="h-11 w-full rounded-xl"
               onClick={() => patch({ dashboard_url: location.origin })}>
               Use this address ({location.host})
             </Button>
@@ -406,7 +406,7 @@ function OtherChannels({ settings, patch }: Pick<Props, 'settings' | 'patch'>) {
         <p className="text-xs leading-relaxed text-muted-foreground">
           ntfy: <code className="text-foreground">https://ntfy.sh/topic</code> · Gotify: <code className="break-all text-foreground">https://host/message?token=…</code>
         </p>
-        <Button type="button" variant="outline" size="sm" className="h-10 w-full rounded-xl"
+        <Button type="button" variant="outline" size="sm" className="h-11 w-full rounded-xl"
           disabled={testing || !settings.notify_url} onClick={testNotification}>
           {testing ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
           Send a test to this URL
@@ -440,7 +440,7 @@ function QuietHoursZone({ stored, browserZone, onUseBrowser }: {
         {stored ? <>Saved for <span className="font-medium text-foreground">{stored}</span></> : 'Times in the server\'s local time'}
       </p>
       <button type="button" onClick={onUseBrowser}
-        className="-my-2 min-h-[40px] rounded-full px-2 text-xs font-medium text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+        className="-my-2 min-h-[44px] rounded-full px-2 text-xs font-medium text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
         Use {browserZone}
       </button>
     </div>

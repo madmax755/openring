@@ -122,7 +122,7 @@ export default function Dashboard({ onConnectionRefused }: Props) {
       setCamError(null)
     } catch (err) {
       if (seq !== loadSeq.current) return
-      setCamError(errorMessage(err, 'Could not load the cameras.'))
+      setCamError(`Could not load the cameras: ${errorMessage(err, 'unknown error')}`)
     } finally {
       if (seq === loadSeq.current) {
         setRefreshing(false)
@@ -231,7 +231,13 @@ export default function Dashboard({ onConnectionRefused }: Props) {
       const camera = findCamera(cameras, route.id)
       // Opening the live view starts the stream — that is what the tap on
       // "View live" asked for. Nothing starts without such a tap.
-      if (camera) setExpandRequest({ cameraId: camera.id, token: Date.now() })
+      if (camera) {
+        // A notification tapped while a sheet was open: the live view goes on
+        // top, not underneath it (the sheets are later in the page).
+        setSettingsOpen(false)
+        setHaSheetOpen(false)
+        setExpandRequest({ cameraId: camera.id, token: Date.now() })
+      }
       else showNotice('That camera is no longer available')
     } else {
       if (!historyLoaded) return  // wait for the event history
@@ -333,7 +339,7 @@ export default function Dashboard({ onConnectionRefused }: Props) {
 
       {/* Header */}
       <header className="sticky top-0 z-30 border-b bg-background/80 pt-[var(--safe-top)] backdrop-blur-md">
-        <div className="mx-auto flex h-14 max-w-[1600px] items-center gap-1 px-safe">
+        <div className="relative mx-auto flex h-14 max-w-[1600px] items-center gap-1 px-safe">
           <h1><Wordmark /></h1>
           <span className="flex-1" />
           <HealthIndicator connected={connected} everConnected={everConnected} cameraCount={cameras.length} />
@@ -366,7 +372,7 @@ export default function Dashboard({ onConnectionRefused }: Props) {
             <div role="alert"
               className="mb-4 flex items-center justify-between gap-3 rounded-2xl bg-destructive/10 px-4 py-3 text-sm text-destructive">
               <span>{camError}</span>
-              <Button size="sm" variant="outline" className="h-9 shrink-0 rounded-full" disabled={refreshing}
+              <Button size="sm" variant="outline" className="h-11 shrink-0 rounded-full px-4" disabled={refreshing}
                 onClick={() => loadCameras()}>
                 Retry
               </Button>
@@ -470,7 +476,7 @@ export default function Dashboard({ onConnectionRefused }: Props) {
       )}
 
       {/* Toasts: above the bottom bar on a phone, bottom-right on a desktop */}
-      <div className="pointer-events-none fixed inset-x-3 bottom-[calc(5rem+var(--safe-bottom))] z-40 flex flex-col items-stretch gap-2
+      <div className="pointer-events-none fixed bottom-[calc(5rem+var(--safe-bottom))] left-[max(0.75rem,var(--safe-left))] right-[max(0.75rem,var(--safe-right))] z-40 flex flex-col items-stretch gap-2
         lg:inset-x-auto lg:bottom-6 lg:right-6 lg:w-[380px]"
         role="status" aria-live="polite">
         {notices.map(notice => (

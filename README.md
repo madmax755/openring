@@ -25,8 +25,8 @@ openring is Max Kendall's fork of [m4rcelnoel/ring-off](https://github.com/m4rce
 - **Person detection** badges in the event feed
 - **Motion & ding recording** — clips on disk, per-type toggles and retention
 - **Recordings browser** — play and delete clips from the UI
-- **Push notifications** — Web Push, plus optional ntfy / Gotify
-- **Two-way talk** — microphone over HTTPS (see Settings)
+- **Push notifications** — Web Push, plus optional ntfy / Gotify. A tap opens that camera live (Talk ready); **See event** opens the clip
+- **Two-way talk** — microphone over HTTPS; **Talk** on the card live view and the large view (see Settings)
 - **Auto-discovery** — cameras from MQTT added to go2rtc automatically
 - **Optional password** — bcrypt login for the dashboard
 - **Device status** — battery and WiFi where Ring reports them
@@ -126,7 +126,19 @@ Full list: [`docs/configuration/environment.md`](docs/configuration/environment.
 
 Recording toggles, clip duration/retention, notification URL, Web Push, dashboard password, Home Assistant URL/token, camera rename/hide — stored in `data/webapp/settings.json`.
 
+### Notifications
+
+Alerts go to every device enabled under **Settings → Notifications** (Web Push) and, optionally, to an ntfy or Gotify URL.
+
+Each alert is titled with the camera name. Tapping it opens that camera live, with the **Talk** button ready if two-way talk is on — after a ring the camera is already awake, so the picture comes up quickly; **See event** opens the event in the timeline with its clip instead. A doorbell alert is sent at once; a picture taken when the camera wakes is added to it a few seconds later (only while the camera is already awake for a recording or a viewer — it is never woken just for a picture). On ntfy the picture is attached as a link when a Dashboard address is set, otherwise uploaded; servers that refuse attachments still get the text.
+
+Rules, all in the same settings section: doorbell, people and other motion separately; a per-camera motion cooldown; muted cameras; quiet hours in your own time zone, optionally letting the doorbell through; and **Snooze** (1 h or until morning), also reachable from the bottom bar.
+
+Two-way talk is turned on per installation under **Settings → Two-way talk**, with one more Ring sign-in for go2rtc's own Ring connection. A **Talk** button then appears on the camera card's live view and in the large view: hold to talk on a phone, click on a computer.
+
 ### Ports
+
+Only two ports are published. Everything else talks over the Docker network.
 
 | Service | Port | Published | Purpose |
 |---|---|---|---|

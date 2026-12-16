@@ -106,7 +106,7 @@ export default function Timeline({ events, cameras, lastEventAt, stickyClass = '
       return sig
     } catch (err) {
       if (seq !== loadSeq.current) return null
-      setLoadError(errorMessage(err, 'Could not load the recordings.'))
+      setLoadError(`Could not load the recordings: ${errorMessage(err, 'unknown error')}`)
       setClips(prev => prev ?? [])
       return null
     } finally {
@@ -257,7 +257,7 @@ export default function Timeline({ events, cameras, lastEventAt, stickyClass = '
               aria-pressed={kindFilter === f.key}
               onClick={() => { setKindFilter(f.key); setLimit(PAGE_SIZE) }}
               className={cn(
-                'h-9 min-w-0 flex-1 rounded-lg px-2 text-[13px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                'relative h-9 min-w-0 flex-1 rounded-lg px-2 text-[13px] after:absolute after:-inset-y-1 after:inset-x-0 after:content-[\'\'] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
                 kindFilter === f.key
                   ? 'bg-card text-foreground shadow-card'
                   : 'text-muted-foreground hover:text-foreground')}
@@ -276,7 +276,7 @@ export default function Timeline({ events, cameras, lastEventAt, stickyClass = '
             aria-label="Filter by camera"
             value={activeCamera}
             onChange={e => { setCameraFilter(e.target.value); setLimit(PAGE_SIZE) }}
-            className="h-11 w-full rounded-xl border border-input bg-card px-3 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="h-11 w-full rounded-xl border border-input bg-card px-3 text-base text-foreground sm:text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             <option value="all">All cameras</option>
             {deviceIds.map(id => (
@@ -290,7 +290,7 @@ export default function Timeline({ events, cameras, lastEventAt, stickyClass = '
         <div role="alert"
           className="mt-3 flex items-start justify-between gap-3 rounded-xl bg-destructive/10 px-4 py-3 text-sm text-destructive">
           <span>{actionError ?? loadError}</span>
-          <button type="button" className="shrink-0 font-medium underline underline-offset-2"
+          <button type="button" className="-my-3 min-h-[44px] shrink-0 px-1 font-medium underline underline-offset-2"
             onClick={() => (actionError ? setActionError(null) : load())}>
             {actionError ? 'Dismiss' : 'Retry'}
           </button>
@@ -422,7 +422,7 @@ const TimelineRow = memo(function TimelineRow({ item, name, open, deleting, onTo
           </p>
         </div>
         {openable && (
-          <Button variant={open ? 'secondary' : 'soft'} className="h-10 shrink-0 rounded-full px-3.5"
+          <Button variant={open ? 'secondary' : 'soft'} className="h-11 shrink-0 rounded-full px-3.5"
             aria-expanded={open}
             aria-label={open ? 'Close' : clip ? `Play clip from ${time}` : `Show picture from ${time}`}
             onClick={() => { setFailed(false); onToggle() }}>
