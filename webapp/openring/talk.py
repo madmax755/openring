@@ -68,9 +68,11 @@ from openring import (
     storage,
     webrtc,
 )
+from openring.live_debug import LiveDebug
 
 if TYPE_CHECKING:
     from websockets.asyncio.client import ClientConnection
+
 
 log = logging.getLogger(__name__)
 
@@ -787,6 +789,7 @@ class _Viewer:
     inbox: asyncio.Queue[Any]
     reader_task: asyncio.Task[None]
     host_header: str
+    debug: LiveDebug
 
 
 def _host_header(websocket: WebSocket) -> str:
@@ -808,13 +811,17 @@ async def _camera_state(device_id: str | None) -> str:
     return state
 
 
-async def _read_client(websocket: WebSocket, inbox: asyncio.Queue[Any]) -> None:
+async def _read_client(websocket: WebSocket, inbox: asyncio.Queue[Any], debug: LiveDebug) -> None:
     try:
         with contextlib.suppress(*_CLOSED):
             while True:
                 message = await websocket.receive()
                 if message["type"] == "websocket.disconnect":
                     break
+                text = message.get("text") or ""
+                if text.startswith("live-debug:"):
+                    debug.sample(text.removeprefix("live-debug:"))
+                    continue
                 await inbox.put(message)
     finally:
         inbox.put_nowait(None)
@@ -853,12 +860,13 @@ async def _to_client(viewer: _Viewer, upstream: ClientConnection) -> None:
                 viewer.pool.keep_alive(viewer.entry)
                 # Candidates are only accepted once the answer is
                 # set, so they follow it directly.
-                for candidate in await asyncio.to_thread(
-                    webrtc.webrtc_candidates, viewer.host_header
-                ):
+                viewer.debug.event("answer sent")
+                candidates = await asyncio.to_thread(webrtc.webrtc_candidates, viewer.host_header)
+                for candidate in candidates:
                     await viewer.websocket.send_text(
                         json.dumps({"type": "webrtc/candidate", "value": candidate})
                     )
+                viewer.debug.event(f"extra candidates sent={len(candidates)}")
             elif '"type":"error"' in message.replace(" ", ""):
                 log.info("Ring live view on %s: go2rtc reported %s", src, text[:300])
 
@@ -884,8 +892,10 @@ async def _relay(viewer: _Viewer) -> None:
     await viewer.websocket.send_text(json.dumps({"type": "ringoff/stage", "value": "dialing"}))
     log.info("Ring live view on %s started", viewer.src)
 
+    viewer.debug.event("registered")
     upstream_url = f"{config.GO2RTC_WS}/api/ws?src={quote(viewer.entry.name, safe='')}"
     async with ws_lib.connect(upstream_url) as upstream:
+        viewer.debug.event("go2rtc connected")
         # Whichever side ends first ends the session: once WebRTC is up
         # go2rtc sends nothing more over this socket unless the browser
         # renegotiates, so waiting for both would keep the go2rtc consumer
@@ -913,7 +923,9 @@ async def _live_session(websocket: WebSocket, src: str) -> None:
     camera = load_state()["cameras"][device_id]
 
     inbox: asyncio.Queue[Any] = asyncio.Queue()
-    reader_task = asyncio.create_task(_read_client(websocket, inbox))
+    debug = LiveDebug(websocket.query_params.get("trace"))
+    debug.event("viewer joined")
+    reader_task = asyncio.create_task(_read_client(websocket, inbox, debug))
     pool = sessions()
     entry = pool.join(src, device_id, camera["camera_id"])
     viewer = _Viewer(
@@ -925,6 +937,7 @@ async def _live_session(websocket: WebSocket, src: str) -> None:
         inbox=inbox,
         reader_task=reader_task,
         host_header=_host_header(websocket),
+        debug=debug,
     )
     started = time.monotonic()
     try:
@@ -933,6 +946,7 @@ async def _live_session(websocket: WebSocket, src: str) -> None:
         log.warning("Ring live view proxy error (%s): %s", src, redact(e))
         await _send_error(websocket, "Could not reach go2rtc.")
     finally:
+        debug.event("viewer left")
         reader_task.cancel()
         pool.leave(entry)
         log.info("Ring live view on %s ended after %.0fs", src, time.monotonic() - started)

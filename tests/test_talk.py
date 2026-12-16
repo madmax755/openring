@@ -1108,3 +1108,32 @@ def test_the_live_source_setting_is_gone(app, talk):
         405,
     )
     assert "live_source" not in talk.public_status()
+
+
+def test_live_debug_is_local_and_filtered(app, talk, front_door, upstream, go2rtc, caplog):
+    from fastapi.testclient import TestClient
+
+    enable_directly(talk)
+    caplog.set_level("INFO", logger="openring.live_debug")
+    with TestClient(app).websocket_connect("/ws/ring?src=front_door&trace=abcd1234") as ws:
+        ws.send_text('live-debug:{"ice":"checking","packets":7,"play":"secret","sdp":"secret"}')
+        ws.send_text('live-debug:{"packets":9999}')
+        ws.send_text(offer())
+        while ws.receive_json()["type"] != "webrtc/answer":
+            pass
+    assert upstream.instances[0].sent == [offer()]
+    assert "live-debug abcd1234" in caplog.text
+    assert "answer sent" in caplog.text
+    assert "browser ice=checking packets=7" in caplog.text
+    assert "packets=9999" not in caplog.text
+    assert "play=secret" not in caplog.text
+    assert "sdp=secret" not in caplog.text
+
+
+@pytest.mark.parametrize("trace", [None, "bad\ntrace", "123456789"])
+def test_live_debug_requires_valid_trace(trace, caplog):
+    from openring.live_debug import LiveDebug
+
+    caplog.set_level("INFO", logger="openring.live_debug")
+    LiveDebug(trace).sample('{"packets":7}')
+    assert "live-debug" not in caplog.text
