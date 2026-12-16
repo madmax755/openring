@@ -367,3 +367,24 @@ def test_index_is_revalidated_and_assets_are_immutable(tmp_path):
 
     assert client.get("/").headers["cache-control"] == "no-cache"
     assert "immutable" in client.get("/assets/index-abc123.js").headers["cache-control"]
+
+
+def test_recording_start_time_is_read_from_the_file_name(app, monkeypatch):
+    """`created` is when a clip ended; the timeline needs when it started."""
+    monkeypatch.setenv("TZ", "Europe/Berlin")
+    import time
+    time.tzset()
+    try:
+        assert app.clip_started("20261216_160649_ding.mp4") == "2026-12-16T16:06:49+01:00"
+        assert app.clip_started("20260716_160649_motion.mp4") == "2026-07-16T16:06:49+02:00"
+        assert app.clip_started("front-door.mp4") is None
+        assert app.clip_started("20261399_999999_ding.mp4") is None
+
+        clip_dir = app.VIDEO_PATH / "cam1"
+        clip_dir.mkdir(parents=True)
+        (clip_dir / "20261216_160649_ding.mp4").write_bytes(b"x")
+        [clip] = app.list_recordings()
+        assert clip["started"] == "2026-12-16T16:06:49+01:00"
+    finally:
+        monkeypatch.delenv("TZ")
+        time.tzset()

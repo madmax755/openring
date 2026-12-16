@@ -62,7 +62,7 @@ def test_preflight_reports_every_service(app, monkeypatch):
     monkeypatch.setattr(app, "_tcp_open", lambda host, port, timeout=2.0: True)
     result = get(app.setup_preflight())
     assert {c["key"] for c in result["checks"]} == {
-        "mqtt", "ring_mqtt", "go2rtc", "config", "videos"
+        "mqtt", "ring_mqtt", "go2rtc", "config", "videos", "webrtc"
     }
 
 

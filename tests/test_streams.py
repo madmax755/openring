@@ -166,6 +166,79 @@ def test_unresolvable_hosts_produce_no_candidates(app):
     assert app.webrtc_candidates("does-not-exist.invalid") == []
 
 
+def addresses(candidates):
+    return list(dict.fromkeys(c.split()[4] for c in candidates))
+
+
+def test_several_candidate_hosts_can_be_configured(app, monkeypatch):
+    """One box, several addresses: LAN and VPN. A browser ignores the ones it
+    cannot reach."""
+    monkeypatch.setattr(app, "WEBRTC_CANDIDATE_HOST", "192.168.1.20, 100.64.0.7 ,,fd7a::1")
+    candidates = app.webrtc_candidates("pi.does-not-exist.invalid:8080")
+
+    assert addresses(candidates) == ["192.168.1.20", "100.64.0.7", "fd7a::1"]
+    assert len(candidates) == 6                         # udp + tcp each
+    assert len({c.split()[0] for c in candidates}) == 6, "foundations must be distinct"
+
+
+def test_the_browsers_host_is_added_to_the_configured_ones(app, monkeypatch):
+    monkeypatch.setattr(app, "WEBRTC_CANDIDATE_HOST", "100.64.0.7")
+    assert addresses(app.webrtc_candidates("192.168.1.20:8080")) == [
+        "100.64.0.7", "192.168.1.20"]
+    assert addresses(app.webrtc_candidates("localhost:8080"))[0] == "100.64.0.7"
+    assert "127.0.0.1" in addresses(app.webrtc_candidates("localhost:8080"))
+
+
+def test_an_address_is_not_offered_twice(app, monkeypatch):
+    monkeypatch.setattr(app, "WEBRTC_CANDIDATE_HOST", "192.168.1.20,192.168.1.20")
+    assert len(app.webrtc_candidates("192.168.1.20:8080")) == 2
+
+
+def test_configured_hostnames_are_resolved(app, monkeypatch):
+    monkeypatch.setattr(app, "WEBRTC_CANDIDATE_HOST", "localhost")
+    assert "127.0.0.1" in addresses(app.webrtc_candidates(""))
+
+
+def test_an_unresolvable_host_is_reported_by_the_preflight(app, monkeypatch, capsys):
+    """It was a log line only; the user just saw a player that never used
+    WebRTC and fell back to something far heavier."""
+    monkeypatch.setattr(app, "_tcp_open", lambda host, port, timeout=2.0: True)
+
+    def check():
+        result = _asyncio.run(app.setup_preflight())
+        return result, next(c for c in result["checks"] if c["key"] == "webrtc")
+
+    assert check()[1]["ok"] is True, "nothing to report before anyone has connected"
+
+    assert app.webrtc_candidates("pi.does-not-exist.invalid:8080") == []
+    assert app.webrtc_candidates("pi.does-not-exist.invalid:8080") == []
+    result, webrtc = check()
+    assert webrtc["ok"] is False and webrtc["required"] is False
+    assert "pi.does-not-exist.invalid" in webrtc["hint"]
+    assert "WEBRTC_CANDIDATE_HOST" in webrtc["hint"]
+    assert result["ok"] is True, "it must not block setup"
+    assert capsys.readouterr().out.count("cannot resolve") == 1, "logged once, not per viewer"
+
+    app.webrtc_candidates("192.168.1.20:8080")
+    assert check()[1] == {"key": "webrtc", "label": "WebRTC address", "ok": True,
+                          "required": False, "hint": None}
+
+
+def test_a_configured_host_silences_the_report(app, monkeypatch):
+    monkeypatch.setattr(app, "WEBRTC_CANDIDATE_HOST", "192.168.1.20")
+    assert app.webrtc_candidates("pi.does-not-exist.invalid:8080") != []
+    assert app._webrtc_unresolved is None
+
+
+def test_mdns_names_are_left_to_the_browser(app, monkeypatch):
+    def no_mdns(*args, **kwargs):           # as inside a container
+        raise OSError("Name or service not known")
+
+    monkeypatch.setattr(app.socket, "getaddrinfo", no_mdns)
+    assert addresses(app.webrtc_candidates("ringpi.local:8080")) == ["ringpi.local"]
+    assert app._webrtc_unresolved is None
+
+
 class FakeUpstream:
     """go2rtc after the WebRTC handshake: answers once, then stays silent."""
 

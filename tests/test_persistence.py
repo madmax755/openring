@@ -8,6 +8,7 @@ import json
 def test_events_survive_a_restart(app, mqtt_handler):
     """The feed was memory-only, so every container update emptied it."""
     mqtt_handler("ring/loc/camera/cam1/motion/state", "ON")
+    app.flush_pending_writes()          # what a clean shutdown does
     assert app.EVENTS_FILE.exists()
 
     app.events.clear()
@@ -20,6 +21,7 @@ def test_events_survive_a_restart(app, mqtt_handler):
 def test_the_stored_feed_is_capped(app, mqtt_handler):
     for i in range(app.MAX_EVENTS + 25):
         mqtt_handler(f"ring/loc/camera/cam{i}/motion/state", "ON")
+    app.flush_pending_writes()
     assert len(json.loads(app.EVENTS_FILE.read_text())) == app.MAX_EVENTS
 
 
@@ -41,6 +43,7 @@ def test_snapshots_survive_a_restart(app, mqtt_handler):
     """Thumbnails 404'd after a restart until MQTT happened to republish."""
     jpeg = b"\xff\xd8\xff\xe0 image data"
     mqtt_handler("ring/loc/camera/cam1/snapshot/image", jpeg)
+    app.flush_pending_writes()
 
     app.snapshots.clear()
     app.load_snapshots()
@@ -51,6 +54,7 @@ def test_snapshots_survive_a_restart(app, mqtt_handler):
 def test_a_newer_snapshot_replaces_the_stored_one(app, mqtt_handler):
     mqtt_handler("ring/loc/camera/cam1/snapshot/image", b"\xff\xd8old")
     mqtt_handler("ring/loc/camera/cam1/snapshot/image", b"\xff\xd8new")
+    app.flush_pending_writes()
 
     app.snapshots.clear()
     app.load_snapshots()
@@ -64,6 +68,8 @@ def test_disabling_a_camera_clears_its_state(app, mqtt_handler):
     mqtt_handler("ring/loc/camera/cam1/info/state", json.dumps({"batteryLevel": 10}))
     mqtt_handler("ring/loc/camera/cam1/snapshot/image", b"\xff\xd8jpeg")
     mqtt_handler("ring/loc/camera/cam1/status", "offline")
+    app.flush_pending_writes()
+    assert (app.SNAPSHOT_DIR / "cam1.jpg").exists()
     assert "cam1" in app.device_states
 
     app.forget_device("cam1")

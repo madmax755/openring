@@ -4,6 +4,25 @@ export interface Camera {
   stream: string
   device_id?: string | null
   has_snapshot?: boolean
+  /** Optional: used as the snapshot cache key when the backend provides it. */
+  snapshot_version?: number | null
+}
+
+/**
+ * ring-mqtt's own state of a camera's live stream, relayed over the events
+ * socket. `active` also covers streams nobody here is watching: a recording in
+ * progress, another viewer, or the backend keeping it warm after the last one left.
+ */
+export type StreamStatus = 'inactive' | 'activating' | 'active' | 'failed'
+
+export type StreamStatuses = Record<string, StreamStatus>
+
+/** What the events socket last said about a camera's snapshot. */
+export interface SnapshotInfo {
+  /** Cache key for /api/snapshot/<id>?v=…; changes whenever the image does. */
+  version: number | string
+  /** When it was taken (ms), if known. */
+  takenAt: number | null
 }
 
 export interface DeviceState {
@@ -33,7 +52,10 @@ export interface Clip {
   filename: string
   path: string
   size: number
+  /** File mtime — when the recording ended. */
   created: string
+  /** When recording began (ISO with offset); null for clips with old-style names. */
+  started?: string | null
   kind: 'motion' | 'ding'
 }
 

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react'
 import {
-  Check, X, Loader2, Circle, AlertTriangle, RefreshCw, Video, Bell,
+  Check, X, Loader2, AlertTriangle, RefreshCw, Video, Bell,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -9,6 +9,7 @@ import { Switch } from '@/components/ui/switch'
 import RingAuthForm from '@/components/RingAuthForm'
 import CameraEditor from '@/components/CameraEditor'
 import { api } from '@/lib/api'
+import { LogoMark } from '@/components/Brand'
 import type { Discovered, Preflight, PreflightCheck, Settings } from '@/types'
 
 type Step = 'preflight' | 'ring' | 'discovery' | 'cameras' | 'alerts' | 'done'
@@ -44,13 +45,11 @@ export default function SetupWizard({ onFinished, ringAlreadyAuthenticated }: Pr
   const stepIndex = STEPS.findIndex(s => s.key === step)
 
   return (
-    <div className="min-h-screen flex items-center justify-center p-6 bg-[radial-gradient(ellipse_at_50%_-20%,rgba(99,102,241,0.15),transparent_60%)]">
+    <div className="min-h-[100dvh] flex items-center justify-center px-4 py-8 sm:p-6 pt-[max(2rem,env(safe-area-inset-top))] bg-[radial-gradient(ellipse_at_50%_-20%,hsl(var(--primary)/0.14),transparent_60%)]">
       <div className="w-full max-w-lg space-y-6">
 
         <div className="flex flex-col items-center gap-3">
-          <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-primary/10 border border-primary/20">
-            <Circle className="h-7 w-7 text-primary" strokeWidth={1.5} />
-          </div>
+          <LogoMark className="h-14 w-14 rounded-2xl" />
           <div className="text-center">
             <h1 className="text-2xl font-semibold tracking-tight">Set up Ring Off</h1>
             <p className="text-sm text-muted-foreground mt-1">
@@ -60,7 +59,7 @@ export default function SetupWizard({ onFinished, ringAlreadyAuthenticated }: Pr
         </div>
 
         {/* Step indicator */}
-        <ol className="flex items-center justify-center gap-2">
+        <ol className="flex flex-wrap items-center justify-center gap-1.5 sm:gap-2">
           {STEPS.map((s, i) => (
             <li key={s.key} className="flex items-center gap-2">
               <span className={`flex h-6 w-6 items-center justify-center rounded-full text-[11px] font-medium transition-colors ${
@@ -70,15 +69,16 @@ export default function SetupWizard({ onFinished, ringAlreadyAuthenticated }: Pr
               }`}>
                 {i < stepIndex ? <Check className="h-3 w-3" /> : i + 1}
               </span>
-              <span className={`text-xs ${i === stepIndex ? 'text-foreground' : 'text-muted-foreground'}`}>
+              {/* Only the current step is named on a phone: six labels do not fit in 360 px. */}
+              <span className={`text-xs ${i === stepIndex ? 'text-foreground' : 'hidden text-muted-foreground sm:inline'}`}>
                 {s.label}
               </span>
-              {i < STEPS.length - 1 && <span className="w-4 h-px bg-border" />}
+              {i < STEPS.length - 1 && <span className="h-px w-3 bg-border sm:w-4" />}
             </li>
           ))}
         </ol>
 
-        <div className="rounded-xl border border-border bg-card p-6 shadow-2xl">
+        <div className="rounded-2xl border bg-card p-5 shadow-pop sm:p-6">
           {step === 'preflight' && <PreflightStep onNext={() => setStep('ring')} />}
           {step === 'ring' && <RingStep onNext={() => setStep('discovery')} />}
           {step === 'discovery' && <DiscoveryStep onNext={() => setStep('cameras')} />}
@@ -99,8 +99,8 @@ function CheckRow({ check }: { check: PreflightCheck }) {
     <div className="rounded-lg border border-border px-4 py-3">
       <div className="flex items-center gap-3">
         <span className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full ${
-          check.ok ? 'bg-emerald-500/10 text-emerald-400'
-            : failedButOptional ? 'bg-amber-500/10 text-amber-400'
+          check.ok ? 'bg-success/10 text-success'
+            : failedButOptional ? 'bg-warning/10 text-warning'
             : 'bg-destructive/10 text-destructive'
         }`}>
           {check.ok ? <Check className="h-3 w-3" />
@@ -108,7 +108,7 @@ function CheckRow({ check }: { check: PreflightCheck }) {
             : <X className="h-3 w-3" />}
         </span>
         <span className="text-sm font-medium flex-1">{check.label}</span>
-        {failedButOptional && <span className="text-[10px] uppercase tracking-wide text-amber-400">optional</span>}
+        {failedButOptional && <span className="text-[10px] uppercase tracking-wide text-warning">optional</span>}
       </div>
       {check.hint && <p className="text-xs text-muted-foreground mt-2 pl-8 leading-relaxed">{check.hint}</p>}
     </div>
@@ -118,14 +118,29 @@ function CheckRow({ check }: { check: PreflightCheck }) {
 function PreflightStep({ onNext }: { onNext: () => void }) {
   const [result, setResult] = useState<Preflight | null>(null)
   const [checking, setChecking] = useState(false)
+  const [error, setError] = useState('')
 
   const run = useCallback(async () => {
-    setChecking(true)
+    setChecking(true); setError('')
     try { setResult(await api.get<Preflight>('/api/setup/preflight')) }
+    // Uncaught, this left the spinner below turning forever.
+    catch (e) { setError(e instanceof Error ? e.message : 'The checks could not be run') }
     finally { setChecking(false) }
   }, [])
 
   useEffect(() => { run() }, [run])
+
+  if (!result && error) {
+    return (
+      <div className="space-y-4">
+        <p role="alert" className="text-sm text-destructive bg-destructive/10 rounded-md px-3 py-2">{error}</p>
+        <Button variant="outline" onClick={run} disabled={checking} className="w-full">
+          {checking ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
+          Try again
+        </Button>
+      </div>
+    )
+  }
 
   if (!result) {
     return (
@@ -146,6 +161,7 @@ function PreflightStep({ onNext }: { onNext: () => void }) {
       <div className="space-y-2">
         {result.checks.map(c => <CheckRow key={c.key} check={c} />)}
       </div>
+      {error && <p role="alert" className="text-sm text-destructive bg-destructive/10 rounded-md px-3 py-2">{error}</p>}
       <div className="flex gap-2">
         <Button variant="outline" onClick={run} disabled={checking} className="flex-1">
           {checking ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
@@ -218,7 +234,7 @@ function DiscoveryStep({ onNext }: { onNext: () => void }) {
             ring-mqtt restarts with the new token, then announces your devices. This usually takes under a minute.
           </p>
           {waited >= 90 && (
-            <p className="text-xs text-amber-400 max-w-xs leading-relaxed">
+            <p className="text-xs text-warning max-w-xs leading-relaxed">
               Still nothing after a minute. Check <code>docker compose logs ring-mqtt</code> —
               an expired or rejected token is the usual cause.
             </p>
@@ -278,8 +294,17 @@ function AlertsStep({ onNext }: { onNext: () => void }) {
   const [saving, setSaving] = useState(false)
   const [testing, setTesting] = useState(false)
   const [testResult, setTestResult] = useState<{ ok: boolean; detail: string } | null>(null)
+  const [error, setError] = useState('')
+  const [loadAttempt, setLoadAttempt] = useState(0)
 
-  useEffect(() => { api.get<Settings>('/api/settings').then(setSettings) }, [])
+  useEffect(() => {
+    let cancelled = false
+    setError('')
+    api.get<Settings>('/api/settings')
+      .then(s => { if (!cancelled) setSettings(s) })
+      .catch(e => { if (!cancelled) setError(e instanceof Error ? e.message : 'Could not load the settings') })
+    return () => { cancelled = true }
+  }, [loadAttempt])
 
   const patch = (change: Partial<Settings>) =>
     setSettings(s => (s ? { ...s, ...change } : s))
@@ -298,7 +323,7 @@ function AlertsStep({ onNext }: { onNext: () => void }) {
 
   async function save() {
     if (!settings) return
-    setSaving(true)
+    setSaving(true); setError('')
     try {
       await api.post('/api/settings', {
         ha_url: settings.ha_url,
@@ -314,9 +339,20 @@ function AlertsStep({ onNext }: { onNext: () => void }) {
         notify_on_connection_lost: settings.notify_on_connection_lost,
       })
       onNext()
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Could not save')
     } finally {
       setSaving(false)
     }
+  }
+
+  if (!settings && error) {
+    return (
+      <div className="space-y-4">
+        <p role="alert" className="text-sm text-destructive bg-destructive/10 rounded-md px-3 py-2">{error}</p>
+        <Button variant="outline" className="w-full" onClick={() => setLoadAttempt(n => n + 1)}>Try again</Button>
+      </div>
+    )
   }
 
   if (!settings) {
@@ -342,7 +378,7 @@ function AlertsStep({ onNext }: { onNext: () => void }) {
             <p className="text-sm font-medium">Record on motion</p>
             <p className="text-xs text-muted-foreground mt-0.5">Save a clip when motion is detected</p>
           </div>
-          <Switch checked={settings.record_motion}
+          <Switch aria-label="Record on motion" checked={settings.record_motion}
             onCheckedChange={v => patch({ record_motion: v })} />
         </div>
         <div className="flex items-center justify-between rounded-lg border border-border px-4 py-3">
@@ -350,7 +386,7 @@ function AlertsStep({ onNext }: { onNext: () => void }) {
             <p className="text-sm font-medium">Record on doorbell</p>
             <p className="text-xs text-muted-foreground mt-0.5">Save a clip when the doorbell is pressed</p>
           </div>
-          <Switch checked={settings.record_ding}
+          <Switch aria-label="Record on doorbell" checked={settings.record_ding}
             onCheckedChange={v => patch({ record_ding: v })} />
         </div>
       </div>
@@ -385,12 +421,14 @@ function AlertsStep({ onNext }: { onNext: () => void }) {
         </Button>
         {testResult && (
           <p className={`text-xs rounded-md px-3 py-2 ${
-            testResult.ok ? 'text-emerald-400 bg-emerald-500/10' : 'text-destructive bg-destructive/10'
+            testResult.ok ? 'text-success bg-success/10' : 'text-destructive bg-destructive/10'
           }`}>
             {testResult.ok ? 'Sent — check your device.' : testResult.detail}
           </p>
         )}
       </div>
+
+      {error && <p role="alert" className="text-sm text-destructive bg-destructive/10 rounded-md px-3 py-2">{error}</p>}
 
       <Button onClick={save} disabled={saving} className="w-full">
         {saving && <Loader2 className="h-4 w-4 animate-spin" />}
@@ -420,7 +458,7 @@ function DoneStep({ onFinish }: { onFinish: (password: string) => Promise<void> 
   return (
     <div className="space-y-4">
       <div className="flex justify-center">
-        <span className="flex h-12 w-12 items-center justify-center rounded-full bg-emerald-500/10 text-emerald-400">
+        <span className="flex h-12 w-12 items-center justify-center rounded-full bg-success/10 text-success">
           <Check className="h-6 w-6" />
         </span>
       </div>
@@ -435,6 +473,7 @@ function DoneStep({ onFinish }: { onFinish: (password: string) => Promise<void> 
       <div className="space-y-1.5">
         <Label htmlFor="w-password" className="text-xs">Dashboard password (optional)</Label>
         <Input id="w-password" type="password" placeholder="Leave blank to skip" className="h-8"
+          autoComplete="new-password"
           value={password} onChange={e => setPassword(e.target.value)} />
       </div>
 

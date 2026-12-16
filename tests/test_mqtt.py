@@ -180,3 +180,64 @@ def test_mqtt_keeps_retrying_when_the_broker_is_down_at_startup(app, monkeypatch
     app.setup_mqtt()
 
     assert calls == ["connect_async", "loop_start"]
+
+
+# ── Live stream progress ──────────────────────────────────────────────────────
+
+def _status(mqtt_handler, device_id, status):
+    mqtt_handler(f"ring/loc1/camera/{device_id}/stream/attributes",
+                 json.dumps({"status": status}))
+
+
+def test_stream_status_changes_are_broadcast(app, mqtt_handler, monkeypatch):
+    sent = []
+    monkeypatch.setattr(app, "broadcast", lambda message: sent.append(message))
+    monkeypatch.setattr(app, "schedule", lambda coro: None)
+
+    for status in ("activating", "activating", "active", "inactive"):
+        _status(mqtt_handler, "abc123", status)
+
+    assert sent == [
+        {"type": "stream_status", "device_id": "abc123", "status": "activating"},
+        {"type": "stream_status", "device_id": "abc123", "status": "active"},
+        {"type": "stream_status", "device_id": "abc123", "status": "inactive"},
+    ]
+    assert app._stream_statuses == {"abc123": "inactive"}
+
+
+def test_malformed_stream_attributes_are_ignored(app, mqtt_handler):
+    mqtt_handler("ring/loc1/camera/abc123/stream/attributes", "{not json")
+    mqtt_handler("ring/loc1/camera/abc123/stream/attributes", json.dumps({"other": 1}))
+    mqtt_handler("ring/loc1/camera/abc123/stream/attributes", json.dumps({"status": 5}))
+    assert app._stream_statuses == {}
+
+
+def test_stream_statuses_are_sent_to_new_browsers(app, mqtt_handler):
+    from fastapi.testclient import TestClient
+    _status(mqtt_handler, "abc123", "active")
+    _status(mqtt_handler, "def456", "failed")
+    with TestClient(app.app).websocket_connect("/ws/events") as ws:
+        assert ws.receive_json()["type"] == "history"
+        assert ws.receive_json() == {"type": "stream_statuses",
+                                     "data": {"abc123": "active", "def456": "failed"}}
+        assert ws.receive_json()["type"] == "device_states"
+
+
+def test_stream_status_reaches_a_connected_browser(app, mqtt_handler):
+    from fastapi.testclient import TestClient
+    with TestClient(app.app).websocket_connect("/ws/events") as ws:
+        for _ in range(3):
+            ws.receive_json()
+        app._loop = ws.portal.call(asyncio.get_running_loop)
+        try:
+            _status(mqtt_handler, "abc123", "activating")
+            message = ws.receive_json()
+        finally:
+            app._loop = None
+    assert message == {"type": "stream_status", "device_id": "abc123", "status": "activating"}
+
+
+def test_forgetting_a_device_drops_its_stream_status(app, mqtt_handler):
+    _status(mqtt_handler, "abc123", "active")
+    app.forget_device("abc123")
+    assert app._stream_statuses == {}

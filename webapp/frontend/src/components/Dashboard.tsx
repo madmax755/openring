@@ -1,314 +1,520 @@
-import { useEffect, useRef, useState } from 'react'
-import { Settings, RefreshCw, Wifi, WifiOff, Bell, PersonStanding, Video, X, Home } from 'lucide-react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Bell, Clock, Footprints, House, Loader2, PersonStanding, RefreshCw, Settings, Video, VideoOff, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
-import { Skeleton } from '@/components/ui/skeleton'
-import { Separator } from '@/components/ui/separator'
-import CameraCard, { VideoPlayer } from '@/components/CameraCard'
-import { useAspect } from '@/lib/aspect'
+import { Wordmark } from '@/components/Brand'
+import CameraCard from '@/components/CameraCard'
 import ChimeCard from '@/components/ChimeCard'
-import EventsFeed from '@/components/EventsFeed'
 import HAPanel from '@/components/HAPanel'
-import RecordingsPanel from '@/components/RecordingsPanel'
-import SettingsSheet from '@/components/SettingsSheet'
-import { Sheet, SheetContent, SheetTitle } from '@/components/ui/sheet'
+import HealthIndicator from '@/components/HealthIndicator'
+import { ThemeToggle } from '@/components/ThemeToggle'
+import Timeline from '@/components/Timeline'
 import { useEvents } from '@/hooks/useEvents'
-import { api } from '@/lib/api'
-import { APP_VERSION, APP_AUTHOR, APP_YEAR, APP_REPO } from '@/version'
-import type { Camera, RingEvent } from '@/types'
+import { preloadVideoRtc } from '@/hooks/useVideoRtc'
+import { api, errorMessage } from '@/lib/api'
+import { takeBoot } from '@/lib/boot'
+import { findCamera, mergeCameras } from '@/lib/cameras'
+import { useMediaQuery } from '@/lib/time'
+import { cn } from '@/lib/utils'
+import type { Camera, RingEvent, SnapshotInfo } from '@/types'
 
-type SidebarTab = 'events' | 'recordings' | 'ha'
+// Most visits never open these, so they are not part of the first download.
+// The import functions are kept so the chunks can be warmed up ahead of a tap.
+const importSettings = () => import('@/components/SettingsSheet')
+const importMobilePanel = () => import('@/components/MobilePanel')
+const SettingsSheet = lazy(importSettings)
+const MobilePanel = lazy(importMobilePanel)
 
-// Columns follow the space and the number of cameras, not the window width.
-// Fixed lg:3 / xl:4 columns ignored the 20rem sidebar and left two cameras as
-// 256px tiles next to empty tracks. auto-fit lets the cameras that exist share
-// the row (two get half each), while four still fit side by side on a wide
-// screen. min(100%, …) keeps a single column from overflowing small phones.
+type AsideTab = 'activity' | 'ha'
+
+// Several cameras on a wide screen share the row (auto-fit); min(100%, …)
+// keeps a single column from overflowing small phones.
 const CAMERA_GRID =
-  'grid items-start gap-4 grid-cols-[repeat(auto-fit,minmax(min(100%,340px),1fr))]'
+  'grid items-start gap-5 grid-cols-[repeat(auto-fit,minmax(min(100%,360px),1fr))]'
 
-const SIDEBAR_TABS = [
-  { key: 'events',     label: 'Events',     icon: Bell },
-  { key: 'recordings', label: 'Recordings', icon: Video },
-  { key: 'ha',         label: 'HA',         icon: Home },
-] as const
+const TOAST_MS = 5000
+// A ring at the door is the one notification worth acting on — it offers the
+// live view, so it stays long enough to be noticed and tapped.
+const DING_TOAST_MS = 20_000
+const MAX_TOASTS = 5
 
-interface Toast { id: string; event: RingEvent; camera?: Camera }
+// Below the sticky header; the day headings in the phone's page-long
+// timeline stick here too.
+const HEADER_OFFSET = 'top-[calc(3.5rem+env(safe-area-inset-top))]'
 
-export default function Dashboard() {
-  const [cameras, setCameras] = useState<Camera[]>([])
-  const [loadingCams, setLoadingCams] = useState(true)
-  const [settingsOpen, setSettingsOpen] = useState(false)
-  const [toasts, setToasts] = useState<Toast[]>([])
-  const [expandedCamera, setExpandedCamera] = useState<Camera | null>(null)
-  const [sidebarTab, setSidebarTab] = useState<SidebarTab>('events')
-  // Below lg the sidebar has no room; its panels open full-screen instead.
-  const [mobilePanelOpen, setMobilePanelOpen] = useState(false)
-
-  const openMobilePanel = (tab: SidebarTab) => {
-    setSidebarTab(tab)
-    setMobilePanelOpen(true)
+/** Runs when the browser has nothing better to do (Safari has no requestIdleCallback). */
+function whenIdle(task: () => void): () => void {
+  if (typeof window.requestIdleCallback === 'function') {
+    const id = window.requestIdleCallback(task, { timeout: 4000 })
+    return () => window.cancelIdleCallback(id)
   }
+  const id = setTimeout(task, 1500)
+  return () => clearTimeout(id)
+}
+
+const eventTime = (e: RingEvent) => new Date(e.timestamp).getTime() || 0
+
+interface Props {
+  /** The events socket was refused — the app checks whether the session is still valid. */
+  onConnectionRefused?: () => void
+}
+
+export default function Dashboard({ onConnectionRefused }: Props) {
+  const [cameras, setCameras] = useState<Camera[]>([])
+  const [camsLoaded, setCamsLoaded] = useState(false)
+  const [refreshing, setRefreshing] = useState(false)
+  const [camError, setCamError] = useState<string | null>(null)
+  const [snapshots, setSnapshots] = useState<Record<string, SnapshotInfo>>({})
+  const [settingsOpen, setSettingsOpen] = useState(false)
+  // Lazy panels are mounted on first use and then kept, so closing and
+  // reopening does not go through Suspense again.
+  const [settingsUsed, setSettingsUsed] = useState(false)
+  const [haSheetUsed, setHaSheetUsed] = useState(false)
+  const [haSheetOpen, setHaSheetOpen] = useState(false)
+  const [asideTab, setAsideTab] = useState<AsideTab>('activity')
+  const [toasts, setToasts] = useState<RingEvent[]>([])
+  // Time of the latest motion/ding: tells the timeline a clip is coming.
+  const [lastEventAt, setLastEventAt] = useState(0)
+  // "Open this camera's large live view", from a tapped doorbell toast.
+  const [expandRequest, setExpandRequest] = useState<{ cameraId: string; token: number } | null>(null)
+  const [everConnected, setEverConnected] = useState(false)
+  // Which section of the phone's single page is in view, for the bottom bar.
+  const [inActivity, setInActivity] = useState(false)
+  // Phones get one long page; wider screens a side column. Rendered for one
+  // or the other, never both, so the timeline fetches once.
+  const isDesktop = useMediaQuery('(min-width: 1024px)')
+
   const toastTimers = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map())
+  const camerasRef = useRef(cameras)
+  camerasRef.current = cameras
+  // Arrival time of the latest snapshot message per device.
+  const snapshotSeen = useRef<Record<string, number>>({})
+  const resyncTimer = useRef<ReturnType<typeof setTimeout>>()
+  const loadSeq = useRef(0)
+  const activityRef = useRef<HTMLElement | null>(null)
 
-  const { events, deviceStates, connected } = useEvents((ev) => {
-    const camera = cameras.find(c => c.id === ev.device_id || c.stream === ev.device_id || c.device_id === ev.device_id)
-    const toast: Toast = { id: ev.id, event: ev, camera }
-    setToasts(t => [toast, ...t].slice(0, 5))
-    const timer = setTimeout(() => removeToast(ev.id), 5000)
-    toastTimers.current.set(ev.id, timer)
-  })
-
-  const removeToast = (id: string) => {
-    setToasts(t => t.filter(t => t.id !== id))
+  const removeToast = useCallback((id: string) => {
+    setToasts(list => list.filter(t => t.id !== id))
     const timer = toastTimers.current.get(id)
     if (timer) { clearTimeout(timer); toastTimers.current.delete(id) }
+  }, [])
+
+  // `initial` claims the response index.html already asked for. Later calls
+  // keep the current cards on screen while they run: blanking the grid back to
+  // skeletons on every refresh also unmounted any stream that was playing.
+  const loadCameras = useCallback(async (initial = false) => {
+    const seq = ++loadSeq.current
+    setRefreshing(true)
+    const fetchCameras = () => api.get<Camera[]>('/api/cameras')
+    try {
+      const list = await (initial ? takeBoot('cameras', fetchCameras) : fetchCameras())
+      if (seq !== loadSeq.current) return   // a newer load has taken over
+      setCameras(prev => mergeCameras(prev, Array.isArray(list) ? list : []))
+      setCamError(null)
+    } catch (err) {
+      if (seq !== loadSeq.current) return
+      setCamError(errorMessage(err, 'Could not load the cameras.'))
+    } finally {
+      if (seq === loadSeq.current) {
+        setRefreshing(false)
+        setCamsLoaded(true)
+      }
+    }
+  }, [])
+
+  useEffect(() => { loadCameras(true) }, [loadCameras])
+
+  /**
+   * Re-fetches thumbnails whose update may have been missed. `since`: skip the
+   * cameras that announced a snapshot after that time — they are current.
+   */
+  const refreshSnapshots = useCallback((since = Infinity) => {
+    const stamp = `r${Date.now()}`
+    setSnapshots(prev => {
+      const next = { ...prev }
+      let changed = false
+      for (const cam of camerasRef.current) {
+        const id = cam.device_id
+        if (!id || !(cam.has_snapshot || prev[id])) continue
+        if ((snapshotSeen.current[id] ?? 0) >= since) continue
+        next[id] = { version: stamp, takenAt: null }
+        changed = true
+      }
+      return changed ? next : prev
+    })
+  }, [])
+
+  const { events, deviceStates, streamStatuses, connected } = useEvents({
+    onEvent: (ev) => {
+      setLastEventAt(Date.now())
+      // Only the event is stored; the camera name is looked up when rendering.
+      setToasts(list => [ev, ...list.filter(t => t.id !== ev.id)].slice(0, MAX_TOASTS))
+      const existing = toastTimers.current.get(ev.id)
+      if (existing) clearTimeout(existing)
+      toastTimers.current.set(ev.id, setTimeout(() => removeToast(ev.id),
+        ev.kind === 'ding' ? DING_TOAST_MS : TOAST_MS))
+    },
+    onSnapshot: (deviceId, version, takenAt) => {
+      snapshotSeen.current[deviceId] = Date.now()
+      setSnapshots(prev => ({ ...prev, [deviceId]: { version, takenAt } }))
+    },
+    onReconnect: () => {
+      // Whatever happened while the socket was down was missed: cameras may
+      // have been added or renamed, and snapshots replaced. The short wait
+      // lets a server that re-announces snapshots on connect go first, so
+      // those are not fetched twice.
+      const reconnectedAt = Date.now()
+      loadCameras()
+      clearTimeout(resyncTimer.current)
+      resyncTimer.current = setTimeout(() => refreshSnapshots(reconnectedAt), 2000)
+    },
+    onConnectFailed: onConnectionRefused,
+  })
+
+  useEffect(() => { if (connected) setEverConnected(true) }, [connected])
+
+  useEffect(() => {
+    const timers = toastTimers.current
+    return () => {
+      timers.forEach(clearTimeout)
+      timers.clear()
+      clearTimeout(resyncTimer.current)
+    }
+  }, [])
+
+  // Once the dashboard is up and idle, fetch what the next tap will need:
+  // the go2rtc player (otherwise requested only on "start stream", in front of
+  // an already slow start) and, on phones, the sheet behind the bottom bar.
+  const hasCameras = cameras.length > 0
+  useEffect(() => {
+    if (!camsLoaded) return
+    return whenIdle(() => {
+      if (hasCameras) preloadVideoRtc()
+      if (!isDesktop) void importMobilePanel().catch(() => {})
+    })
+  }, [camsLoaded, hasCameras, isDesktop])
+
+  // Bottom bar highlight: has the page been scrolled to the activity? On a
+  // phone it starts half-way down the first screen, so "on screen" is not
+  // enough — its heading has to have reached the top third.
+  useEffect(() => {
+    if (isDesktop) return
+    let frame = 0
+    const update = () => {
+      frame = 0
+      const top = activityRef.current?.getBoundingClientRect().top
+      if (top !== undefined) setInActivity(top < window.innerHeight / 3)
+    }
+    const onScroll = () => { if (!frame) frame = requestAnimationFrame(update) }
+    update()
+    window.addEventListener('scroll', onScroll, { passive: true })
+    window.addEventListener('resize', onScroll)
+    return () => {
+      cancelAnimationFrame(frame)
+      window.removeEventListener('scroll', onScroll)
+      window.removeEventListener('resize', onScroll)
+    }
+  }, [isDesktop, camsLoaded])
+
+  const refresh = () => {
+    loadCameras()
+    refreshSnapshots()
   }
 
-  const loadCameras = async () => {
-    setLoadingCams(true)
-    try { setCameras(await api.get<Camera[]>('/api/cameras')) }
-    finally { setLoadingCams(false) }
+  const openSettings = () => {
+    setSettingsUsed(true)
+    setSettingsOpen(true)
+  }
+  const warmSettings = () => { void importSettings().catch(() => {}) }
+
+  const openHaSheet = () => {
+    setHaSheetUsed(true)
+    setHaSheetOpen(true)
   }
 
-  useEffect(() => { loadCameras() }, [])
+  const chimes = useMemo(
+    () => Object.values(deviceStates).filter(d => d.type === 'chime'),
+    [deviceStates])
 
-  const cameraDeviceState = (camera: Camera) =>
-    camera.device_id ? deviceStates[camera.device_id] : undefined
+  // The newest event per camera, for "Doorbell rang 4 min ago" on its card.
+  const lastEventByDevice = useMemo(() => {
+    const latest: Record<string, RingEvent> = {}
+    for (const ev of events) {
+      const known = latest[ev.device_id]
+      if (!known || eventTime(ev) > eventTime(known)) latest[ev.device_id] = ev
+    }
+    return latest
+  }, [events])
 
-  const chimes = Object.values(deviceStates).filter(d => d.type === 'chime')
+  const chimeSection = chimes.length > 0 && (
+    <section className="mt-8" aria-label="Chimes">
+      <SectionHeading title="Chimes" count={chimes.length} />
+      <div className="overflow-hidden rounded-2xl border bg-card shadow-card">
+        {chimes.map((chime) => (
+          <ChimeCard
+            key={chime.id}
+            deviceState={chime}
+            name={`Chime ${chime.id.slice(-4).toUpperCase()}`}
+          />
+        ))}
+      </div>
+    </section>
+  )
+
+  const cards = cameras.map(cam => (
+    <CameraCard
+      key={cam.id}
+      camera={cam}
+      deviceState={cam.device_id ? deviceStates[cam.device_id] : undefined}
+      snapshot={cam.device_id ? snapshots[cam.device_id] : undefined}
+      streamStatus={cam.device_id ? streamStatuses[cam.device_id] : undefined}
+      expandRequest={expandRequest?.cameraId === cam.id ? expandRequest.token : 0}
+      lastEvent={cam.device_id ? lastEventByDevice[cam.device_id] : undefined}
+    />
+  ))
 
   return (
-    <div className="flex h-screen h-[100dvh] flex-col">
+    <div className="min-h-[100dvh]">
+      <a href="#activity"
+        className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-lg focus:bg-card focus:px-4 focus:py-2 focus:shadow-pop">
+        Skip to activity
+      </a>
 
       {/* Header */}
-      <header className="flex h-14 shrink-0 items-center justify-between border-b border-border bg-card/80 backdrop-blur px-4 lg:px-6">
-        <div className="flex items-center gap-2.5">
-          <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-primary/10">
-            <div className="h-3 w-3 rounded-full bg-primary" />
-          </div>
-          <span className="font-semibold text-base tracking-tight">Ring Off</span>
-        </div>
-
-        <div className="flex items-center gap-2">
-          <div className="flex items-center gap-1.5 text-xs text-muted-foreground mr-2">
-            {connected
-              ? <><Wifi className="h-3.5 w-3.5 text-emerald-400" /><span className="text-emerald-400">Live</span></>
-              : <><WifiOff className="h-3.5 w-3.5" /><span>Offline</span></>
-            }
-          </div>
-          <Button size="icon" variant="ghost" className="h-8 w-8" onClick={loadCameras} title="Refresh cameras">
-            <RefreshCw className="h-4 w-4" />
+      <header className="sticky top-0 z-30 border-b bg-background/80 pt-[env(safe-area-inset-top)] backdrop-blur-md">
+        <div className="mx-auto flex h-14 max-w-[1600px] items-center gap-1 px-4 sm:px-6">
+          <h1><Wordmark /></h1>
+          <span className="flex-1" />
+          <HealthIndicator connected={connected} everConnected={everConnected} cameraCount={cameras.length} />
+          <ThemeToggle className="hidden sm:inline-flex" />
+          <Button size="icon" variant="ghost" className="h-11 w-11 rounded-full lg:h-9 lg:w-9" onClick={refresh}
+            disabled={refreshing} title="Refresh cameras" aria-label="Refresh cameras">
+            <RefreshCw className={cn('h-[18px] w-[18px]', refreshing && camsLoaded && 'animate-spin')} />
           </Button>
-          <Button size="icon" variant="ghost" className="h-8 w-8" onClick={() => setSettingsOpen(true)} title="Settings">
-            <Settings className="h-4 w-4" />
+          <Button size="icon" variant="ghost" className="hidden h-9 w-9 rounded-full lg:inline-flex" onClick={openSettings}
+            onPointerEnter={warmSettings} onFocus={warmSettings}
+            title="Settings" aria-label="Settings">
+            <Settings className="h-[18px] w-[18px]" />
           </Button>
         </div>
       </header>
 
-      {/* Main layout */}
-      <div className="flex flex-1 overflow-hidden">
+      <div className="mx-auto max-w-[1600px] px-4 pb-[calc(6.5rem+env(safe-area-inset-bottom))] pt-4 sm:px-6
+        lg:grid lg:grid-cols-[minmax(0,1fr)_minmax(360px,420px)] lg:gap-8 lg:pb-10 lg:pt-6">
 
-        {/* Camera grid */}
-        <main className="flex-1 overflow-y-auto p-4 pb-24 lg:p-6">
-          <div className="mb-4 flex items-center justify-between">
-            <h2 className="font-semibold text-sm text-muted-foreground uppercase tracking-widest">Cameras</h2>
-            <span className="text-xs text-muted-foreground">{cameras.length} device{cameras.length !== 1 ? 's' : ''}</span>
-          </div>
-
-          {loadingCams ? (
-            <div className={CAMERA_GRID}>
-              <Skeleton className="aspect-video rounded-xl" />
-              <Skeleton className="aspect-video rounded-xl" />
-            </div>
-          ) : cameras.length === 0 ? (
-            <div className="flex flex-col items-center justify-center h-48 text-muted-foreground gap-2">
-              <span className="text-sm">No cameras found — is ring-mqtt running?</span>
-            </div>
-          ) : (
-            <div className={CAMERA_GRID}>
-              {cameras.map(cam => (
-                <CameraCard
-                  key={cam.id}
-                  camera={cam}
-                  onExpand={setExpandedCamera}
-                  deviceState={cameraDeviceState(cam)}
-                />
-              ))}
-            </div>
+        <main aria-label="Cameras" className="min-w-0">
+          {(cameras.length > 1 || isDesktop) && camsLoaded && cameras.length > 0 && (
+            <SectionHeading title="Cameras" count={cameras.length} />
           )}
 
-          {/* Chimes section */}
-          {chimes.length > 0 && (
-            <div className="mt-8">
-              <div className="mb-4 flex items-center justify-between">
-                <h2 className="font-semibold text-sm text-muted-foreground uppercase tracking-widest">Chimes</h2>
-                <span className="text-xs text-muted-foreground">{chimes.length} device{chimes.length !== 1 ? 's' : ''}</span>
-              </div>
-              <div className="rounded-xl border border-border bg-card overflow-hidden">
-                {chimes.map((chime) => (
-                  <ChimeCard
-                    key={chime.id}
-                    deviceState={chime}
-                    name={`Chime ${chime.id.slice(-4).toUpperCase()}`}
-                  />
-                ))}
-              </div>
-            </div>
-          )}
-        </main>
-
-        {/* Sidebar */}
-        <aside className="hidden lg:flex w-80 shrink-0 flex-col border-l border-border overflow-hidden">
-
-          <SidebarTabBar tab={sidebarTab} onSelect={setSidebarTab} />
-          <div className="flex-1 overflow-y-auto">
-            <SidebarContent tab={sidebarTab} events={events} cameras={cameras} />
-          </div>
-
-          {/* Footer */}
-          <div className="shrink-0 px-4 py-3 border-t border-border">
-            <a href={APP_REPO} target="_blank" rel="noopener noreferrer"
-              className="text-[10px] text-muted-foreground/50 hover:text-muted-foreground transition-colors block leading-relaxed">
-              {APP_VERSION} · © {APP_YEAR} {APP_AUTHOR}
-            </a>
-            <p className="text-[10px] text-muted-foreground/30 leading-relaxed mt-0.5">
-              Powered by ring-mqtt · go2rtc · FastAPI · React
-            </p>
-          </div>
-        </aside>
-      </div>
-
-      {/* Mobile: bottom navigation. Without it, phones had no way to reach
-          events or recordings — the sidebar is hidden below lg. */}
-      <nav className="lg:hidden fixed inset-x-0 bottom-0 z-30 flex border-t border-border bg-card/95 backdrop-blur pb-[env(safe-area-inset-bottom)]">
-        {SIDEBAR_TABS.map(tab => (
-          <button
-            key={tab.key}
-            onClick={() => openMobilePanel(tab.key)}
-            className="flex-1 flex flex-col items-center gap-1 py-2.5 text-[11px] font-medium text-muted-foreground active:text-foreground"
-          >
-            <tab.icon className="h-5 w-5" />
-            {tab.label}
-            {tab.key === 'events' && events.length > 0 && (
-              <span className="sr-only">({events.length})</span>
-            )}
-          </button>
-        ))}
-      </nav>
-
-      <Sheet open={mobilePanelOpen} onOpenChange={setMobilePanelOpen}>
-        <SheetContent className="lg:hidden" aria-describedby={undefined}>
-          <div className="flex h-14 shrink-0 items-center border-b border-border px-4 pr-12">
-            <SheetTitle className="text-base">Ring Off</SheetTitle>
-          </div>
-          <SidebarTabBar tab={sidebarTab} onSelect={setSidebarTab} />
-          <div className="flex-1 overflow-y-auto pb-[env(safe-area-inset-bottom)]">
-            <SidebarContent tab={sidebarTab} events={events} cameras={cameras} />
-          </div>
-          <div className="shrink-0 px-4 py-3 border-t border-border text-[10px] text-muted-foreground/50">
-            {APP_VERSION} · © {APP_YEAR} {APP_AUTHOR}
-          </div>
-        </SheetContent>
-      </Sheet>
-
-      {/* Camera fullscreen modal */}
-      {expandedCamera && (
-        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4 animate-fade-in"
-          onClick={() => setExpandedCamera(null)}>
-          <div className="w-full max-w-4xl rounded-xl overflow-hidden border border-border bg-black"
-            onClick={e => e.stopPropagation()}>
-            <div className="flex items-center justify-between px-4 py-3 border-b border-border bg-card">
-              <span className="font-medium text-sm">{expandedCamera.name}</span>
-              <Button size="icon" variant="ghost" className="h-7 w-7" onClick={() => setExpandedCamera(null)}>
-                <X className="h-4 w-4" />
+          {/* A failed load used to look exactly like "no cameras". With cards
+              already on screen it is a note above them, not a replacement. */}
+          {camError && (
+            <div role="alert"
+              className="mb-4 flex items-center justify-between gap-3 rounded-2xl bg-destructive/10 px-4 py-3 text-sm text-destructive">
+              <span>{camError}</span>
+              <Button size="sm" variant="outline" className="h-9 shrink-0 rounded-full" disabled={refreshing}
+                onClick={() => loadCameras()}>
+                Retry
               </Button>
             </div>
-            <ExpandedVideo stream={expandedCamera.stream} />
+          )}
+
+          {!camsLoaded ? (
+            <CameraSkeleton />
+          ) : cameras.length === 0 ? (
+            !camError && (
+              <div className="flex flex-col items-center justify-center gap-3 rounded-2xl border border-dashed px-6 py-14 text-center">
+                <span className="flex h-14 w-14 items-center justify-center rounded-2xl bg-muted">
+                  <VideoOff className="h-6 w-6 text-muted-foreground" />
+                </span>
+                <p className="text-base font-semibold">No cameras yet</p>
+                <p className="max-w-sm text-sm text-muted-foreground">
+                  ring-mqtt announces your cameras once it has connected to Ring. That can take a minute — is it running?
+                </p>
+                <Button variant="outline" className="mt-1 h-11 rounded-full px-5" disabled={refreshing} onClick={() => loadCameras()}>
+                  {refreshing && <Loader2 className="h-4 w-4 animate-spin" />}
+                  Check again
+                </Button>
+              </div>
+            )
+          ) : cameras.length > 1 && !isDesktop ? (
+            // Swipe between cameras on a phone; the next one peeks in at the edge.
+            <div className="-mx-4 flex snap-x snap-mandatory gap-3 overflow-x-auto px-4 pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+              aria-label="Cameras — swipe for more">
+              {cards.map(card => (
+                <div key={card.key} className="w-[88%] max-w-md shrink-0 snap-center">{card}</div>
+              ))}
+            </div>
+          ) : (
+            <div className={CAMERA_GRID}>{cards}</div>
+          )}
+
+          {isDesktop && chimeSection}
+        </main>
+
+        {/* Activity: one timeline of rings, motion and their recordings */}
+        <aside
+          id="activity"
+          ref={activityRef}
+          aria-label="Activity"
+          className={cn(
+            'mt-8 scroll-mt-[calc(4.5rem+env(safe-area-inset-top))] lg:mt-0',
+            'lg:sticky lg:top-[calc(3.5rem+1.5rem)] lg:-mr-2 lg:h-[calc(100dvh-3.5rem-3rem)] lg:overflow-y-auto lg:pr-2')}
+        >
+          <div className="mb-3 flex items-center justify-between gap-3">
+            <h2 className="text-lg font-semibold tracking-tight">
+              {asideTab === 'ha' && isDesktop ? 'Home Assistant' : 'Activity'}
+            </h2>
+            {isDesktop && (
+              <div role="tablist" aria-label="Side panel" className="flex rounded-lg bg-muted p-0.5">
+                {([['activity', 'Activity'], ['ha', 'Home Assistant']] as const).map(([key, label]) => (
+                  <button key={key} type="button" role="tab" aria-selected={asideTab === key}
+                    onClick={() => setAsideTab(key)}
+                    className={cn('h-8 rounded-md px-3 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                      asideTab === key ? 'bg-card text-foreground shadow-card' : 'text-muted-foreground hover:text-foreground')}>
+                    {label}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
-        </div>
+          {isDesktop && asideTab === 'ha' ? (
+            <div className="overflow-hidden rounded-2xl border bg-card shadow-card"><HAPanel /></div>
+          ) : (
+            <Timeline events={events} cameras={cameras} lastEventAt={lastEventAt}
+              stickyClass={isDesktop ? 'top-0' : HEADER_OFFSET} />
+          )}
+        </aside>
+
+        {/* Phone: chimes are status, not something to act on — below the activity. */}
+        {!isDesktop && chimeSection}
+      </div>
+
+      {/* Phone: bottom navigation, where the thumb is */}
+      {!isDesktop && (
+        <nav aria-label="Sections"
+          className="fixed inset-x-0 bottom-0 z-30 border-t bg-background/85 pb-[env(safe-area-inset-bottom)] backdrop-blur-md">
+          <div className="mx-auto grid max-w-md grid-cols-4">
+            <NavButton icon={Video} label="Live" active={!inActivity}
+              onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })} />
+            <NavButton icon={Clock} label="Activity" active={inActivity}
+              onClick={() => activityRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })} />
+            <NavButton icon={House} label="Home" onClick={openHaSheet} />
+            <NavButton icon={Settings} label="Settings" onClick={openSettings} onWarm={warmSettings} />
+          </div>
+        </nav>
       )}
 
-      {/* Toast notifications */}
-      <div className="fixed bottom-20 right-4 lg:bottom-4 z-40 flex flex-col gap-2 items-end">
-        {toasts.map(t => {
-          const isPerson = t.event.kind === 'motion' && t.event.person_detected
+      {!isDesktop && haSheetUsed && (
+        <Suspense fallback={null}>
+          <MobilePanel title="Home Assistant" open={haSheetOpen} onOpenChange={setHaSheetOpen}>
+            <HAPanel />
+          </MobilePanel>
+        </Suspense>
+      )}
+
+      {/* Toasts: above the bottom bar on a phone, bottom-right on a desktop */}
+      <div className="pointer-events-none fixed inset-x-3 bottom-[calc(5rem+env(safe-area-inset-bottom))] z-40 flex flex-col items-stretch gap-2
+        lg:inset-x-auto lg:bottom-6 lg:right-6 lg:w-[380px]"
+        role="status" aria-live="polite">
+        {toasts.map(event => {
+          const isPerson = event.kind === 'motion' && event.person_detected
+          const camera = findCamera(cameras, event.device_id)
+          const tint = event.kind === 'ding' ? 'bg-primary/10 text-primary'
+            : isPerson ? 'bg-person/10 text-person' : 'bg-motion/10 text-motion'
+          const Icon = event.kind === 'ding' ? Bell : isPerson ? PersonStanding : Footprints
+          // Someone is at the door: one tap to the large live view. The stream
+          // is usually already running for the recording, so it starts fast.
+          // Only ever on a tap — nothing here wakes a camera by itself.
+          const watch = event.kind === 'ding' && camera
+            ? () => {
+                setExpandRequest({ cameraId: camera.id, token: Date.now() })
+                setHaSheetOpen(false)
+                setSettingsOpen(false)
+                removeToast(event.id)
+              }
+            : null
           return (
-            <div key={t.id}
-              className={`flex items-center gap-3 rounded-xl border px-4 py-3 shadow-2xl bg-card min-w-[240px] animate-fade-in cursor-pointer ${
-                t.event.kind === 'motion' ? 'border-amber-500/30' : 'border-emerald-500/30'
-              }`}
-              onClick={() => removeToast(t.id)}>
-              <div className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${
-                t.event.kind === 'motion' ? 'bg-amber-500/10 text-amber-400' : 'bg-emerald-500/10 text-emerald-400'
-              }`}>
-                {t.event.kind === 'motion' ? <PersonStanding className="h-4 w-4" /> : <Bell className="h-4 w-4" />}
-              </div>
-              <div className="flex-1">
-                <p className="text-sm font-medium">{t.camera?.name ?? t.event.device_id}</p>
-                <p className="text-xs text-muted-foreground">
-                  {t.event.kind === 'motion'
-                    ? isPerson ? 'Person detected' : 'Motion detected'
-                    : 'Doorbell rang'}
-                </p>
-              </div>
+            <div key={event.id}
+              className={cn('pointer-events-auto flex items-stretch rounded-2xl border bg-elevated shadow-pop animate-rise-in',
+                event.kind === 'ding' && 'border-primary/40')}>
+              <button type="button"
+                className="flex min-w-0 flex-1 items-center gap-3 rounded-l-2xl py-3 pl-3 pr-2 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                title={watch ? 'Watch live' : 'Dismiss'}
+                onClick={watch ?? (() => removeToast(event.id))}>
+                <span className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${tint}`}>
+                  <Icon className="h-[18px] w-[18px]" />
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-[15px] font-semibold">
+                    {event.kind === 'motion' ? isPerson ? 'Person detected' : 'Motion detected' : 'Doorbell rang'}
+                  </span>
+                  <span className="block truncate text-[13px] text-muted-foreground">
+                    {camera?.name ?? event.device_id}
+                    {watch && <span className="font-medium text-primary"> · Tap to watch live</span>}
+                  </span>
+                </span>
+              </button>
+              <button type="button" aria-label="Dismiss notification" title="Dismiss"
+                className="flex w-12 shrink-0 items-center justify-center rounded-r-2xl text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                onClick={() => removeToast(event.id)}>
+                <X className="h-4 w-4" />
+              </button>
             </div>
           )
         })}
       </div>
 
-      <SettingsSheet
-        open={settingsOpen}
-        onOpenChange={setSettingsOpen}
-        onCamerasChanged={loadCameras}
-      />
+      {settingsUsed && (
+        <Suspense fallback={null}>
+          <SettingsSheet
+            open={settingsOpen}
+            onOpenChange={setSettingsOpen}
+            onCamerasChanged={loadCameras}
+          />
+        </Suspense>
+      )}
     </div>
   )
 }
 
 
-/**
- * The expanded player keeps the camera's own shape, but a square feed at
- * max-w-4xl would be taller than most screens — so it is capped at 80vh and
- * narrows to match instead of stretching.
- */
-function ExpandedVideo({ stream }: { stream: string }) {
-  const aspect = useAspect(stream)
+function SectionHeading({ title, count }: { title: string; count?: number }) {
   return (
-    <div className="mx-auto max-w-full"
-      style={{ aspectRatio: aspect, width: `min(100%, calc(80vh * ${aspect}))` }}>
-      <VideoPlayer streamName={stream} />
+    <div className="mb-3 flex items-baseline justify-between">
+      <h2 className="text-lg font-semibold tracking-tight">{title}</h2>
+      {count != null && <span className="text-sm text-muted-foreground tabular-nums">{count}</span>}
     </div>
   )
 }
 
-
-function SidebarTabBar({ tab, onSelect }: { tab: SidebarTab; onSelect: (tab: SidebarTab) => void }) {
+function CameraSkeleton() {
   return (
-    <div className="flex shrink-0 border-b border-border">
-      {SIDEBAR_TABS.map(t => (
-        <button
-          key={t.key}
-          onClick={() => onSelect(t.key)}
-          className={`flex-1 flex items-center justify-center gap-1.5 px-3 py-2.5 text-xs font-medium transition-colors border-b-2 ${
-            tab === t.key
-              ? 'border-primary text-foreground'
-              : 'border-transparent text-muted-foreground hover:text-foreground'
-          }`}
-        >
-          <t.icon className="h-3.5 w-3.5" />
-          {t.label}
-        </button>
-      ))}
+    <div className="overflow-hidden rounded-2xl border bg-card shadow-card" role="status" aria-label="Loading cameras">
+      <div className="aspect-video animate-pulse bg-muted" />
+      <div className="space-y-2 px-4 py-4">
+        <div className="h-4 w-32 animate-pulse rounded bg-muted" />
+        <div className="h-3 w-48 animate-pulse rounded bg-muted" />
+      </div>
     </div>
   )
 }
 
-function SidebarContent({ tab, events, cameras }: {
-  tab: SidebarTab
-  events: RingEvent[]
-  cameras: Camera[]
+function NavButton({ icon: Icon, label, active = false, onClick, onWarm }: {
+  icon: typeof Video
+  label: string
+  active?: boolean
+  onClick: () => void
+  onWarm?: () => void
 }) {
-  if (tab === 'events') return <EventsFeed events={events} cameras={cameras} />
-  if (tab === 'recordings') return <RecordingsPanel cameras={cameras} />
-  return <HAPanel />
+  return (
+    <button type="button" onClick={onClick} onPointerDown={onWarm}
+      aria-current={active ? 'true' : undefined}
+      className={cn(
+        'flex min-h-[56px] flex-col items-center justify-center gap-1 text-[11px] font-medium transition-colors focus-visible:outline-none focus-visible:text-foreground',
+        active ? 'text-primary' : 'text-muted-foreground active:text-foreground')}>
+      <Icon className="h-[22px] w-[22px]" strokeWidth={active ? 2.25 : 1.75} />
+      {label}
+    </button>
+  )
 }

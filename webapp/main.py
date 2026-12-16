@@ -16,6 +16,7 @@ FastAPI server providing:
 
 import asyncio
 import base64
+import functools
 import hashlib
 import json
 import os
@@ -34,7 +35,6 @@ from urllib.parse import quote, unquote, urlsplit
 
 import bcrypt
 import yaml
-import docker
 import httpx
 import websockets as ws_lib
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
@@ -43,7 +43,8 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 import paho.mqtt.client as mqtt
 from ring_doorbell import Auth, Requires2FAError
-from starlette.middleware.base import BaseHTTPMiddleware
+from starlette.middleware.gzip import GZipMiddleware
+from starlette.requests import HTTPConnection
 
 # ── Config ────────────────────────────────────────────────────────────────────
 
@@ -78,8 +79,31 @@ VIDEO_PATH        = Path(os.getenv("VIDEO_PATH",        "/videos"))
 WEBRTC_PORT       = int(os.getenv("WEBRTC_PORT",        "8555"))
 # Address browsers use to reach that port. Blank = the host the browser used to
 # reach this app, which is the same machine in the standard compose setup. Set
-# it when the app sits behind a reverse proxy on another host.
+# it when the app sits behind a reverse proxy on another host, or when browsers
+# use a name this container cannot resolve (Tailscale MagicDNS, /etc/hosts).
+# Several comma-separated hosts or IPs are allowed: a browser simply ignores the
+# candidates it cannot reach.
 WEBRTC_CANDIDATE_HOST = os.getenv("WEBRTC_CANDIDATE_HOST", "").strip()
+
+
+def _env_int(name: str, default: int, low: int, high: int) -> int:
+    """An integer tuning knob; a typo falls back to the default instead of
+    taking the whole app down at import time."""
+    try:
+        return max(low, min(high, int(os.getenv(name, "") or default)))
+    except ValueError:
+        print(f"Ignoring {name}: not a number")
+        return default
+
+
+# The MJPEG fallback transcodes in software. The defaults are sized for a
+# Raspberry Pi Zero 2 W, where full-resolution 15 fps saturated all four cores.
+MJPEG_FPS         = _env_int("MJPEG_FPS",     5,   1, 30)
+MJPEG_HEIGHT      = _env_int("MJPEG_HEIGHT",  480, 0, 2160)   # 0 = source size
+MJPEG_QUALITY     = _env_int("MJPEG_QUALITY", 8,   2, 31)     # ffmpeg -q:v, lower is better
+# Concurrent ffmpeg transcodes, per stream and in total; 0 lifts the limit.
+MJPEG_MAX_PER_STREAM = _env_int("MJPEG_MAX_PER_STREAM", 2, 0, 64)
+MJPEG_MAX_TOTAL      = _env_int("MJPEG_MAX_TOTAL",      4, 0, 64)
 def _app_version() -> str:
     """One version for the UI, the image and the Ring User-Agent.
 
@@ -110,11 +134,16 @@ ws_clients: set[WebSocket] = set()
 device_states: dict        = {}   # device_id → device info
 snapshots: dict[str, bytes]= {}   # device_id → latest JPEG bytes
 motion_attrs: dict         = {}   # device_id → latest motion/attributes payload
-app_sessions: dict[str, float] = {}  # session token → expiry (unix seconds)
+# sha256(session token) → expiry (unix seconds). Keyed by the hash so the same
+# dict can be written to disk and restored without ever storing a usable token.
+app_sessions: dict[str, float] = {}
 _login_attempts: dict[str, list[float]] = {}  # client ip → recent failure times
 _loop: asyncio.AbstractEventLoop | None = None
 _low_battery_notified: set[str] = set()  # device_ids already alerted for low battery
 _device_availability: dict[str, str] = {}  # device_id → "online"/"offline"
+# device_id → ring-mqtt's live stream state: inactive/activating/active/failed.
+# Lets the player show how far a slow stream start has got.
+_stream_statuses: dict[str, str] = {}
 _mqtt_connected: bool = False
 
 # ── Persistence helpers ───────────────────────────────────────────────────────
@@ -171,7 +200,7 @@ def load_settings() -> dict:
         return dict(_settings_cache)
 
 
-def _atomic_write(path: Path, text: str) -> None:
+def _atomic_write(path: Path, text: str, mode: int | None = None) -> None:
     """Write via a temp file and rename, so readers never see a partial file.
 
     The recorder reads settings.json from another container on every event; a
@@ -180,7 +209,15 @@ def _atomic_write(path: Path, text: str) -> None:
     """
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
-    tmp.write_text(text)
+    if mode is None:
+        tmp.write_text(text)
+    else:
+        # Created with the final permissions, so the file is never readable
+        # by others even for the moment between write and rename.
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode)
+        with os.fdopen(fd, "w") as f:
+            f.write(text)
+        os.chmod(tmp, mode)   # O_CREAT's mode is filtered by the umask
     os.replace(tmp, path)
 
 
@@ -197,8 +234,79 @@ def save_settings(data: dict) -> None:
 
 EVENTS_FILE    = Path(os.getenv("EVENTS_FILE", str(SETTINGS_FILE.parent / "events.json")))
 SNAPSHOT_DIR   = Path(os.getenv("SNAPSHOT_DIR", str(SETTINGS_FILE.parent / "snapshots")))
+SESSIONS_FILE  = Path(os.getenv("SESSIONS_FILE", str(SETTINGS_FILE.parent / "sessions.json")))
 MAX_EVENTS     = 200
 _snapshot_lock = threading.Lock()
+
+
+class DeferredWriter:
+    """Runs disk writes shortly afterwards on a helper thread, newest wins.
+
+    Events and snapshots used to be written on the MQTT network thread for
+    every message. On an SD card under memory pressure one write can take
+    seconds, during which no further message was handled — the doorbell event
+    behind a snapshot simply arrived late. Writes are now queued by key, so a
+    burst (several events, a snapshot per camera) costs one write each, and a
+    job reads the current state when it runs rather than a copy made earlier.
+
+    The price is that up to `delay` seconds of changes are lost if the process
+    is killed outright; a normal shutdown calls flush().
+    """
+
+    def __init__(self, delay: float = 1.0):
+        self.delay = delay
+        self._pending: dict[str, Any] = {}
+        self._lock = threading.Lock()       # guards _pending and _worker
+        self._io_lock = threading.Lock()    # one batch of writes at a time
+        self._worker: threading.Thread | None = None
+        self._cancel = threading.Event()    # ends the current worker's wait
+
+    def submit(self, key: str, job) -> None:
+        with self._lock:
+            self._pending[key] = job
+            if self._worker is None:
+                # Started on demand and gone again once idle: no thread (and
+                # no stack) is kept around between events.
+                self._worker = threading.Thread(
+                    target=self._run, args=(self._cancel,),
+                    name="deferred-writer", daemon=True)
+                self._worker.start()
+
+    def _run(self, cancelled: threading.Event) -> None:
+        while not cancelled.wait(self.delay):
+            self.flush()
+            with self._lock:
+                if cancelled.is_set():
+                    return
+                if not self._pending:
+                    self._worker = None
+                    return
+
+    def flush(self) -> None:
+        """Write everything queued so far, on the calling thread."""
+        with self._io_lock:
+            with self._lock:
+                jobs, self._pending = self._pending, {}
+            for key, job in jobs.items():
+                try:
+                    job()
+                except Exception as e:
+                    print(f"Deferred write '{key}' failed: {e}")
+
+    def discard(self) -> None:
+        """Forget what is queued and retire the worker waiting to write it."""
+        with self._lock:
+            self._pending.clear()
+            self._cancel.set()
+            self._cancel = threading.Event()
+            self._worker = None
+
+
+_writer = DeferredWriter()
+
+
+def flush_pending_writes() -> None:
+    _writer.flush()
 
 
 def load_events() -> None:
@@ -217,11 +325,16 @@ def load_events() -> None:
         print(f"Restored {len(events)} events")
 
 
-def save_events() -> None:
+def _write_events() -> None:
     try:
         _atomic_write(EVENTS_FILE, json.dumps(events[:MAX_EVENTS]))
     except Exception as e:
         print(f"Could not persist events: {e}")
+
+
+def save_events() -> None:
+    """Queue the event feed for writing; see DeferredWriter."""
+    _writer.submit("events", _write_events)
 
 
 def load_snapshots() -> None:
@@ -235,29 +348,77 @@ def load_snapshots() -> None:
         print(f"Restored {len(snapshots)} snapshots")
 
 
-def save_snapshot(device_id: str, payload: bytes) -> None:
+def _write_snapshot(device_id: str) -> None:
+    # The lock covers lookup *and* write, so forget_device() cannot remove the
+    # file in between and have it reappear.
     with _snapshot_lock:
+        payload = snapshots.get(device_id)
+        if payload is None:
+            return
         try:
             SNAPSHOT_DIR.mkdir(parents=True, exist_ok=True)
-            (SNAPSHOT_DIR / f"{device_id}.jpg").write_bytes(payload)
+            # Via a temp file: load_snapshots() after a crash mid-write would
+            # otherwise restore half a JPEG.
+            target = SNAPSHOT_DIR / f"{device_id}.jpg"
+            tmp = target.with_name(f".{target.name}.tmp")
+            tmp.write_bytes(payload)
+            os.replace(tmp, target)
         except Exception as e:
             print(f"Could not persist snapshot for {device_id}: {e}")
+
+
+def save_snapshot(device_id: str) -> None:
+    """Queue the camera's current snapshot for writing; see DeferredWriter."""
+    _writer.submit(f"snapshot:{device_id}", functools.partial(_write_snapshot, device_id))
+
+
+# device_id → (the bytes object the tag was computed for, tag). Comparing by
+# identity means a replaced snapshot can never be served with a stale tag, and
+# the entry holds no second copy of the image.
+_snapshot_etags: dict[str, tuple[bytes, str]] = {}
+
+
+def snapshot_etag(device_id: str, data: bytes) -> str:
+    cached = _snapshot_etags.get(device_id)
+    if cached is not None and cached[0] is data:
+        return cached[1]
+    tag = f'"{hashlib.blake2s(data, digest_size=12).hexdigest()}"'
+    _snapshot_etags[device_id] = (data, tag)
+    return tag
 
 
 def forget_device(device_id: str) -> None:
     """Drop every trace of a device the user has switched off."""
     device_states.pop(device_id, None)
     motion_attrs.pop(device_id, None)
-    snapshots.pop(device_id, None)
     _device_availability.pop(device_id, None)
+    _stream_statuses.pop(device_id, None)
     _low_battery_notified.discard(device_id)
     with _snapshot_lock:
+        snapshots.pop(device_id, None)
+        _snapshot_etags.pop(device_id, None)
         (SNAPSHOT_DIR / f"{device_id}.jpg").unlink(missing_ok=True)
 
 
+def camera_label(device_id: str, kind: str = "camera") -> str:
+    """What to call a device in a notification.
+
+    The raw id ("camera 5c475e…") tells nobody which door it was; the name the
+    user gave it in the dashboard does. Unnamed devices keep the id.
+    """
+    name = (load_settings().get("camera_names") or {}).get(device_id)
+    return name or f"{kind} {device_id}"
+
+
 def load_ring_config() -> dict:
-    if RING_MQTT_CONFIG.exists():
-        return json.loads(RING_MQTT_CONFIG.read_text())
+    # ring-mqtt rewrites this file at startup; a read in that window used to
+    # raise out of every caller (and leaked an MJPEG slot, see stream_mjpeg).
+    try:
+        if RING_MQTT_CONFIG.exists():
+            data = json.loads(RING_MQTT_CONFIG.read_text())
+            return data if isinstance(data, dict) else {}
+    except Exception:
+        pass
     return {}
 
 
@@ -296,6 +457,18 @@ def save_ring_token(refresh_token: str) -> None:
     RING_MQTT_STATE.write_text(json.dumps(state))
 
 
+def _restart_container(name: str) -> None:
+    # Imported here, not at the top: the Docker SDK (and the HTTP stack it
+    # drags in) costs several MB of resident memory that most installs never
+    # use — the socket is not even mounted by default.
+    import docker
+    client = docker.from_env()
+    try:
+        client.containers.get(name).restart()
+    finally:
+        client.close()
+
+
 def restart_ring_mqtt() -> None:
     """Nudge ring-mqtt to pick up a freshly written token.
 
@@ -304,9 +477,7 @@ def restart_ring_mqtt() -> None:
     appears, so this only makes that a few seconds faster.
     """
     try:
-        client = docker.from_env()
-        container = client.containers.get(RING_CONTAINER)
-        container.restart()
+        _restart_container(RING_CONTAINER)
         print("ring-mqtt restarted")
     except Exception as e:
         print(f"Could not restart ring-mqtt ({e}) — it will retry with the new "
@@ -315,9 +486,7 @@ def restart_ring_mqtt() -> None:
 
 def restart_go2rtc() -> None:
     try:
-        client = docker.from_env()
-        container = client.containers.get(GO2RTC_CONTAINER)
-        container.restart()
+        _restart_container(GO2RTC_CONTAINER)
         print("go2rtc restarted")
     except Exception as e:
         print(f"Could not restart go2rtc: {e}")
@@ -342,13 +511,61 @@ def schedule(coro) -> None:
         return
     asyncio.run_coroutine_threadsafe(coro, _loop).add_done_callback(_log_task_error)
 
+# ── Outbound HTTP ─────────────────────────────────────────────────────────────
+
+HTTP_TIMEOUT = 10
+HTTP_CONNECT_TIMEOUT = 5
+_http_client: tuple[asyncio.AbstractEventLoop, httpx.AsyncClient] | None = None
+
+
+def http_client() -> httpx.AsyncClient:
+    """The one HTTP client for go2rtc, Home Assistant and notifications.
+
+    A client per call meant building a TLS context (parsing the whole CA
+    bundle) and a connection pool for every camera-list request and every
+    notification — tens of milliseconds of pure CPU on the event loop each
+    time on a Pi Zero, and no connection reuse towards go2rtc.
+
+    It is bound to the loop it was created on; a different loop (only ever the
+    case in tests) gets a fresh one.
+    """
+    global _http_client
+    loop = asyncio.get_running_loop()
+    if _http_client is None or _http_client[0] is not loop:
+        _http_client = (loop, httpx.AsyncClient(
+            # A host that is down should fail the connect quickly rather
+            # than use up the whole allowance.
+            timeout=httpx.Timeout(HTTP_TIMEOUT, connect=HTTP_CONNECT_TIMEOUT),
+            limits=httpx.Limits(max_connections=10, max_keepalive_connections=4,
+                                keepalive_expiry=60),
+        ))
+    return _http_client[1]
+
+
+async def close_http_client() -> None:
+    global _http_client
+    if _http_client is not None:
+        client, _http_client = _http_client[1], None
+        try:
+            await client.aclose()
+        except Exception:
+            pass
+
 # ── WebSocket broadcast ───────────────────────────────────────────────────────
+
+# A browser that stopped reading (laptop asleep, phone out of range) must not
+# hold up delivery to everyone behind it in the loop.
+WS_SEND_TIMEOUT = 10
+
 
 async def broadcast(message: dict) -> None:
     dead: set[WebSocket] = set()
-    for ws in ws_clients:
+    # A copy: clients connect and leave during the awaits below, and a set that
+    # changes size mid-iteration raises RuntimeError — losing the message for
+    # every client not yet reached.
+    for ws in list(ws_clients):
         try:
-            await ws.send_json(message)
+            await asyncio.wait_for(ws.send_json(message), WS_SEND_TIMEOUT)
         except Exception:
             dead.add(ws)
     # difference_update, not `-=`: an augmented assignment would rebind
@@ -365,13 +582,13 @@ async def post_notification(url: str, title: str, body: str) -> tuple[bool, str]
     failing silently into the log.
     """
     try:
-        async with httpx.AsyncClient(timeout=8) as client:
-            if "/message" in url:
-                resp = await client.post(
-                    url, json={"title": title, "message": body, "priority": 5})
-            else:
-                resp = await client.post(
-                    url, headers={"Title": title}, content=body.encode())
+        client = http_client()
+        if "/message" in url:
+            resp = await client.post(
+                url, json={"title": title, "message": body, "priority": 5})
+        else:
+            resp = await client.post(
+                url, headers={"Title": title}, content=body.encode())
     except Exception as e:
         return False, f"Could not reach {url.split('/')[2] if '//' in url else url}: {e}"
 
@@ -392,15 +609,15 @@ async def send_notification(event: dict) -> None:
     if kind == "ding" and not settings.get("notify_on_ding", True):
         return
 
-    device_id = event.get("device_id", "unknown")
+    where = camera_label(event.get("device_id", "unknown"))
     person = event.get("person_detected", False)
 
     if kind == "motion":
         title = "Person Detected" if person else "Motion Detected"
-        body = f"{'Person' if person else 'Motion'} detected at camera {device_id}"
+        body = f"{'Person' if person else 'Motion'} detected at {where}"
     else:
         title = "Doorbell"
-        body = f"Doorbell rang at camera {device_id}"
+        body = f"Doorbell rang at {where}"
 
     ok, detail = await post_notification(notify_url, title, body)
     if not ok:
@@ -488,19 +705,53 @@ def ensure_go2rtc_config() -> None:
         print(f"Could not create {GO2RTC_CONFIG}: {e}")
 
 
-def go2rtc_streams() -> dict[str, str]:
-    """stream name → device_id, parsed from go2rtc.yaml."""
-    found: dict[str, str] = {}
+# (path, mtime, size, inode) the cache below was parsed from, and its result.
+_go2rtc_cache: tuple[tuple, dict[str, str | None]] | None = None
+
+
+def _write_go2rtc_config(text: str) -> None:
+    global _go2rtc_cache
+    GO2RTC_CONFIG.write_text(text)
+    # Two writes within one timestamp tick could leave the file's identity
+    # unchanged; our own writes therefore drop the cache explicitly.
+    _go2rtc_cache = None
+
+
+def go2rtc_all_streams() -> dict[str, str | None]:
+    """Every stream name in go2rtc.yaml → its Ring device_id, or None for a
+    hand-written stream pointing at other hardware.
+
+    Cached until the file changes: this is consulted for every camera list,
+    MJPEG request and video WebSocket, and parsing YAML with the pure-Python
+    loader is slow enough on a Pi to be felt on each of them.
+    """
+    global _go2rtc_cache
+    try:
+        st = GO2RTC_CONFIG.stat()
+    except OSError:
+        return {}
+    key = (str(GO2RTC_CONFIG), st.st_mtime_ns, st.st_size, st.st_ino)
+    cached = _go2rtc_cache
+    if cached is not None and cached[0] == key:
+        return cached[1]
+
+    found: dict[str, str | None] = {}
     try:
         cfg = yaml.safe_load(GO2RTC_CONFIG.read_text()) or {}
         for name, url in (cfg.get("streams") or {}).items():
-            if isinstance(url, str):
-                m = re.search(r"/([^/]+)_live", url)
-                if m:
-                    found[name] = m.group(1)
+            m = re.search(r"/([^/]+)_live", url) if isinstance(url, str) else None
+            found[str(name)] = m.group(1) if m else None
     except Exception:
-        pass
+        # Half-written or invalid: not cached, so the next call tries again.
+        return {}
+    _go2rtc_cache = (key, found)
     return found
+
+
+def go2rtc_streams() -> dict[str, str]:
+    """stream name → device_id, for the Ring cameras in go2rtc.yaml."""
+    return {name: device_id
+            for name, device_id in go2rtc_all_streams().items() if device_id}
 
 
 def _stream_slug(name: str, device_id: str, taken: set[str]) -> str:
@@ -560,29 +811,68 @@ def sync_go2rtc_credentials() -> None:
     longer receives; and an entry may name the wrong host if it was written by a
     backend running outside Docker. All three are repaired here.
     """
+    global _credentials_synced
     if not GO2RTC_CONFIG.exists():
         return
+    changed: dict[str, str] = {}
     try:
-        lines = GO2RTC_CONFIG.read_text().splitlines(keepends=True)
-        changed: dict[str, str] = {}
-        pattern = _stream_line_pattern()
-        for i, line in enumerate(lines):
-            m = pattern.match(line.rstrip("\n"))
-            if not m:
-                continue
-            prefix, current, device_id = m.groups()
-            wanted = rtsp_url(device_id, GO2RTC_RTSP_HOST)
-            if current != wanted:
-                lines[i] = f"{prefix}{wanted}\n"
-                changed[prefix.strip().rstrip(":")] = wanted
-        if not changed:
-            return
-        GO2RTC_CONFIG.write_text("".join(lines))
-        print(f"Updated RTSP credentials for {len(changed)} stream(s)")
+        # Shares the lock with every other writer of go2rtc.yaml: this now runs
+        # on a worker thread while the MQTT thread may be adding a camera.
+        with _discovery_lock:
+            lines = GO2RTC_CONFIG.read_text().splitlines(keepends=True)
+            pattern = _stream_line_pattern()
+            for i, line in enumerate(lines):
+                m = pattern.match(line.rstrip("\n"))
+                if not m:
+                    continue
+                prefix, current, device_id = m.groups()
+                wanted = rtsp_url(device_id, GO2RTC_RTSP_HOST)
+                if current != wanted:
+                    lines[i] = f"{prefix}{wanted}\n"
+                    changed[prefix.strip().rstrip(":")] = wanted
+            if changed:
+                _write_go2rtc_config("".join(lines))
+                print(f"Updated RTSP credentials for {len(changed)} stream(s)")
+            _credentials_synced = _credentials_signature()
+        # Outside the lock: each call may wait out a timeout if go2rtc is down.
         for name, url in changed.items():
             _go2rtc_put_stream(name, url)
     except Exception as e:
         print(f"Credential sync error: {e}")
+
+
+# What the last sync saw. While it still matches there is nothing to repair,
+# and the check costs two stat() calls instead of reading and regex-matching
+# the whole file on every camera-list request.
+_credentials_synced: tuple | None = None
+_credentials_task: asyncio.Task | None = None
+
+
+def _credentials_signature() -> tuple:
+    def stamp(path: Path):
+        try:
+            st = path.stat()
+            return (st.st_mtime_ns, st.st_size)
+        except OSError:
+            return None
+    return (str(GO2RTC_CONFIG), stamp(GO2RTC_CONFIG),
+            str(RING_MQTT_CONFIG), stamp(RING_MQTT_CONFIG),
+            GO2RTC_RTSP_HOST, RTSP_HOST, RTSP_PORT, RTSP_USER, RTSP_PASS)
+
+
+def refresh_go2rtc_credentials() -> None:
+    """Start a credential sync in the background if anything changed.
+
+    Called from request handlers, so it must not wait: the sync rewrites a
+    file and talks to go2rtc with multi-second timeouts.
+    """
+    global _credentials_task
+    if _credentials_signature() == _credentials_synced:
+        return
+    if _credentials_task is not None and not _credentials_task.done():
+        return
+    # The reference is kept so the task cannot be garbage-collected mid-run.
+    _credentials_task = asyncio.create_task(asyncio.to_thread(sync_go2rtc_credentials))
 
 def apply_camera_selection(selections: list) -> dict:
     """Write the user's camera choices to go2rtc.yaml and the running go2rtc.
@@ -590,6 +880,21 @@ def apply_camera_selection(selections: list) -> dict:
     Only entries for the given devices are touched — comments and hand-written
     streams pointing at other hardware are preserved.
     """
+    # The lock keeps auto-discovery on the MQTT thread from inserting a line
+    # between this read and write. go2rtc is told afterwards, outside it.
+    global _go2rtc_runtime
+    with _discovery_lock:
+        registered, removed, disabled_count = _rewrite_camera_selection(selections)
+    for name in removed:
+        _go2rtc_delete_stream(name)
+    for slug, src in registered:
+        _go2rtc_put_stream(slug, src)
+    # The remembered go2rtc listing still names the streams just removed.
+    _go2rtc_runtime = None
+    return {"enabled": len(registered), "disabled": disabled_count}
+
+
+def _rewrite_camera_selection(selections: list) -> tuple[list, list, int]:
     ensure_go2rtc_config()
     settings = load_settings()
     names: dict[str, str] = dict(settings.get("camera_names") or {})
@@ -653,19 +958,14 @@ def apply_camera_selection(selections: list) -> dict:
             anchor = len(out) - 1
         out[anchor + 1:anchor + 1] = appended
 
-    GO2RTC_CONFIG.write_text("".join(out))
+    _write_go2rtc_config("".join(out))
 
     settings["camera_names"] = names
     settings["disabled_cameras"] = sorted(disabled)
     save_settings(settings)
 
     _discovered_devices.update(s.device_id for s in selections if s.enabled)
-    for name in removed:
-        _go2rtc_delete_stream(name)
-    for slug, src in registered:
-        _go2rtc_put_stream(slug, src)
-
-    return {"enabled": len(registered), "disabled": len(disabled)}
+    return registered, removed, len(disabled)
 
 # ── Auto-discovery ────────────────────────────────────────────────────────────
 
@@ -681,12 +981,12 @@ def _check_auto_discovery(device_id: str) -> None:
     if device_id in set(load_settings().get("disabled_cameras") or []):
         return
 
-    with _discovery_lock:
-        if device_id in _discovered_devices:
-            return
+    try:
+        with _discovery_lock:
+            if device_id in _discovered_devices:
+                return
 
-        ensure_go2rtc_config()
-        try:
+            ensure_go2rtc_config()
             content = GO2RTC_CONFIG.read_text()
 
             # Already configured?
@@ -704,18 +1004,23 @@ def _check_auto_discovery(device_id: str) -> None:
             if idx is None:
                 return
             lines.insert(idx + 1, f"  {stream_name}: {src}\n")
-            GO2RTC_CONFIG.write_text("".join(lines))
+            _write_go2rtc_config("".join(lines))
             _discovered_devices.add(device_id)
             print(f"Auto-discovered device {device_id} → stream '{stream_name}'")
 
-            # Register live so the new camera is streamable immediately. Only
-            # fall back to a restart (which interrupts active viewers) if the
-            # API call fails.
-            if not _go2rtc_put_stream(stream_name, src):
-                threading.Thread(target=restart_go2rtc, daemon=True).start()
+        # Register live so the new camera is streamable immediately. Only fall
+        # back to a restart (which interrupts active viewers) if the API call
+        # fails. On its own thread: this runs on the MQTT network thread, and
+        # an unreachable go2rtc would otherwise hold up every message behind
+        # this one — including the doorbell press — for its full timeout.
+        def register(put=_go2rtc_put_stream, restart=restart_go2rtc) -> None:
+            if not put(stream_name, src):
+                restart()
 
-        except Exception as e:
-            print(f"Auto-discovery error for {device_id}: {e}")
+        threading.Thread(target=register, daemon=True).start()
+
+    except Exception as e:
+        print(f"Auto-discovery error for {device_id}: {e}")
 
 # ── MQTT ──────────────────────────────────────────────────────────────────────
 
@@ -724,16 +1029,18 @@ def setup_mqtt() -> mqtt.Client:
 
     def on_connect(client, userdata, flags, reason_code, properties):
         global _mqtt_connected
-        _mqtt_connected = True
+        # A refused connection (bad credentials, broker not ready) also lands
+        # here; reporting it as connected hid the problem from the preflight.
+        _mqtt_connected = not getattr(reason_code, "is_failure", False)
         print(f"MQTT connected (rc={reason_code})")
-        client.subscribe("ring/#")
+        if _mqtt_connected:
+            client.subscribe("ring/#")
 
     def on_disconnect(client, userdata, flags, reason_code, properties):
         global _mqtt_connected
         _mqtt_connected = False
 
     def on_message(client, userdata, msg):
-        global _loop
         topic  = msg.topic
         parts  = topic.split("/")
 
@@ -742,8 +1049,14 @@ def setup_mqtt() -> mqtt.Client:
         if (len(parts) == 6 and parts[2] == "camera"
                 and parts[4] == "snapshot" and parts[5] == "image"):
             device_id = parts[3]
+            # ring-mqtt republishes on a timer whether or not the picture
+            # changed; an identical one needs no write and no thumbnail reload.
+            if snapshots.get(device_id) == msg.payload:
+                return
             snapshots[device_id] = msg.payload
-            save_snapshot(device_id, msg.payload)
+            save_snapshot(device_id)
+            schedule(broadcast({"type": "snapshot", "device_id": device_id,
+                                "version": int(time.time() * 1000)}))
             return
 
         # ── Text-based topics ─────────────────────────────────────────────────
@@ -758,6 +1071,21 @@ def setup_mqtt() -> mqtt.Client:
                     motion_attrs[parts[3]] = json.loads(payload)
                 except Exception:
                     pass
+                return
+
+            # Live stream progress: ring/<loc>/camera/<id>/stream/attributes
+            # {"status": "inactive"|"activating"|"active"|"failed"}
+            if (len(parts) == 6 and parts[2] == "camera"
+                    and parts[4] == "stream" and parts[5] == "attributes"):
+                try:
+                    status = json.loads(payload).get("status")
+                except Exception:
+                    return
+                device_id = parts[3]
+                if isinstance(status, str) and _stream_statuses.get(device_id) != status:
+                    _stream_statuses[device_id] = status
+                    schedule(broadcast({"type": "stream_status",
+                                        "device_id": device_id, "status": status}))
                 return
 
             # motion / ding events  (ring/<loc>/camera/<id>/motion|ding/state ON)
@@ -794,16 +1122,12 @@ def setup_mqtt() -> mqtt.Client:
                 device_id   = parts[3]
                 location_id = parts[1]
 
-                # Cameras publish info/state on every ring-mqtt startup — use it
-                # for auto-discovery so cameras appear without waiting for a motion event.
-                if device_type == "camera":
-                    _check_auto_discovery(device_id)
-
                 try:
                     data = json.loads(payload)
                     state = device_states.setdefault(device_id, {
                         "id": device_id, "type": device_type, "location_id": location_id,
                     })
+                    before = dict(state)
                     state.update({
                         "battery_level": data.get("batteryLevel"),
                         "firmware":      data.get("firmwareStatus"),
@@ -811,8 +1135,11 @@ def setup_mqtt() -> mqtt.Client:
                         "wifi_network":  data.get("wirelessNetwork"),
                         "wifi_signal":   data.get("wirelessSignal"),
                     })
-                    schedule(broadcast({"type": "device_state",
-                                        "device_id": device_id, "data": state}))
+                    # Only when something changed: a republished, identical
+                    # state woke every connected browser for nothing.
+                    if state != before:
+                        schedule(broadcast({"type": "device_state",
+                                            "device_id": device_id, "data": state}))
 
                     # Low battery alert
                     battery = data.get("batteryLevel")
@@ -824,7 +1151,8 @@ def setup_mqtt() -> mqtt.Client:
                                 _low_battery_notified.add(device_id)
                                 schedule(send_device_alert(
                                     "Low Battery",
-                                    f"Battery at {battery}% on {device_id}",
+                                    f"Battery at {battery}% on "
+                                    f"{camera_label(device_id, device_type)}",
                                 ))
                         elif battery > threshold:
                             _low_battery_notified.discard(device_id)
@@ -846,10 +1174,12 @@ def setup_mqtt() -> mqtt.Client:
                     if cfg.get("notify_on_connection_lost", True):
                         schedule(send_device_alert(
                             "Device Offline",
-                            f"Connection lost to device {device_id}",
+                            f"Connection lost to {camera_label(device_id, 'device')}",
                         ))
 
-            # Auto-discover cameras from info topics too
+            # Cameras publish info/state on every ring-mqtt startup — use it
+            # for auto-discovery so cameras appear without waiting for a
+            # motion event.
             if (len(parts) == 6 and parts[4] == "info" and parts[2] == "camera"):
                 _check_auto_discovery(parts[3])
 
@@ -881,26 +1211,68 @@ _PROTECTED_PREFIXES = ("/api/", "/ws/", "/stream/", "/recordings/", "/proxy/")
 def request_is_authorized(cookies) -> bool:
     """Shared by the HTTP middleware and the WebSocket endpoints.
 
-    BaseHTTPMiddleware only ever sees `http` scopes — WebSocket handshakes go
-    straight past it — so the WebSocket routes have to check for themselves.
+    The middleware only handles `http` scopes, so the WebSocket routes check
+    for themselves — they need to close with a policy code after the handshake
+    rather than answer 401.
     """
     if not load_settings().get("app_password_hash"):
         return True
     return session_is_valid(cookies.get("ring_session", ""))
 
 
-class AuthMiddleware(BaseHTTPMiddleware):
-    async def dispatch(self, request: Request, call_next):
-        path = request.url.path
-        if path in _UNPROTECTED_PATHS or request_is_authorized(request.cookies):
-            return await call_next(request)
+class AuthMiddleware:
+    """Refuses protected paths without a session.
 
-        # Block protected API / streaming paths
-        if any(path.startswith(p) for p in _PROTECTED_PREFIXES):
-            return JSONResponse({"detail": "Not authenticated"}, status_code=401)
+    A plain ASGI callable rather than Starlette's BaseHTTPMiddleware: that one
+    runs every request through an extra task and memory stream and re-wraps
+    each body chunk, which is measurable per MJPEG frame and mp4 chunk on a
+    Pi, and it hides client disconnects from streaming responses.
+    """
 
-        # Static files pass through (React app renders the login screen)
-        return await call_next(request)
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] == "http":
+            # Routing matches with root_path removed; so must this check, or a
+            # --root-path deployment would expose /<root>/api/... unauthenticated.
+            path = scope["path"]
+            root = scope.get("root_path") or ""
+            if root and path.startswith(root):
+                path = path[len(root):] or "/"
+            # Anything outside the protected prefixes is the static frontend,
+            # which must load for the React app to render the login screen.
+            if (path.startswith(_PROTECTED_PREFIXES)
+                    and path not in _UNPROTECTED_PATHS
+                    and not request_is_authorized(HTTPConnection(scope).cookies)):
+                response = JSONResponse({"detail": "Not authenticated"}, status_code=401)
+                await response(scope, receive, send)
+                return
+        await self.app(scope, receive, send)
+
+
+# Already compressed (JPEG, mp4) or a live multipart stream that must not be
+# buffered: gzip there only burns CPU. Matched by path rather than content
+# type so it holds on Starlette versions whose GZipMiddleware compresses
+# every content type.
+_UNCOMPRESSED_PREFIXES = ("/stream/", "/recordings/files/", "/api/snapshot/", "/ws/")
+
+
+class CompressionMiddleware:
+    """gzip for JSON and the frontend bundle, which shrink to a fraction —
+    the difference between a snappy and a sluggish dashboard over a weak
+    uplink — and nothing else."""
+
+    def __init__(self, app, **options):
+        self.app = app
+        self.gzip = GZipMiddleware(app, **options)
+
+    async def __call__(self, scope, receive, send):
+        if (scope["type"] == "http"
+                and not scope["path"].startswith(_UNCOMPRESSED_PREFIXES)):
+            await self.gzip(scope, receive, send)
+        else:
+            await self.app(scope, receive, send)
 
 # ── App lifespan ──────────────────────────────────────────────────────────────
 
@@ -913,13 +1285,41 @@ async def lifespan(app: FastAPI):
     adopt_existing_install()
     load_events()
     load_snapshots()
+    load_sessions()
     app.state.mqtt = setup_mqtt()
     yield
     app.state.mqtt.loop_stop()
+    # Lingering streams would otherwise stay up until the process dies.
+    close_all_holds()
+    # Events and snapshots are written a moment after they arrive; make sure
+    # the last ones reach the disk before the container stops.
+    await asyncio.to_thread(flush_pending_writes)
+    await close_http_client()
 
 
 app = FastAPI(lifespan=lifespan)
+# Level 5 is within a few percent of level 9's ratio at a fraction of the CPU.
+# Added first so that authentication stays the outermost layer.
+app.add_middleware(CompressionMiddleware, minimum_size=1024, compresslevel=5)
 app.add_middleware(AuthMiddleware)
+
+
+def json_route(path: str):
+    """Register a GET route whose result is already plain JSON data.
+
+    FastAPI otherwise walks the whole structure through jsonable_encoder
+    before serialising it — pure Python, and for a few hundred events or a
+    few thousand recordings that is a long stall of the event loop on a Pi.
+    The function itself is returned untouched, so it can still be called
+    directly for its data.
+    """
+    def register(fn):
+        @functools.wraps(fn)
+        async def endpoint(*args, **kwargs):
+            return JSONResponse(await fn(*args, **kwargs))
+        app.get(path)(endpoint)
+        return fn
+    return register
 
 # ── Pydantic models ───────────────────────────────────────────────────────────
 
@@ -972,18 +1372,76 @@ LOGIN_MAX_TRIES  = 10           # failures per window before locking out
 PENDING_AUTH_TTL = 300          # a 2FA session holds the password in memory
 
 
+def _session_key(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
 def _prune_sessions() -> None:
     now = time.time()
-    for token, expiry in list(app_sessions.items()):
+    for key, expiry in list(app_sessions.items()):
         if expiry <= now:
-            del app_sessions[token]
+            del app_sessions[key]
 
 
 def session_is_valid(token: str) -> bool:
     if not token:
         return False
-    _prune_sessions()
-    return token in app_sessions
+    # Looks at this one session only. Sweeping the whole table here meant a
+    # full copy of it for every HTTP request; login does the sweeping.
+    key = _session_key(token)
+    expiry = app_sessions.get(key)
+    if expiry is None:
+        return False
+    if expiry <= time.time():
+        app_sessions.pop(key, None)
+        return False
+    return True
+
+
+def load_sessions() -> None:
+    """Restore logins from disk, so a restart or update does not sign every
+    browser out. Only token hashes are stored: the file cannot be replayed as
+    a cookie by anyone who can read the data directory or a backup of it."""
+    try:
+        stored = json.loads(SESSIONS_FILE.read_text())
+    except Exception:
+        return
+    if not isinstance(stored, dict) or not isinstance(stored.get("sessions"), dict):
+        return
+    # Resetting the password by editing settings.json and restarting used to
+    # sign everyone out, since sessions lived only in memory. Keep that true.
+    if stored.get("password") != _password_fingerprint():
+        print("App password changed since the last run — sessions discarded")
+        return
+    now = time.time()
+    app_sessions.clear()
+    app_sessions.update({
+        key: float(expiry) for key, expiry in stored["sessions"].items()
+        if isinstance(key, str) and isinstance(expiry, (int, float)) and expiry > now
+    })
+    if app_sessions:
+        print(f"Restored {len(app_sessions)} sessions")
+
+
+_sessions_save_lock = threading.Lock()
+
+
+def _password_fingerprint() -> str:
+    pw_hash = load_settings().get("app_password_hash") or ""
+    return hashlib.sha256(pw_hash.encode()).hexdigest()[:16]
+
+
+def save_sessions() -> None:
+    # Logins and logouts save from different worker threads; without the lock
+    # an older snapshot could be renamed into place last and drop a session.
+    with _sessions_save_lock:
+        try:
+            _atomic_write(SESSIONS_FILE, json.dumps({
+                "password": _password_fingerprint(),
+                "sessions": dict(app_sessions),
+            }), mode=0o600)
+        except Exception as e:
+            print(f"Could not persist sessions: {e}")
 
 
 def _login_blocked(client: str) -> bool:
@@ -998,7 +1456,28 @@ def _login_blocked(client: str) -> bool:
 
 
 def _record_login_failure(client: str) -> None:
-    _login_attempts.setdefault(client, []).append(time.time())
+    now = time.time()
+    # Entries were only ever dropped when the same address tried again, so
+    # every address that failed once stayed in memory for good.
+    for other, times in list(_login_attempts.items()):
+        if not times or now - times[-1] >= LOGIN_WINDOW:
+            del _login_attempts[other]
+    _login_attempts.setdefault(client, []).append(now)
+
+
+# One hash at a time. bcrypt is deliberately slow — around a second on a Pi
+# Zero — so it runs on a worker thread; without the lock a burst of parallel
+# guesses would occupy every core and all pass the lockout check before the
+# first failure was recorded.
+_password_lock = asyncio.Lock()
+
+
+def _password_matches(password: str, password_hash: str) -> bool:
+    try:
+        return bcrypt.checkpw(password.encode(), password_hash.encode())
+    except ValueError:
+        # A hash bcrypt cannot parse, or (bcrypt 5+) a password over 72 bytes.
+        return False
 
 
 def prune_pending_auth() -> None:
@@ -1031,18 +1510,20 @@ async def app_login(req: AppLoginRequest, request: Request, response: Response):
         return {"success": True}
 
     client = request.client.host if request.client else "unknown"
-    if _login_blocked(client):
-        raise HTTPException(
-            429, "Too many failed attempts — wait a few minutes and try again")
+    async with _password_lock:
+        if _login_blocked(client):
+            raise HTTPException(
+                429, "Too many failed attempts — wait a few minutes and try again")
 
-    if not bcrypt.checkpw(req.password.encode(), password_hash.encode()):
-        _record_login_failure(client)
-        raise HTTPException(401, "Wrong password")
+        if not await asyncio.to_thread(_password_matches, req.password, password_hash):
+            _record_login_failure(client)
+            raise HTTPException(401, "Wrong password")
 
     _login_attempts.pop(client, None)
     token = secrets.token_urlsafe(32)
-    app_sessions[token] = time.time() + SESSION_TTL
+    app_sessions[_session_key(token)] = time.time() + SESSION_TTL
     _prune_sessions()
+    await asyncio.to_thread(save_sessions)
     response.set_cookie(
         "ring_session", token,
         httponly=True, samesite="lax",
@@ -1053,7 +1534,8 @@ async def app_login(req: AppLoginRequest, request: Request, response: Response):
 
 @app.post("/api/app/logout")
 async def app_logout(request: Request, response: Response):
-    app_sessions.pop(request.cookies.get("ring_session", ""), None)
+    if app_sessions.pop(_session_key(request.cookies.get("ring_session", "")), None):
+        await asyncio.to_thread(save_sessions)
     response.delete_cookie("ring_session")
     return {"success": True}
 
@@ -1065,18 +1547,30 @@ async def set_password(req: SetPasswordRequest):
 
     # Changing or clearing an existing password requires proving you know it —
     # a session alone is not enough, since a borrowed browser would do.
-    if existing and not bcrypt.checkpw(req.current_password.encode(), existing.encode()):
-        raise HTTPException(403, "Current password is incorrect")
+    async with _password_lock:
+        if existing and not await asyncio.to_thread(
+                _password_matches, req.current_password, existing):
+            raise HTTPException(403, "Current password is incorrect")
 
-    if req.password:
-        settings["app_password_hash"] = bcrypt.hashpw(
-            req.password.encode(), bcrypt.gensalt()).decode()
-    else:
-        settings["app_password_hash"] = ""
+        if req.password:
+            try:
+                hashed = await asyncio.to_thread(
+                    bcrypt.hashpw, req.password.encode(), bcrypt.gensalt())
+            except ValueError:
+                # bcrypt 5 refuses what older versions silently truncated.
+                raise HTTPException(400, "Password is too long (72 bytes at most)")
+            settings["app_password_hash"] = hashed.decode()
+        else:
+            settings["app_password_hash"] = ""
+    # Re-read rather than save the copy from before the hashing: that took a
+    # second or so off the event loop, and another request may have changed
+    # settings in the meantime.
+    settings = {**load_settings(), "app_password_hash": settings["app_password_hash"]}
     save_settings(settings)
 
     # Any other browser holding a session is now stale.
     app_sessions.clear()
+    await asyncio.to_thread(save_sessions)
     return {"success": True}
 
 # ── Status ────────────────────────────────────────────────────────────────────
@@ -1176,19 +1670,33 @@ async def setup_preflight():
 
     go2rtc_ok = False
     try:
-        async with httpx.AsyncClient(timeout=3) as client:
-            go2rtc_ok = (await client.get(f"{GO2RTC_URL}/api/streams")).status_code < 400
+        resp = await asyncio.wait_for(
+            http_client().get(f"{GO2RTC_URL}/api/streams"), 3)
+        go2rtc_ok = resp.status_code < 400
     except Exception:
         pass
     add("go2rtc", "go2rtc streaming", go2rtc_ok,
         f"No response from {GO2RTC_URL}. Everything else works; live video will not.",
         required=False)
 
-    add("config", "Camera config writable", _writable(GO2RTC_CONFIG.parent),
+    # On a worker thread: the recordings folder is often a network mount, and
+    # creating a file on one that has gone away can hang for a long time.
+    add("config", "Camera config writable",
+        await asyncio.to_thread(_writable, GO2RTC_CONFIG.parent),
         f"Cannot write to {GO2RTC_CONFIG.parent}. Cameras cannot be added automatically.")
 
-    add("videos", "Recordings folder writable", _writable(VIDEO_PATH),
+    add("videos", "Recordings folder writable",
+        await asyncio.to_thread(_writable, VIDEO_PATH),
         f"Cannot write to {VIDEO_PATH}. Event clips cannot be saved.", required=False)
+
+    # Only ever fails after a viewer actually hit the problem; until then
+    # there is nothing to judge it by.
+    add("webrtc", "WebRTC address", _webrtc_unresolved is None,
+        f"Browsers open this dashboard as '{_webrtc_unresolved}', a name this "
+        f"container cannot resolve, so live video cannot connect over WebRTC and "
+        f"falls back to much heavier playback. Set WEBRTC_CANDIDATE_HOST to this "
+        f"machine's IP address (several may be given, comma-separated).",
+        required=False)
 
     return {
         "ok": all(c["ok"] for c in checks if c["required"]),
@@ -1234,7 +1742,10 @@ async def get_camera_config():
 
 @app.post("/api/cameras/config")
 async def save_camera_config(req: CameraSelectionRequest):
-    return apply_camera_selection(req.cameras)
+    # Rewrites go2rtc.yaml and then calls go2rtc once per camera with a
+    # multi-second timeout; inline, a stopped go2rtc froze every other request
+    # and WebSocket for the duration.
+    return await asyncio.to_thread(apply_camera_selection, req.cameras)
 
 
 @app.get("/api/setup/discovered")
@@ -1320,7 +1831,8 @@ async def ring_login(req: RingLoginRequest):
         await auth.async_fetch_token(req.email, req.password)
         save_ring_token(_refresh_token_from(auth, captured))
         await auth.async_close()
-        restart_ring_mqtt()
+        # The Docker client is synchronous and a restart takes seconds.
+        await asyncio.to_thread(restart_ring_mqtt)
         return {"success": True}
     except Requires2FAError:
         sid = str(uuid.uuid4())
@@ -1329,6 +1841,12 @@ async def ring_login(req: RingLoginRequest):
                              "password": req.password, "created": time.time()}
         return {"needs_2fa": True, "session_id": sid}
     except Exception as e:
+        # Nothing will use this Auth again; left open, every failed sign-in
+        # leaked its HTTP session.
+        try:
+            await auth.async_close()
+        except Exception:
+            pass
         raise HTTPException(400, str(e))
 
 
@@ -1344,7 +1862,7 @@ async def ring_verify(req: RingVerifyRequest):
         save_ring_token(_refresh_token_from(auth, session.get("captured", {})))
         await auth.async_close()
         pending_auth.pop(req.session_id, None)
-        restart_ring_mqtt()
+        await asyncio.to_thread(restart_ring_mqtt)
         return {"success": True}
     except Exception as e:
         # The session is deliberately kept: a mistyped code, or a failure while
@@ -1354,58 +1872,120 @@ async def ring_verify(req: RingVerifyRequest):
 
 # ── Cameras ───────────────────────────────────────────────────────────────────
 
-@app.get("/api/cameras")
+# How long the camera list may wait for go2rtc, and how long its answer is
+# reused. go2rtc only contributes streams that are not in go2rtc.yaml.
+GO2RTC_LIST_TIMEOUT = 1.5
+GO2RTC_LIST_TTL     = 15
+
+# (monotonic time of the last attempt, stream name → device_id or None)
+_go2rtc_runtime: tuple[float, dict[str, str | None]] | None = None
+_go2rtc_runtime_task: asyncio.Task | None = None
+
+
+async def _query_go2rtc_streams(timeout: float | None = None) -> None:
+    """Ask the running go2rtc which streams it has; keep the last answer if
+    it does not reply."""
+    global _go2rtc_runtime
+    try:
+        resp = await asyncio.wait_for(
+            http_client().get(f"{GO2RTC_URL}/api/streams"),
+            timeout or GO2RTC_LIST_TIMEOUT)
+        found: dict[str, str | None] = {}
+        for name, info in resp.json().items():
+            device_id = None
+            # go2rtc reports `"producers": null` for an idle stream.
+            for p in (info.get("producers") or []) if isinstance(info, dict) else []:
+                m = re.search(r"/([^/]+)_live", p.get("url", "")) if isinstance(p, dict) else None
+                if m:
+                    device_id = m.group(1)
+                    break
+            found[name] = device_id
+        _go2rtc_runtime = (time.monotonic(), found)
+    except Exception:
+        pass
+
+
+async def go2rtc_runtime_streams(wait: bool) -> dict[str, str | None]:
+    """Streams known to the running go2rtc, as of its last answer.
+
+    Never holds a request up when `wait` is False: the answer is refreshed in
+    the background and shows up in the next listing. With `wait`, the very
+    first call gives go2rtc a brief chance to reply.
+    """
+    global _go2rtc_runtime, _go2rtc_runtime_task
+    cached = _go2rtc_runtime
+    now = time.monotonic()
+    if cached is None or now - cached[0] > GO2RTC_LIST_TTL:
+        # Recorded before asking, so requests arriving meanwhile neither
+        # queue up behind an unanswered call nor start one of their own.
+        _go2rtc_runtime = (now, cached[1] if cached else {})
+        if cached is None and wait:
+            await _query_go2rtc_streams()
+        elif _go2rtc_runtime_task is None or _go2rtc_runtime_task.done():
+            _go2rtc_runtime_task = asyncio.create_task(_query_go2rtc_streams())
+    current = _go2rtc_runtime
+    return current[1] if current else {}
+
+
+@json_route("/api/cameras")
 async def get_cameras():
-    # go2rtc uses lazy RTSP connections: producers is only populated while a stream
-    # is actively being viewed. Parse go2rtc.yaml directly so device_id is always
-    # available regardless of whether anyone is currently streaming.
-    sync_go2rtc_credentials()
-    yaml_device_ids = go2rtc_streams()
+    # go2rtc.yaml is the source of truth and is always at hand. Waiting on
+    # go2rtc's API for the list — as this used to, for up to 5 s, answering
+    # "no cameras" if it was slow or down — made the whole dashboard depend
+    # on a service that is only needed for streams someone registered by hand.
+    refresh_go2rtc_credentials()
+    streams = dict(go2rtc_all_streams())
+    # With cameras to show, go2rtc is not waited for at all. Only an empty
+    # config is worth a short pause: go2rtc's answer is then the whole list.
+    for name, device_id in (await go2rtc_runtime_streams(wait=not streams)).items():
+        if streams.get(name) is None:
+            streams[name] = device_id
     friendly_names = load_settings().get("camera_names") or {}
 
-    try:
-        async with httpx.AsyncClient(timeout=5) as client:
-            resp = await client.get(f"{GO2RTC_URL}/api/streams")
-            streams = resp.json()
-            cameras = []
-            for name, info in streams.items():
-                device_id = yaml_device_ids.get(name)
-                if not device_id and isinstance(info, dict):
-                    for p in info.get("producers", []):
-                        m = re.search(r"/([^/]+)_live", p.get("url", ""))
-                        if m:
-                            device_id = m.group(1)
-                            break
-                cameras.append({
-                    "id": name,
-                    "name": (friendly_names.get(device_id) if device_id else None)
-                            or name.replace("_", " ").title(),
-                    "stream": name,
-                    "device_id": device_id,
-                    "has_snapshot": device_id in snapshots if device_id else False,
-                })
-            return cameras
-    except Exception:
-        return []
+    return [
+        {
+            "id": name,
+            "name": (friendly_names.get(device_id) if device_id else None)
+                    or name.replace("_", " ").title(),
+            "stream": name,
+            "device_id": device_id,
+            "has_snapshot": device_id in snapshots if device_id else False,
+        }
+        # By name, which is the order go2rtc's own listing had.
+        for name, device_id in sorted(streams.items())
+    ]
 
 # ── Snapshot ──────────────────────────────────────────────────────────────────
 
+def _etag_matches(request: Request, etag: str) -> bool:
+    candidates = request.headers.get("if-none-match", "")
+    return any(c.strip().removeprefix("W/") in (etag, "*")
+               for c in candidates.split(","))
+
+
 @app.get("/api/snapshot/{device_id}")
-async def get_snapshot(device_id: str):
+async def get_snapshot(device_id: str, request: Request):
+    """The latest JPEG. A `?v=` query (the version from the WebSocket
+    "snapshot" message) is accepted purely as a cache-buster for <img> tags."""
     data = snapshots.get(device_id)
     if not data:
         raise HTTPException(404, "No snapshot available")
-    return Response(content=data, media_type="image/jpeg",
-                    headers={"Cache-Control": "no-cache"})
+    # Still revalidated every time, but an unchanged picture now costs a 304
+    # instead of the whole JPEG — per camera, per dashboard refresh.
+    etag = snapshot_etag(device_id, data)
+    headers = {"ETag": etag, "Cache-Control": "private, no-cache"}
+    if _etag_matches(request, etag):
+        return Response(status_code=304, headers=headers)
+    return Response(content=data, media_type="image/jpeg", headers=headers)
 
 # ── Events / devices ──────────────────────────────────────────────────────────
 
-@app.get("/api/events")
+@json_route("/api/events")
 async def get_events():
     return events
 
 
-@app.get("/api/devices")
+@json_route("/api/devices")
 async def get_devices():
     return device_states
 
@@ -1473,21 +2053,20 @@ async def get_ha_entities():
     if not settings.get("ha_url") or not settings.get("ha_token"):
         raise HTTPException(400, "Home Assistant not configured")
     try:
-        async with httpx.AsyncClient(timeout=10) as client:
-            resp = await client.get(
-                f"{settings['ha_url'].rstrip('/')}/api/states",
-                headers={"Authorization": f"Bearer {settings['ha_token']}"},
-            )
-            if resp.status_code != 200:
-                raise HTTPException(resp.status_code, "HA API error")
-            terms = ha_filter_terms()
-            return [
-                e for e in resp.json()
-                if any(term in e["entity_id"].lower()
-                       or term in str(e.get("attributes", {})
-                                       .get("friendly_name", "")).lower()
-                       for term in terms)
-            ]
+        resp = await http_client().get(
+            f"{settings['ha_url'].rstrip('/')}/api/states",
+            headers={"Authorization": f"Bearer {settings['ha_token']}"},
+        )
+        if resp.status_code != 200:
+            raise HTTPException(resp.status_code, "HA API error")
+        terms = ha_filter_terms()
+        return [
+            e for e in resp.json()
+            if any(term in e["entity_id"].lower()
+                   or term in str(e.get("attributes", {})
+                                   .get("friendly_name", "")).lower()
+                   for term in terms)
+        ]
     except HTTPException:
         raise
     except Exception as e:
@@ -1495,25 +2074,63 @@ async def get_ha_entities():
 
 # ── Recordings browser ────────────────────────────────────────────────────────
 
-@app.get("/api/recordings")
-async def get_recordings():
-    if not VIDEO_PATH.exists():
-        return []
+def list_recordings() -> list[dict]:
     clips = []
-    for device_dir in sorted(VIDEO_PATH.iterdir()):
-        if not device_dir.is_dir():
+    try:
+        device_dirs = sorted(os.scandir(VIDEO_PATH), key=lambda e: e.name)
+    except OSError:
+        return []
+    for device_dir in device_dirs:
+        try:
+            if not device_dir.is_dir():
+                continue
+            found = [e for e in os.scandir(device_dir.path) if e.name.endswith(".mp4")]
+        except OSError:
             continue
-        for clip in sorted(device_dir.glob("*.mp4"), reverse=True):
-            stat = clip.stat()
+        for clip in sorted(found, key=lambda e: e.name, reverse=True):
+            try:
+                stat = clip.stat()
+            except OSError:
+                # Removed by the recorder's retention sweep since it was
+                # listed; that used to fail the whole request.
+                continue
             clips.append({
                 "device_id": device_dir.name,
                 "filename":  clip.name,
                 "path":      f"{device_dir.name}/{clip.name}",
                 "size":      stat.st_size,
                 "created":   datetime.fromtimestamp(stat.st_mtime, tz=timezone.utc).isoformat(),
-                "kind":      "ding" if "_ding" in clip.stem else "motion",
+                "started":   clip_started(clip.name),
+                "kind":      "ding" if "_ding" in clip.name[:-4] else "motion",
             })
     return clips
+
+
+_CLIP_STAMP = re.compile(r"^(\d{8}_\d{6})_")
+
+
+def clip_started(filename: str) -> str | None:
+    """When recording began, from the recorder's local-time file name.
+
+    `created` is the file's mtime, i.e. when the clip *ended*; the dashboard
+    matches clips to the events that triggered them, which needs the start.
+    The recorder and this container share TZ (docker-compose.yml), so the name
+    is read in local time and returned with its offset.
+    """
+    m = _CLIP_STAMP.match(filename)
+    if not m:
+        return None
+    try:
+        return datetime.strptime(m.group(1), "%Y%m%d_%H%M%S").astimezone().isoformat()
+    except ValueError:
+        return None
+
+
+@json_route("/api/recordings")
+async def get_recordings():
+    # A directory walk with a stat per clip, possibly on a NAS mount: on a
+    # worker thread, or every viewer and WebSocket waits for the disk.
+    return await asyncio.to_thread(list_recordings)
 
 
 def _clip_path(device_id: str, filename: str) -> Path:
@@ -1528,15 +2145,23 @@ def _clip_path(device_id: str, filename: str) -> Path:
     return clip_path
 
 
+CLIP_CHUNK_SIZE = 512 * 1024
+
+
 @app.get("/recordings/files/{device_id}/{filename}")
 async def serve_recording(device_id: str, filename: str, request: Request):
-    clip_path = _clip_path(device_id, filename)
+    def locate() -> tuple[Path, int]:
+        path = _clip_path(device_id, filename)
+        return path, path.stat().st_size
 
-    file_size = clip_path.stat().st_size
+    clip_path, file_size = await asyncio.to_thread(locate)
     range_header = request.headers.get("range")
 
     def make_iter(start: int = 0, end: int | None = None):
-        chunk_size = 65536
+        # Each chunk is a round trip to a worker thread and back. At 64 KB a
+        # 20 MB clip took over 300 of them; browsers ask for ranges anyway, so
+        # the larger buffer is rarely held for long.
+        chunk_size = CLIP_CHUNK_SIZE
         with open(clip_path, "rb") as f:
             f.seek(start)
             remaining = (end - start + 1) if end is not None else None
@@ -1587,7 +2212,11 @@ async def serve_recording(device_id: str, filename: str, request: Request):
 @app.delete("/api/recordings/{device_id}/{filename}")
 async def delete_recording(device_id: str, filename: str):
     # Same rules as serving: this used to delete any file in a camera folder.
-    _clip_path(device_id, filename).unlink()
+    def remove() -> None:
+        # missing_ok: the retention sweep may get there first.
+        _clip_path(device_id, filename).unlink(missing_ok=True)
+
+    await asyncio.to_thread(remove)
     return {"success": True}
 
 # ── MJPEG streaming via ffmpeg ────────────────────────────────────────────────
@@ -1598,17 +2227,77 @@ async def _get_device_id(stream_name: str) -> str | None:
     device_id = go2rtc_streams().get(stream_name)
     if device_id:
         return device_id
-    try:
-        async with httpx.AsyncClient(timeout=5) as client:
-            resp = await client.get(f"{GO2RTC_URL}/api/streams")
-            streams = resp.json()
-            for p in streams.get(stream_name, {}).get("producers", []):
-                m = re.search(r"/([^/]+)_live", p.get("url", ""))
-                if m:
-                    return m.group(1)
-    except Exception:
-        pass
-    return None
+    await _query_go2rtc_streams(timeout=3)
+    current = _go2rtc_runtime
+    return current[1].get(stream_name) if current else None
+
+
+def mjpeg_command(src: str) -> list[str]:
+    """ffmpeg arguments for the MJPEG fallback.
+
+    Decoding cannot be avoided, but everything after it can be made cheap:
+    frames are dropped to MJPEG_FPS *before* scaling and JPEG encoding, and
+    scaled down to MJPEG_HEIGHT (never up) with the fastest scaler. The
+    previous full-resolution 15 fps at quality 5 pinned a Pi Zero's CPU for a
+    single viewer and starved the rest of the stack.
+    """
+    filters = [f"fps={MJPEG_FPS}"]
+    if MJPEG_HEIGHT:
+        # -2 keeps the aspect ratio with an even width.
+        filters.append(f"scale=-2:'min({MJPEG_HEIGHT},ih)':flags=fast_bilinear")
+    return [
+        "ffmpeg",
+        "-loglevel", "error",
+        "-rtsp_transport", "tcp",
+        # Socket timeout, which also bounds the wait for DESCRIBE: a
+        # waking battery camera needs well over 20 s.
+        "-timeout", str(int(STREAM_WAKE_TIMEOUT * 1_000_000)),
+        "-i", src,
+        "-an",
+        "-vf", ",".join(filters),
+        "-f", "mpjpeg",
+        "-q:v", str(MJPEG_QUALITY),
+        "pipe:1",
+    ]
+
+
+_mjpeg_viewers: dict[str, int] = {}   # stream name → running transcodes
+
+
+def _mjpeg_acquire(stream_name: str) -> bool:
+    if MJPEG_MAX_TOTAL and sum(_mjpeg_viewers.values()) >= MJPEG_MAX_TOTAL:
+        return False
+    if MJPEG_MAX_PER_STREAM and _mjpeg_viewers.get(stream_name, 0) >= MJPEG_MAX_PER_STREAM:
+        return False
+    _mjpeg_viewers[stream_name] = _mjpeg_viewers.get(stream_name, 0) + 1
+    return True
+
+
+def _mjpeg_release(stream_name: str) -> None:
+    left = _mjpeg_viewers.get(stream_name, 0) - 1
+    if left > 0:
+        _mjpeg_viewers[stream_name] = left
+    else:
+        _mjpeg_viewers.pop(stream_name, None)
+
+
+class MjpegResponse(StreamingResponse):
+    """Gives its transcode slot back however the response ends.
+
+    Releasing in the generator's `finally` is not enough: a client that
+    disconnects before the first chunk is requested never starts the
+    generator, and the slot would stay taken until the next restart.
+    """
+
+    def __init__(self, *args, stream_name: str, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.stream_name = stream_name
+
+    async def __call__(self, scope, receive, send) -> None:
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            _mjpeg_release(self.stream_name)
 
 
 @app.get("/stream/{stream_name}")
@@ -1617,28 +2306,27 @@ async def stream_mjpeg(stream_name: str):
     if not device_id:
         raise HTTPException(404, f"No RTSP source found for stream '{stream_name}'")
 
-    src = rtsp_url(device_id)
+    # Every viewer is its own software transcode. Past a handful the machine
+    # stops serving anyone, so further ones are turned away instead.
+    # Built before taking a slot: anything that raises between the acquire and
+    # the MjpegResponse that releases it would hold the slot until a restart.
+    command = mjpeg_command(rtsp_url(device_id))
+
+    if not _mjpeg_acquire(stream_name):
+        raise HTTPException(503, "Too many MJPEG viewers — try again shortly",
+                            headers={"Retry-After": "5"})
 
     async def generate():
         proc = await asyncio.create_subprocess_exec(
-            "ffmpeg",
-            "-loglevel", "error",
-            "-rtsp_transport", "tcp",
-            # Socket timeout, which also bounds the wait for DESCRIBE: a
-            # waking battery camera needs well over 20 s.
-            "-timeout", str(int(STREAM_WAKE_TIMEOUT * 1_000_000)),
-            "-i", src,
-            "-an",
-            "-f", "mpjpeg",
-            "-q:v", "5",
-            "-r", "15",
-            "pipe:1",
+            *command,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.DEVNULL,
         )
         try:
             while True:
-                chunk = await proc.stdout.read(4096)
+                # Whole frames where possible: 4 KB reads meant a dozen or
+                # more wake-ups and ASGI messages per JPEG.
+                chunk = await proc.stdout.read(65536)
                 if not chunk:
                     break
                 yield chunk
@@ -1649,12 +2337,24 @@ async def stream_mjpeg(stream_name: str):
                 pass
             await proc.wait()
 
-    return StreamingResponse(
+    return MjpegResponse(
         generate(),
         media_type="multipart/x-mixed-replace; boundary=ffmpeg",
+        headers={"Cache-Control": "no-store"},
+        stream_name=stream_name,
     )
 
 # ── go2rtc HTTP proxy ─────────────────────────────────────────────────────────
+
+# go2rtc's player script changes only when go2rtc is updated, yet every page
+# load fetched it from go2rtc again and the browser was told nothing about
+# caching it.
+SCRIPT_CACHE_TTL     = 300          # seconds before go2rtc is asked again
+SCRIPT_CACHE_ENTRIES = 8
+SCRIPT_CACHE_BYTES   = 1024 * 1024
+# path → (monotonic fetch time, body, content type, etag)
+_script_cache: dict[str, tuple[float, bytes, str, str]] = {}
+
 
 @app.get("/proxy/go2rtc/{path:path}")
 async def proxy_go2rtc(request: Request, path: str):
@@ -1664,25 +2364,36 @@ async def proxy_go2rtc(request: Request, path: str):
     # which contains the RTSP credentials.
     if not re.fullmatch(r"[A-Za-z0-9_\-]+\.js", path):
         raise HTTPException(404, "Not found")
-    url = f"{GO2RTC_URL}/{path}"
-    params = dict(request.query_params)
-    forward_headers = {
-        k: v for k, v in request.headers.items()
-        if k.lower() not in ("host", "content-length", "cookie", "authorization")
-    }
-    try:
-        async with httpx.AsyncClient(timeout=10) as client:
-            resp = await client.request(
-                method="GET",
-                url=url,
-                params=params,
-                headers=forward_headers,
-            )
-        skip = {"transfer-encoding", "connection", "keep-alive"}
-        headers = {k: v for k, v in resp.headers.items() if k.lower() not in skip}
-        return Response(content=resp.content, status_code=resp.status_code, headers=headers)
-    except Exception as e:
-        raise HTTPException(502, f"go2rtc unreachable: {e}")
+
+    cached = _script_cache.get(path)
+    if cached is None or time.monotonic() - cached[0] > SCRIPT_CACHE_TTL:
+        try:
+            # Neither the browser's headers nor its query string are passed
+            # on, and only the content type comes back: relaying both ways
+            # verbatim would hand the browser a Content-Encoding header for a
+            # body httpx has already decoded.
+            resp = await http_client().get(f"{GO2RTC_URL}/{path}")
+        except Exception as e:
+            if cached is None:
+                raise HTTPException(502, f"go2rtc unreachable: {e}")
+            # Stale beats broken: the script is what starts the live view.
+        else:
+            if resp.status_code != 200:
+                return Response(content=resp.content, status_code=resp.status_code,
+                                media_type=resp.headers.get("content-type"))
+            body = resp.content
+            cached = (time.monotonic(), body,
+                      resp.headers.get("content-type", "text/javascript"),
+                      f'"{hashlib.blake2s(body, digest_size=12).hexdigest()}"')
+            if (len(body) <= SCRIPT_CACHE_BYTES
+                    and (path in _script_cache or len(_script_cache) < SCRIPT_CACHE_ENTRIES)):
+                _script_cache[path] = cached
+
+    _, body, content_type, etag = cached
+    headers = {"ETag": etag, "Cache-Control": "private, max-age=3600"}
+    if _etag_matches(request, etag):
+        return Response(status_code=304, headers=headers)
+    return Response(content=body, media_type=content_type, headers=headers)
 
 # ── go2rtc WebSocket proxy (WebRTC video streams) ─────────────────────────────
 
@@ -1696,6 +2407,28 @@ def _split_host(host_header: str) -> str:
     return host
 
 
+# The host the last viewer used, if it could not be turned into a candidate —
+# surfaced by the preflight, because the log line alone left users with a
+# player that quietly never used WebRTC.
+_webrtc_unresolved: str | None = None
+
+
+def _candidate_addresses(host: str) -> list[str] | None:
+    """Addresses a browser could reach `host` on; None if it means nothing here."""
+    try:
+        socket.inet_pton(socket.AF_INET6 if ":" in host else socket.AF_INET, host)
+        return [host]
+    except OSError:
+        pass
+    try:
+        infos = socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)
+        return list(dict.fromkeys(i[4][0] for i in infos))
+    except OSError:
+        # mDNS names do not resolve inside a container, but browsers resolve
+        # .local candidates themselves.
+        return [host] if host.endswith(".local") else None
+
+
 def webrtc_candidates(host_header: str) -> list[str]:
     """ICE candidates pointing at go2rtc's published WebRTC port.
 
@@ -1705,26 +2438,33 @@ def webrtc_candidates(host_header: str) -> list[str]:
     hardware decoder rejects for Ring's H.264 after a second ("played briefly,
     then error"). The browser already told us how it reaches this machine, and
     the compose file publishes 8555 on that same machine.
+
+    WEBRTC_CANDIDATE_HOST adds to that rather than replacing it: the same box
+    is often reached under several addresses (LAN, VPN), and a candidate the
+    browser cannot reach is simply ignored.
     """
-    host = WEBRTC_CANDIDATE_HOST or _split_host(host_header)
-    if not host:
-        return []
-    try:
-        socket.inet_pton(socket.AF_INET6 if ":" in host else socket.AF_INET, host)
-        addresses = [host]
-    except OSError:
-        try:
-            infos = socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)
-            addresses = list(dict.fromkeys(i[4][0] for i in infos))
-        except OSError:
-            # mDNS names do not resolve inside a container, but browsers resolve
-            # .local candidates themselves.
-            addresses = [host] if host.endswith(".local") else []
-            if not addresses:
-                print(f"WebRTC: cannot resolve '{host}' — set WEBRTC_CANDIDATE_HOST")
+    global _webrtc_unresolved
+    addresses: list[str] = []
+    for host in (h.strip() for h in WEBRTC_CANDIDATE_HOST.split(",")):
+        if host:
+            found = _candidate_addresses(host)
+            if found is None:
+                print(f"WebRTC: cannot resolve '{host}' from WEBRTC_CANDIDATE_HOST")
+            addresses += found or []
+
+    browser_host = _split_host(host_header)
+    if browser_host:
+        found = _candidate_addresses(browser_host)
+        addresses += found or []
+        if found is None and not addresses:
+            if _webrtc_unresolved != browser_host:      # once, not per viewer
+                print(f"WebRTC: cannot resolve '{browser_host}' — set WEBRTC_CANDIDATE_HOST")
+            _webrtc_unresolved = browser_host
+        else:
+            _webrtc_unresolved = None
 
     candidates = []
-    for n, address in enumerate(addresses):
+    for n, address in enumerate(dict.fromkeys(addresses)):
         candidates.append(
             f"candidate:ro{n}u 1 udp 2130706431 {address} {WEBRTC_PORT} typ host")
         candidates.append(
@@ -1735,6 +2475,15 @@ def webrtc_candidates(host_header: str) -> list[str]:
 # How long a viewer may wait for a camera to wake up. Battery doorbells were
 # measured at up to ~26 s from request to first frame.
 STREAM_WAKE_TIMEOUT = float(os.getenv("STREAM_WAKE_TIMEOUT", "60"))
+# How long a camera's stream is kept up after its last viewer leaves. Starting
+# one costs ~16 s on a Pi (Ring ticket, worker, ffmpeg, Ring WebRTC); reopening
+# a card, reloading the page or switching player within this window is then
+# instant. 0 stops the stream as soon as nobody watches.
+try:
+    STREAM_LINGER_SECONDS = max(0.0, float(os.getenv("STREAM_LINGER_SECONDS", "") or 20))
+except ValueError:
+    print("Ignoring STREAM_LINGER_SECONDS: not a number")
+    STREAM_LINGER_SECONDS = 20.0
 
 
 class RtspHold:
@@ -1757,6 +2506,9 @@ class RtspHold:
     """
 
     KEEPALIVE_INTERVAL = 2.0
+    # Wait before the first retry; each further one waits this much longer.
+    RETRY_BACKOFF      = 1.0
+    RETRY_BACKOFF_MAX  = 5.0
 
     def __init__(self, device_id: str):
         self.device_id = device_id
@@ -1778,28 +2530,68 @@ class RtspHold:
             pair = f"{unquote(parts.username or '')}:{unquote(parts.password or '')}"
             auth = f"Authorization: Basic {base64.b64encode(pair.encode()).decode()}\r\n"
 
+        # ring-mqtt answers 404 within a few seconds when its stream source
+        # fails to start — typically because a viewer came back while the
+        # previous live stream was still being torn down. Taking that as final
+        # left the player with nothing; a moment later the same request works.
         started = time.monotonic()
-        try:
-            reader, self._writer = await asyncio.wait_for(
-                asyncio.open_connection(host, port), 5)
-            self._writer.write(self._request("DESCRIBE", url, 1, auth))
-            await self._writer.drain()
-            status = await asyncio.wait_for(reader.readline(), STREAM_WAKE_TIMEOUT)
-        except Exception as e:
-            print(f"Stream wake-up for {self.device_id} failed: {e!r}")
+        deadline = started + STREAM_WAKE_TIMEOUT
+        attempt, reported = 0, None
+        while True:
+            reader, problem, retry = await self._describe(host, port, url, auth, deadline)
+            if reader is not None:
+                break
             self.close()
-            return False
+            attempt += 1
+            delay = min(attempt * self.RETRY_BACKOFF, self.RETRY_BACKOFF_MAX)
+            if not retry or time.monotonic() + delay >= deadline:
+                tries = f" after {attempt} attempts" if attempt > 1 else ""
+                print(f"Stream wake-up for {self.device_id} failed{tries}: {problem}")
+                return False
+            if problem != reported:
+                # Once per distinct reason, not once per attempt.
+                print(f"Stream wake-up for {self.device_id}: {problem} — retrying")
+                reported = problem
+            await asyncio.sleep(delay)
 
-        if not status.startswith(b"RTSP/1.0 200"):
-            print(f"Stream wake-up for {self.device_id}: "
-                  f"{status.decode(errors='replace').strip() or 'no answer'}")
-            self.close()
-            return False
-
-        print(f"Camera {self.device_id} awake after {time.monotonic() - started:.1f}s")
+        print(f"Camera {self.device_id} awake after {time.monotonic() - started:.1f}s"
+              + (f" ({attempt + 1} attempts)" if attempt else ""))
         self._tasks = [asyncio.create_task(self._drain(reader)),
                        asyncio.create_task(self._keepalive(url, auth))]
         return True
+
+    async def _describe(self, host: str, port: int, url: str, auth: str,
+                        deadline: float):
+        """One DESCRIBE on a fresh connection.
+
+        Returns (reader, "", False) once the stream is up, otherwise
+        (None, what went wrong, whether trying again could help).
+        """
+        try:
+            reader, self._writer = await asyncio.wait_for(
+                asyncio.open_connection(host, port),
+                max(0.1, min(5, deadline - time.monotonic())))
+        except Exception as e:
+            # ring-mqtt itself is not there; waiting will not change that, and
+            # failing fast lets go2rtc report the error to the player.
+            return None, f"cannot connect: {e!r}", False
+        try:
+            self._writer.write(self._request("DESCRIBE", url, 1, auth))
+            await self._writer.drain()
+            status = await asyncio.wait_for(
+                reader.readline(), max(0.1, deadline - time.monotonic()))
+        except asyncio.TimeoutError:
+            return None, f"no answer within {STREAM_WAKE_TIMEOUT:.0f}s", False
+        except Exception as e:
+            return None, f"connection lost: {e!r}", True
+
+        if status.startswith(b"RTSP/1.0 200"):
+            return reader, "", False
+        if not status:
+            return None, "connection closed without an answer", True
+        text = status.decode(errors="replace").strip()
+        # Wrong credentials do not fix themselves within a minute.
+        return None, text, not status.startswith((b"RTSP/1.0 401", b"RTSP/1.0 403"))
 
     async def _drain(self, reader: asyncio.StreamReader) -> None:
         # The SDP body and OPTIONS replies are of no interest; reading them
@@ -1821,6 +2613,12 @@ class RtspHold:
         except Exception:
             pass
 
+    @property
+    def is_open(self) -> bool:
+        """Still holding the stream: ring-mqtt has not closed the connection."""
+        return (self._writer is not None and bool(self._tasks)
+                and not any(t.done() for t in self._tasks))
+
     def close(self) -> None:
         for task in self._tasks:
             task.cancel()
@@ -1831,6 +2629,108 @@ class RtspHold:
             except Exception:
                 pass
             self._writer = None
+
+
+class SharedHold:
+    """One RtspHold per camera, shared by everyone watching it.
+
+    Each viewer used to wake the camera with its own DESCRIBE and drop it the
+    moment it left. A second viewer therefore started a second wake-up, and a
+    viewer who came back a few seconds later — card reopened, page reloaded,
+    player switched — paid the full start-up again, because ring-mqtt had
+    already torn the stream down. Now viewers join the one wake-up in flight,
+    and the last to leave starts a STREAM_LINGER_SECONDS grace period instead
+    of ending the stream. That includes leaving *during* the wake-up: the
+    stream is usually wanted again moments later, and abandoning it there is
+    exactly what made the next attempt start from scratch.
+
+    Lives entirely on the event loop, so needs no locking.
+    """
+
+    def __init__(self, device_id: str):
+        self.device_id = device_id
+        self.viewers = 0
+        self.loop = asyncio.get_running_loop()
+        self._hold: RtspHold | None = None
+        self._wake: asyncio.Task | None = None
+        self._expiry: asyncio.TimerHandle | None = None
+
+    def _alive(self) -> bool:
+        """Waking, or awake and still connected."""
+        wake = self._wake
+        if wake is None:
+            return False
+        if not wake.done():
+            return True
+        return (not wake.cancelled() and wake.exception() is None
+                and wake.result() is True and self._hold is not None
+                and self._hold.is_open)
+
+    def join(self) -> None:
+        self.viewers += 1
+        if self._expiry is not None:
+            self._expiry.cancel()
+            self._expiry = None
+        if not self._alive():
+            # First viewer, or the last wake-up failed, or ring-mqtt dropped
+            # the stream since: start over.
+            if self._hold is not None:
+                self._hold.close()
+            self._hold = RtspHold(self.device_id)
+            self._wake = asyncio.create_task(self._hold.open())
+
+    async def ready(self) -> bool:
+        """Wait for the shared wake-up. Cancelling this waits no longer but
+        leaves the wake-up running for the others."""
+        wake = self._wake
+        if wake is None:
+            return False
+        await asyncio.wait({wake})
+        return not wake.cancelled() and wake.exception() is None and wake.result() is True
+
+    def leave(self) -> None:
+        self.viewers -= 1
+        if self.viewers > 0:
+            return
+        if STREAM_LINGER_SECONDS <= 0 or not self._alive():
+            self.close()
+            return
+        self._expiry = self.loop.call_later(STREAM_LINGER_SECONDS, self._expire)
+
+    def _expire(self) -> None:
+        self._expiry = None
+        if self.viewers <= 0:
+            self.close()
+
+    def close(self) -> None:
+        if self._expiry is not None:
+            self._expiry.cancel()
+            self._expiry = None
+        if self._wake is not None and not self._wake.done():
+            self._wake.cancel()
+        if self._hold is not None:
+            self._hold.close()
+        self._hold = self._wake = None
+        if _holds.get(self.device_id) is self:
+            del _holds[self.device_id]
+
+
+_holds: dict[str, SharedHold] = {}   # device_id → its shared hold
+
+
+def join_hold(device_id: str) -> SharedHold:
+    shared = _holds.get(device_id)
+    if shared is None or shared.loop is not asyncio.get_running_loop():
+        # (A hold from another loop only ever exists in tests.)
+        shared = _holds[device_id] = SharedHold(device_id)
+    shared.join()
+    return shared
+
+
+def close_all_holds() -> None:
+    """End every camera stream we keep up, lingering or not."""
+    for shared in list(_holds.values()):
+        shared.close()
 
 
 @app.websocket("/ws/video")
@@ -1863,13 +2763,15 @@ async def video_proxy(websocket: WebSocket, src: str):
 
     reader_task = asyncio.create_task(read_client())
     device_id = go2rtc_streams().get(src)
-    hold = RtspHold(device_id) if device_id else None
+    shared = join_hold(device_id) if device_id else None
     try:
-        if hold is not None:
-            waking = asyncio.create_task(hold.open())
+        if shared is not None:
+            waking = asyncio.create_task(shared.ready())
             await asyncio.wait({waking, reader_task}, return_when=asyncio.FIRST_COMPLETED)
             if not waking.done():
-                # The viewer left before the camera woke: stop waking it.
+                # The viewer left before the camera woke. Stop waiting; the
+                # wake-up itself carries on through the linger period (see
+                # SharedHold) in case they are back in a moment.
                 waking.cancel()
                 await asyncio.gather(waking, return_exceptions=True)
                 return
@@ -1922,8 +2824,8 @@ async def video_proxy(websocket: WebSocket, src: str):
         print(f"Video proxy error ({src}): {e}")
     finally:
         reader_task.cancel()
-        if hold is not None:
-            hold.close()
+        if shared is not None:
+            shared.leave()
         try:
             await websocket.close()
         except Exception:
@@ -1939,6 +2841,8 @@ async def events_ws(websocket: WebSocket):
     await websocket.accept()
     ws_clients.add(websocket)
     await websocket.send_json({"type": "history", "data": events})
+    # A copy: the MQTT thread may add a camera while this is being encoded.
+    await websocket.send_json({"type": "stream_statuses", "data": dict(_stream_statuses)})
     await websocket.send_json({"type": "device_states", "data": device_states})
     try:
         while True:

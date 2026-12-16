@@ -33,6 +33,16 @@ function registerVideoRtc(): Promise<boolean> {
   return registration
 }
 
+/**
+ * Fetches the player ahead of time. It used to be requested on the first click
+ * of "start stream", putting a round trip through the go2rtc proxy in front of
+ * a start that already waits for a battery camera to wake. A failure here is
+ * not final — the next player mount simply tries again.
+ */
+export function preloadVideoRtc() {
+  void registerVideoRtc()
+}
+
 export type VideoRtcState = 'loading' | 'ready' | 'failed'
 
 /**

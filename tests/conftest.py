@@ -27,11 +27,13 @@ def app(tmp_path, monkeypatch):
     monkeypatch.setattr(main, "VIDEO_PATH", tmp_path / "videos")
     monkeypatch.setattr(main, "EVENTS_FILE", tmp_path / "webapp" / "events.json")
     monkeypatch.setattr(main, "SNAPSHOT_DIR", tmp_path / "webapp" / "snapshots")
+    monkeypatch.setattr(main, "SESSIONS_FILE", tmp_path / "webapp" / "sessions.json")
     monkeypatch.setattr(main, "RTSP_USER", "")
     monkeypatch.setattr(main, "RTSP_PASS", "")
 
     # Never touch the network or a real go2rtc from a test.
     monkeypatch.setattr(main, "_go2rtc_put_stream", lambda name, src: True)
+    monkeypatch.setattr(main, "_go2rtc_delete_stream", lambda name: True)
     monkeypatch.setattr(main, "restart_go2rtc", lambda: None)
     monkeypatch.setattr(main, "restart_ring_mqtt", lambda: None)
 
@@ -49,8 +51,25 @@ def app(tmp_path, monkeypatch):
     main._low_battery_notified.clear()
     main._device_availability.clear()
     main._loop = None
+    main._snapshot_etags.clear()
+    main._script_cache.clear()
+    main._mjpeg_viewers.clear()
+    main._go2rtc_cache = None
+    main._go2rtc_runtime = None
+    main._credentials_synced = None
+    main._credentials_task = None
+    main._go2rtc_runtime_task = None
+    main._http_client = None
+    main._webrtc_unresolved = None
+    main._stream_statuses.clear()
+    main._holds.clear()
+    # Events and snapshots reach the disk a moment after they arrive. Nothing
+    # queued by one test may be written into the next one's directory.
+    main._writer.discard()
 
-    return main
+    yield main
+
+    main._writer.discard()
 
 
 @pytest.fixture

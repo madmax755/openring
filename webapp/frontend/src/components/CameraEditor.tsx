@@ -19,11 +19,19 @@ export default function CameraEditor({ onSaved, confirmInline = false }: Props) 
   const [saving, setSaving] = useState(false)
   const [saved, setSaved] = useState(false)
   const [error, setError] = useState('')
+  const [loadError, setLoadError] = useState('')
 
   useEffect(() => {
+    let cancelled = false
     api.get<DiscoveredDevice[]>('/api/cameras/config')
-      .then(setRows)
-      .catch(() => setRows([]))
+      .then(list => { if (!cancelled) setRows(Array.isArray(list) ? list : []) })
+      .catch(e => {
+        if (cancelled) return
+        // Not the same as "no cameras": say that the list could not be read.
+        setLoadError(e instanceof Error ? e.message : 'Could not load the cameras')
+        setRows([])
+      })
+    return () => { cancelled = true }
   }, [])
 
   const update = (deviceId: string, patch: Partial<DiscoveredDevice>) =>
@@ -60,6 +68,10 @@ export default function CameraEditor({ onSaved, confirmInline = false }: Props) 
     )
   }
 
+  if (loadError) {
+    return <p role="alert" className="text-sm text-destructive bg-destructive/10 rounded-md px-3 py-2">{loadError}</p>
+  }
+
   if (rows.length === 0) {
     return (
       <p className="text-sm text-muted-foreground text-center py-6">
@@ -76,10 +88,10 @@ export default function CameraEditor({ onSaved, confirmInline = false }: Props) 
         const on = cam.enabled !== false
         return (
           <div key={cam.device_id}
-            className={`flex items-center gap-3 rounded-lg border border-border p-3 transition-opacity ${on ? '' : 'opacity-50'}`}>
-            <div className="h-12 w-20 shrink-0 overflow-hidden rounded bg-black/40 flex items-center justify-center">
+            className={`flex items-center gap-3 rounded-xl border bg-background p-3 transition-opacity ${on ? '' : 'opacity-50'}`}>
+            <div className="h-12 w-20 shrink-0 overflow-hidden rounded-lg bg-muted flex items-center justify-center">
               {cam.has_snapshot ? (
-                <img src={`/api/snapshot/${cam.device_id}`} alt=""
+                <img src={`/api/snapshot/${encodeURIComponent(cam.device_id)}`} alt="" loading="lazy" decoding="async"
                   className="h-full w-full object-cover" />
               ) : (
                 <Video className="h-4 w-4 text-muted-foreground" />
@@ -87,28 +99,30 @@ export default function CameraEditor({ onSaved, confirmInline = false }: Props) 
             </div>
             <div className="flex-1 min-w-0 space-y-1">
               <Input
+                aria-label={`Name for camera ${cam.device_id}`}
                 value={cam.name}
                 disabled={!on}
                 onChange={e => update(cam.device_id, { name: e.target.value })}
                 placeholder="Front door"
-                className="h-8"
+                className="h-10"
               />
               <p className="text-[10px] text-muted-foreground truncate">
                 {cam.device_id}
                 {cam.battery_level != null && ` · ${cam.battery_level}% battery`}
               </p>
             </div>
-            <Switch checked={on} onCheckedChange={v => update(cam.device_id, { enabled: v })} />
+            <Switch checked={on} aria-label={`Show ${cam.name || cam.device_id} on the dashboard`}
+              onCheckedChange={v => update(cam.device_id, { enabled: v })} />
           </div>
         )
       })}
 
       {error && <p className="text-sm text-destructive bg-destructive/10 rounded-md px-3 py-2">{error}</p>}
 
-      <Button onClick={save} disabled={saving} className="w-full"
+      <Button onClick={save} disabled={saving} className="h-11 w-full rounded-xl"
         variant={confirmInline ? 'outline' : 'default'}>
         {saving && <Loader2 className="h-4 w-4 animate-spin" />}
-        {saved && <CheckCircle2 className="h-4 w-4 text-emerald-400" />}
+        {saved && <CheckCircle2 className="h-4 w-4 text-success" />}
         {saved ? 'Saved!' : `Save ${enabledCount} camera${enabledCount !== 1 ? 's' : ''}`}
       </Button>
     </div>
