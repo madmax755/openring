@@ -10,7 +10,7 @@
 [project]
 name = "openring-dev"
 version = "2.0.0"
-requires-python = ">=3.11"
+requires-python = ">=3.14"
 dependencies = ["openring-webapp", "openring-recorder"]
 
 [tool.uv]
@@ -33,7 +33,7 @@ dev = [
 ]
 
 [tool.ruff]
-target-version = "py311"
+target-version = "py314"
 line-length = 100
 src = ["webapp", "recorder"]
 extend-exclude = ["webapp/frontend", "docs", "site"]
@@ -55,6 +55,12 @@ ignore = [
     "TD002",    # TODOs need no author or issue link
     "TD003",
     "FIX002",
+    # Type-only imports: FastAPI, pydantic and Starlette read annotations at
+    # runtime (route parameters, response types), so moving them into
+    # TYPE_CHECKING breaks requests. Import placement is left as written.
+    "TC001",
+    "TC002",
+    "TC003",
     "S603",     # ffmpeg is started with an argument list, never a shell
     "S607",
 ]
@@ -95,7 +101,7 @@ max-complexity = 15
 docstring-code-format = true
 
 [tool.ty.environment]
-python-version = "3.11"
+python-version = "3.14"
 extra-paths = ["webapp", "recorder"]
 
 [tool.ty.src]

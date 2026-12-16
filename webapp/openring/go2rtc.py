@@ -106,7 +106,7 @@ def go2rtc_all_streams() -> dict[str, str | None]:
     # Half-written or invalid: not cached, so the next call tries again.
     try:
         cfg = yaml.safe_load(config.GO2RTC_CONFIG.read_text()) or {}
-    except (OSError, ValueError, yaml.YAMLError):
+    except OSError, ValueError, yaml.YAMLError:
         return {}
     streams = (cfg.get("streams") or {}) if isinstance(cfg, dict) else None
     if not isinstance(streams, dict):
@@ -285,7 +285,7 @@ class _StreamEdit:
     removed: list[str] = field(default_factory=list)  # names go2rtc must forget
 
     @classmethod
-    def read(cls) -> "_StreamEdit":
+    def read(cls) -> _StreamEdit:
         lines = config.GO2RTC_CONFIG.read_text().splitlines(keepends=True)
         pattern = _stream_line_pattern()
         existing: dict[str, int] = {}
@@ -402,7 +402,7 @@ async def query_streams() -> None:
     try:
         resp = await httpclient.http_client().get(f"{config.GO2RTC_URL}/api/streams")
         listing = resp.json()
-    except (httpx.HTTPError, OSError, ValueError):  # unreachable, or not JSON
+    except httpx.HTTPError, OSError, ValueError:  # unreachable, or not JSON
         return
     if isinstance(listing, dict):
         state.runtime_cache = (time.monotonic(), _runtime_device_ids(listing))

@@ -69,7 +69,7 @@ def rtsp_credentials() -> tuple[str, str]:
     if RING_MQTT_CONFIG.exists():
         try:
             cfg = json.loads(RING_MQTT_CONFIG.read_text())
-        except (OSError, ValueError):  # unreadable, or not JSON / not UTF-8
+        except OSError, ValueError:  # unreadable, or not JSON / not UTF-8
             cfg = None
         if isinstance(cfg, dict):
             user = cfg.get("livestream_user", "")
@@ -147,7 +147,7 @@ def load_settings() -> dict[str, object]:
     """
     try:
         stored = json.loads(SETTINGS_FILE.read_text()) if SETTINGS_FILE.exists() else {}
-    except (OSError, ValueError):  # unreadable, or not JSON / not UTF-8
+    except OSError, ValueError:  # unreadable, or not JSON / not UTF-8
         stored = {}
     if not isinstance(stored, dict):
         stored = {}
@@ -565,7 +565,7 @@ def go2rtc_streams() -> dict[str, str]:
         return cached[1]
     try:
         text = GO2RTC_CONFIG.read_text()
-    except (OSError, UnicodeDecodeError):
+    except OSError, UnicodeDecodeError:
         return {}  # not cached: the next event tries again
 
     found: dict[str, str] = {}

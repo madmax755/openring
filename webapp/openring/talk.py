@@ -164,7 +164,7 @@ def load_state() -> dict:
     try:
         data = json.loads(auth_file().read_text())
         return data if isinstance(data, dict) else {}
-    except (OSError, ValueError):
+    except OSError, ValueError:
         return {}
 
 
@@ -284,7 +284,7 @@ async def discover(token: str) -> tuple[str, list[dict]]:
         )
     try:
         sources = json.loads(text).get("sources") or []
-    except (ValueError, AttributeError):
+    except ValueError, AttributeError:
         raise TalkError(
             "go2rtc answered /api/ring with something unexpected. Is this go2rtc older than 1.9.13?"
         ) from None
@@ -739,7 +739,7 @@ async def talk_disable() -> dict[str, bool]:
 def _error_value(text: str) -> str:
     try:
         return str(json.loads(text).get("value") or text)
-    except (ValueError, AttributeError):
+    except ValueError, AttributeError:
         return text
 
 

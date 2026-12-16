@@ -10,14 +10,13 @@ import threading
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
-from typing import Any, TypeVar
+from typing import Any
 from urllib.parse import urlsplit
 
 from openring import alert_rules, config, settings_store, storage
 
 log = logging.getLogger(__name__)
 
-_T = TypeVar("_T")
 
 # (subscription id, HTTP status, error) for one delivery.
 PushResult = tuple[str, int | None, str | None]
@@ -80,7 +79,7 @@ def vapid_keys() -> tuple[bytes, str]:
             stored = json.loads(config.VAPID_FILE.read_text())
             pem = stored["private_key"].encode()
             key = serialization.load_pem_private_key(pem, None)
-        except (OSError, ValueError, KeyError, TypeError, AttributeError, UnsupportedAlgorithm):
+        except OSError, ValueError, KeyError, TypeError, AttributeError, UnsupportedAlgorithm:
             # Missing, unreadable, not JSON, no PEM key in it, or an
             # encrypted or unsupported one.
             key = None
@@ -162,7 +161,7 @@ def _load_push_subs_locked() -> list[dict[str, Any]]:
     if _state.subs is None:
         try:
             stored = json.loads(config.PUSH_FILE.read_text())
-        except (OSError, ValueError):
+        except OSError, ValueError:
             stored = []
         _state.subs = (
             [
@@ -387,7 +386,7 @@ def _push_pool() -> ThreadPoolExecutor:
     return executor
 
 
-async def _run_push(fn: Callable[..., _T], *args: object) -> _T:
+async def _run_push[T](fn: Callable[..., T], *args: object) -> T:
     """fn(*args) on the push pool, timed from when it starts running.
 
     Timing the whole wait instead counted the time spent queued behind other
@@ -396,7 +395,7 @@ async def _run_push(fn: Callable[..., _T], *args: object) -> _T:
     loop = asyncio.get_running_loop()
     started = asyncio.Event()
 
-    def job() -> _T:
+    def job() -> T:
         loop.call_soon_threadsafe(started.set)
         return fn(*args)
 

@@ -138,7 +138,7 @@ async def post_notification(  # noqa: PLR0913  keyword-only options, one per ntf
 
 
 async def notify_url_event(
-    event: dict[str, Any], thumbnail: "asyncio.Future[bool] | None" = None
+    event: dict[str, Any], thumbnail: asyncio.Future[bool] | None = None
 ) -> None:
     """An event to ntfy/Gotify. Dings go out at once; motion waits briefly
     for its picture, which says far more than "Motion detected"."""

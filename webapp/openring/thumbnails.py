@@ -213,7 +213,7 @@ async def _fresh_snapshot(device_id: str, event_ts: float, wait: float) -> bytes
 def event_time(event: dict[str, Any]) -> float:
     try:
         return datetime.fromisoformat(event["timestamp"]).timestamp()
-    except (KeyError, TypeError, ValueError, OverflowError, OSError):
+    except KeyError, TypeError, ValueError, OverflowError, OSError:
         # Missing, not an ISO time, or beyond what the platform can convert.
         return time.time()
 

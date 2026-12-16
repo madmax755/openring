@@ -2,7 +2,7 @@
 name = "openring-recorder"
 version = "2.0.0"
 description = "openring recorder: saves a clip on motion and doorbell events"
-requires-python = ">=3.11"
+requires-python = ">=3.14"
 dependencies = [
     "paho-mqtt>=2.0.0",
 ]

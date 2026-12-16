@@ -74,7 +74,7 @@ class CompressionMiddleware:
 
 
 @asynccontextmanager
-async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
+async def lifespan(app: FastAPI) -> AsyncGenerator[None]:
     background.loop = asyncio.get_running_loop()
     go2rtc.ensure_go2rtc_config()
     go2rtc.sync_go2rtc_credentials()

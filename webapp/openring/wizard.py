@@ -15,7 +15,7 @@ def tcp_open(host: str, port: str | int, timeout: float = 2.0) -> bool:
     try:
         with socket.create_connection((host, int(port)), timeout):
             return True
-    except (OSError, ValueError):  # unreachable, or a port that is not a number
+    except OSError, ValueError:  # unreachable, or a port that is not a number
         return False
 
 

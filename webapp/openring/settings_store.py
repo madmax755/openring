@@ -59,7 +59,7 @@ def drop_obsolete_settings() -> None:
     """Rewrite settings.json without keys nothing reads any more."""
     try:
         stored = json.loads(config.SETTINGS_FILE.read_text())
-    except (OSError, ValueError):
+    except OSError, ValueError:
         return
     if isinstance(stored, dict) and any(key in stored for key in OBSOLETE_SETTINGS):
         # Written from the file itself, not the cache: the cache may still hold
@@ -86,7 +86,7 @@ def load_settings() -> dict[str, Any]:
         if cached is None or mtime != _cache.mtime:
             try:
                 stored = json.loads(config.SETTINGS_FILE.read_text())
-            except (OSError, ValueError):  # gone since the stat, or not JSON
+            except OSError, ValueError:  # gone since the stat, or not JSON
                 return dict(SETTINGS_DEFAULTS)
             for key in OBSOLETE_SETTINGS:
                 stored.pop(key, None)

@@ -23,7 +23,7 @@ async def broadcast(message: dict[str, Any]) -> None:
             await asyncio.wait_for(ws.send_json(message), WS_SEND_TIMEOUT)
         # Stalled, gone (OSError from the server, WebSocketDisconnect once
         # Starlette has seen it), or already closed (RuntimeError).
-        except (TimeoutError, OSError, RuntimeError, WebSocketDisconnect):
+        except TimeoutError, OSError, RuntimeError, WebSocketDisconnect:
             dead.add(ws)
     # difference_update, not `-=`: an augmented assignment would rebind
     # ws_clients as a function local and raise UnboundLocalError on the loop above.

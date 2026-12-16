@@ -42,7 +42,7 @@ def load_events() -> None:
     """
     try:
         stored = json.loads(config.EVENTS_FILE.read_text())
-    except (OSError, ValueError):  # none yet, or not JSON
+    except OSError, ValueError:  # none yet, or not JSON
         return
     if isinstance(stored, list):
         events.clear()

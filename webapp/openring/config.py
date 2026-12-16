@@ -112,7 +112,7 @@ def _app_version(base: Path = WEBAPP_DIR) -> str:
         pass
     try:  # running from a checkout
         return json.loads((base / "frontend" / "package.json").read_text())["version"]
-    except (OSError, ValueError, KeyError, TypeError):  # missing, not JSON, or no version
+    except OSError, ValueError, KeyError, TypeError:  # missing, not JSON, or no version
         return "dev"
 
 

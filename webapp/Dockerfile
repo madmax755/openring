@@ -15,7 +15,7 @@ RUN bun run build
 RUN bun -e "process.stdout.write(require('./package.json').version)" > /version.txt
 
 # ── Stage 2: Python backend ───────────────────────────────────────────────────
-FROM python:3.11-slim
+FROM python:3.14-slim
 # Unbuffered, so log lines reach `docker compose logs` as they happen instead
 # of sitting in a buffer until it fills or the process exits.
 ENV PYTHONUNBUFFERED=1

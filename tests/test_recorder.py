@@ -56,7 +56,7 @@ def rec(tmp_path, monkeypatch, caplog):
 class FakeHold:
     """Stands in for RtspHold: a camera that is awake at once."""
 
-    opened: ClassVar[list["FakeHold"]] = []
+    opened: ClassVar[list[FakeHold]] = []
     real: ClassVar[type | None] = None  # the RtspHold this one replaces
 
     def __init__(self, device_id):
