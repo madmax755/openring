@@ -52,6 +52,8 @@ Then put the same user and password into ring-mqtt's `mqtt_url` (see [Existing M
 
 Switch on **Password Protection** in [Settings](/configuration/settings#access) to put a login screen in front of the dashboard. If you make openring reachable from outside your home network, use it — and put a reverse proxy with HTTPS in front.
 
+Full guide (nginx / Caddy / Traefik, Tailscale, Cloudflare, WebRTC): [Exposing openring](/guide/exposing).
+
 ## Docker socket
 
 The webapp does **not** mount `/var/run/docker.sock`. That would be root-equivalent access to the host, and this is the container that parses browser input.

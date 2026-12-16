@@ -12,9 +12,9 @@ Configure it in [Settings → Video Recording](/configuration/settings#recording
 
 A few rules worth knowing:
 
-- One recording per camera runs at a time. An event that arrives while a clip is still recording is skipped.
+- One recording per camera at a time. Motion walking up and a ring a few seconds later are the same **visit** (`EVENT_MERGE_WINDOW`, default 60 s, set on webapp **and** recorder): if the running clip already showed the visitor at the door for ~30 s, there is no second clip; a late ding still gets a follow-up (at most two extra clips).
 - A failed attempt is retried three times; the log shows ffmpeg's last error line.
-- The recorder stops recording when less than **512 MB** is free on the recordings volume, and logs how much is left.
+- The recorder keeps **512 MB free** on the recordings volume by deleting the oldest clips. It only skips a recording (log: `not recording`) when deleting would not free enough, e.g. something else filled the disk.
 
 ## Where clips are stored
 

@@ -14,7 +14,19 @@ openring is Max Kendall's fork of [m4rcelnoel/ring-off](https://github.com/m4rce
 ![Notifications](image/screenshot-notifications.png)
 -->
 
-**Docs:** see [`docs/`](docs/) (English and German). If GitHub Pages is enabled for this repo, they also publish under `/ring-off/docs/`.
+**Docs** (VitePress under [`docs/`](docs/), also at `/ring-off/docs/` when GitHub Pages is enabled):
+
+| Start here | |
+|---|---|
+| [Installation](docs/guide/installation.md) | Compose quick start, wizard, Ring / 2FA, ports |
+| [Phone setup](docs/guide/phone.md) | PWA on iOS/Android, push, talk, snooze |
+| [Exposing](docs/guide/exposing.md) | HTTPS, proxies, Tailscale, security |
+| [Environment reference](docs/configuration/environment.md) | Every env var, WebRTC, VAPID files |
+| [Updating & backups](docs/guide/updating.md) | Upgrades + what to back up |
+| [Troubleshooting](docs/troubleshooting.md) | Live view, push, iOS, token expiry |
+| [FAQ](docs/faq.md) | Subscription, devices, privacy, credits |
+
+German translations for older pages live under [`docs/de/`](docs/de/). New English guides above are the source of truth until DE catches up.
 
 ---
 

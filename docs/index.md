@@ -1,43 +1,57 @@
-# Introduction
+# openring docs
 
-openring is a self-hosted dashboard for Ring doorbells and cameras. It gives you live streams, motion and doorbell recordings stored on your own disk, push notifications and battery/WiFi status — without a Ring Protect subscription.
+Self-hosted Ring doorbell dashboard: live view, local recordings, push notifications, and two-way talk — without a Ring Protect subscription.
+
+::: tip Not affiliated with Ring
+openring is an **unofficial** community project. It is not affiliated with, endorsed by, or sponsored by Ring LLC or Amazon.
+:::
 
 ![openring dashboard](https://madmax755.github.io/ring-off/webinterface.png)
 
-## What you get
+<!-- TODO: screenshot — live camera card on a phone -->
+<!-- TODO: screenshot — recordings list -->
+<!-- TODO: screenshot — notification on lock screen -->
 
-- **Live streams** — WebRTC, MSE or MJPEG, whichever your browser and network allow. Battery cameras are woken up first.
-- **Recording on motion and doorbell presses** — clips saved locally, configurable per event type and duration, with automatic retention.
-- **Person detection** — motion events with an identified person get their own badge.
-- **Push notifications** — via ntfy.sh or Gotify, switchable per event type.
-- **Device status** — battery level and WiFi signal for cameras, WiFi signal for chimes.
-- **Setup wizard** — Ring sign-in with 2FA in the browser, no config files to edit.
-- **Auto-discovery** — new cameras are added to the stream relay automatically.
-- **Home Assistant panel**, optional **dashboard password**, **NAS-ready**, **phone-friendly**, images for **x86-64 and arm64**.
+## Start here
 
-## How the docs are organised
-
-| Section | What's in it |
+| Page | What you’ll learn |
 |---|---|
-| [Installation](/guide/installation) | Requirements, quick start and the setup wizard |
-| [Updating](/guide/updating) | Pulling new versions, image tags, keeping local changes |
-| [Architecture](/guide/architecture) | Which container does what, and where your data lives |
-| [Environment variables](/configuration/environment) | Every variable the webapp and recorder read |
-| [Settings in the web UI](/configuration/settings) | Recording, notifications, password, cameras |
-| [Ports & security](/configuration/ports) | Published ports, the Docker socket, broker authentication |
-| Guides | [Streaming](/guides/streaming), [recording & NAS](/guides/recording), [notifications](/guides/notifications), [Home Assistant](/guides/home-assistant), [existing MQTT broker](/guides/mqtt-broker) |
-| [Troubleshooting](/troubleshooting) | Symptoms, causes and fixes for the common problems |
-| [Development](/development) | Branches, building from source, tests |
+| [Installation](/guide/installation) | Requirements, Docker Compose quick start, first-run wizard, Ring login / 2FA, where clips live, ports |
+| [Phone setup](/guide/phone) | Install as an app (iPhone & Android), notifications, microphone for talk, snooze |
+| [Exposing openring](/guide/exposing) | HTTPS, reverse proxies (nginx / Caddy / Traefik), Tailscale, Cloudflare, security |
+| [FAQ](/faq) | Official?, subscription?, devices, privacy, Home Assistant, credit to upstream |
+
+## Configure
+
+| Page | What you’ll learn |
+|---|---|
+| [Environment variables](/configuration/environment) | Every env var, defaults, WebRTC candidate host, VAPID / push files |
+| [Settings in the web UI](/configuration/settings) | Recording, alerts, password, cameras, quiet hours |
+| [Ports & security](/configuration/ports) | What is published and what must stay closed |
+
+## Day-to-day
+
+| Page | What you’ll learn |
+|---|---|
+| [Live streaming](/guides/streaming) | WebRTC, battery wake, MJPEG fallback |
+| [Recording & NAS](/guides/recording) | Clips on disk or a network share |
+| [Push notifications](/guides/notifications) | Web Push, ntfy, Gotify |
+| [Home Assistant](/guides/home-assistant) | HA panel and MQTT options |
+| [Updating & backups](/guide/updating) | Upgrade steps and what to back up (including VAPID keys) |
+
+## Help
+
+| Page | What you’ll learn |
+|---|---|
+| [Troubleshooting](/troubleshooting) | Live view, push, iOS quirks, Ring token expiry |
+| [Architecture](/guide/architecture) | Containers and data folders |
+| [Development](/development) | Building from source and tests |
 
 ## Tested hardware
 
 | Device | Status |
 |---|---|
-| Ring Video Doorbell 3 | ✅ Tested |
-| Ring Video Doorbell (2nd Gen) | ✅ Reported working |
+| Ring Video Doorbell 3 | Tested |
+| Ring Video Doorbell (2nd Gen) | Reported working |
 
-Other Ring cameras that work with [ring-mqtt](https://github.com/tsightler/ring-mqtt) should work too — battery cameras, wired doorbells, indoor and outdoor cameras. If you've tested another model, please [open a pull request](https://github.com/madmax755/ring-off/pulls).
-
-::: info Does my camera still talk to Ring?
-Yes. Ring cameras always connect through the Ring cloud; there is no way around that. openring fetches video and events through ring-mqtt and stores clips, events and settings only on your machine.
-:::
+Other cameras that work with [ring-mqtt](https://github.com/tsightler/ring-mqtt) usually work here too. Ring cameras still talk to the Ring cloud; openring stores clips, events and settings on **your** machine.

@@ -1,53 +1,33 @@
-# Updating
+# Updating & backups
+
+## Upgrade
 
 ```bash
-cd ring-off
+cd ring-off   # your clone
 git pull
 docker build -t ring-off-webapp:local ./webapp
 docker build -t ring-off-recorder:local ./recorder
 docker compose up -d
 ```
 
-`git pull` updates the compose file and `config/ring-mqtt-init.sh`; rebuild the local webapp/recorder images from this repo. (CI also publishes `ghcr.io/madmax755/ring-off-*`; `docker-compose.yml` still lists historical upstream image names until that follow-up lands — keep using `:local` via override, as above.) Your data in `data/`, `config/go2rtc.yaml` and the settings made in the web UI are kept — no migration step is needed.
+Your `data/`, `config/go2rtc.yaml`, `.env`, and `docker-compose.override.yml` stay on disk — Compose recreate does not wipe volumes.
 
-::: warning Before a minor-version update
-Read the **Upgrading** notes in the [changelog](https://github.com/madmax755/ring-off/blob/main/CHANGELOG.md) before going from e.g. 1.3 to 1.4.
-:::
+## “Your local changes would be overwritten by merge” {#your-local-changes-would-be-overwritten-by-merge}
 
-## "Your local changes would be overwritten by merge"
-
-If you edited `docker-compose.yml` (a NAS path, an extra port, an environment variable), `git pull` stops with this message. Move those changes into `docker-compose.override.yml` — Compose loads it automatically and git ignores it:
+You edited `docker-compose.yml`. Move the changes into `docker-compose.override.yml` (gitignored; Compose loads it automatically), then:
 
 ```bash
-cp docker-compose.override.yml.example docker-compose.override.yml   # then edit
-git checkout -- docker-compose.yml                                   # drop your edits to the original
+git checkout -- docker-compose.yml
 git pull
 ```
 
-If you'd rather keep your edited file, this re-applies your changes on top of the update:
+Or keep your edits: `git stash && git pull && git stash pop`. See [Installation](/guide/installation#local-edits).
 
-```bash
-git stash && git pull && git stash pop
-```
+Read **Upgrading** notes in the [changelog](https://github.com/madmax755/ring-off/blob/main/CHANGELOG.md) before jumping minor versions.
 
-## Installed from a release ZIP
+### Images from CI (optional)
 
-Extract the new ZIP into a separate folder and copy over only `docker-compose.yml` and the files in `config/` that it contains — never `data/` or your own `config/go2rtc.yaml`. Keep your own changes in `docker-compose.override.yml` there as well, so the copied `docker-compose.yml` doesn't undo them.
-
-## Docker images and tags
-
-Pre-built multi-platform images (amd64 + arm64) are published to GitHub Container Registry:
-
-| Image | Tags |
-|---|---|
-| `ghcr.io/madmax755/ring-off-webapp` | `latest`, `1.4`, `1.4.2`, `staging` |
-| `ghcr.io/madmax755/ring-off-recorder` | `latest`, `1.4`, `1.4.2`, `staging` |
-
-- `latest` follows `main`
-- version tags (`1.4.2`, `1.4`) are fixed releases
-- `staging` is the pre-release branch
-
-CI publishes these under `ghcr.io/madmax755/…`. Until `docker-compose.yml` is switched over, prefer building `:local` tags (see [Installation](/guide/installation)) or pin explicitly in `docker-compose.override.yml`:
+CI publishes `ghcr.io/madmax755/ring-off-webapp` and `…-recorder`. Stock `docker-compose.yml` still lists historical upstream names — prefer `:local` builds (above) until that follow-up lands. To pin a CI tag explicitly:
 
 ```yaml
 services:
@@ -55,4 +35,43 @@ services:
   recorder: { image: ghcr.io/madmax755/ring-off-recorder:1.4.2 }
 ```
 
-To build the images yourself, see [Development](/development#build-from-source).
+## What to back up
+
+Copy these **before** wiping a disk or moving hosts:
+
+| Path | Why it matters |
+|---|---|
+| **`data/webapp/vapid.json`** | Web Push **VAPID keypair**. If you lose it, the server generates a new pair and **existing browser push subscriptions stop working** until every device re-enables notifications. |
+| **`data/webapp/push_subscriptions.json`** | Registered devices for Web Push. |
+| **`data/webapp/settings.json`** | Recording, alerts, password hash, camera names, quiet hours, dashboard URL, snooze. |
+| **`data/webapp/secret.key`** | Signs public thumbnail URLs for notification pictures. |
+| **`data/webapp/sessions.json`** | Logged-in dashboard sessions (optional; users can log in again). |
+| **`data/webapp/events.json`**, **`snapshots/`**, **`thumbnails/`** | Event feed and images (optional but nice to keep). |
+| **`data/ring-mqtt/ring-state.json`** | Ring refresh token — without it you must sign in again. |
+| **`data/ring-mqtt/config.json`** | ring-mqtt MQTT URL and livestream credentials. |
+| **`data/videos/`** | Recorded clips. |
+| **`config/go2rtc.yaml`** | Stream map (auto-maintained; regenerable but worth keeping). |
+| **`docker-compose.override.yml`**, **`.env`** | Your local ports, NAS mounts, `WEBRTC_CANDIDATE_HOST`, `TZ`. |
+
+Minimal “get alerts working again after restore” set: **`vapid.json` + `push_subscriptions.json` + `settings.json` + `ring-state.json`**.
+
+::: warning Do not commit `data/`
+It contains tokens and keys. Keep backups private.
+:::
+
+### Example backup
+
+```bash
+tar -czf openring-backup-$(date +%Y%m%d).tgz \
+  data/webapp data/ring-mqtt data/videos \
+  config/go2rtc.yaml \
+  docker-compose.override.yml .env 2>/dev/null
+```
+
+Restore onto a fresh clone, then `docker compose up -d` with your local image tags as in [Installation](/guide/installation).
+
+## Related
+
+- [Installation](/guide/installation)  
+- [Environment — VAPID files](/configuration/environment#vapid-and-push-files)  
+- [Troubleshooting — Ring token](/troubleshooting#ring-mqtt-is-waiting-for-a-ring-token)
