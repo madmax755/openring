@@ -79,7 +79,7 @@ attribute or extra `ring_doorbell` device call is needed.
   media go2rtc sends into, and handed to the producer's `AddTrack`
   (`internal/streams/add_consumer.go:90-102`).
 
-For those reasons Ring Off does not use `video-rtc.js` for talking. It speaks the
+For those reasons openring does not use `video-rtc.js` for talking. It speaks the
 same protocol (`webrtc/offer` → `webrtc/answer`, `webrtc/candidate` both ways)
 from a small hook, `webapp/frontend/src/hooks/useTalk.ts`.
 
@@ -113,7 +113,7 @@ the doorbell speaker (`client.go:316-326`).
 until Ring connects, Ring sends `close` (reason 6 = timeout, `ws.go:96-100`), the
 signalling WebSocket errors, or the PeerConnection fails (`client.go:115-166`).
 The HTTP client has a 20 s timeout with 3 retries (`api.go:150-152, 435-443`).
-A waking battery doorbell is simply waited for. Ring Off bounds the wait itself
+A waking battery doorbell is simply waited for. openring bounds the wait itself
 (browser 60 s, server 90 s), and the Talk button only appears once the live
 picture is up. By then the camera is awake.
 
@@ -126,9 +126,9 @@ picture is up. By then the camera is awake.
 - go2rtc logs `url=<source>` on producer errors at **warn** level
   (`internal/streams/producer.go:177`) and at debug level elsewhere. On a talk
   failure, go2rtc's own container log can therefore contain the talk refresh
-  token. Ring Off cannot prevent this. See Risks.
+  token. openring cannot prevent this. See Risks.
 - WebSocket errors to the browser pass through `creds.SecretString`
-  (`internal/api/ws/ws.go:136`), which also does not know the token. Ring Off
+  (`internal/api/ws/ws.go:136`), which also does not know the token. openring
   redacts them in its proxy.
 
 ## 2. Design

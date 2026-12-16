@@ -36,7 +36,7 @@ export default function AppLogin({ onSuccess }: Props) {
         <div className="flex flex-col items-center gap-3">
           <LogoMark className="h-14 w-14 rounded-2xl" />
           <div className="text-center">
-            <h1 className="text-2xl font-semibold tracking-tight">Ring Off</h1>
+            <h1 className="text-2xl font-semibold tracking-tight">openring</h1>
             <p className="text-sm text-muted-foreground mt-1">Enter your password to continue</p>
           </div>
         </div>

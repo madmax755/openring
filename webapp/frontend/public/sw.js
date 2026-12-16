@@ -1,4 +1,4 @@
-/* Ring Off service worker: push notifications and a small offline shell.
+/* openring service worker: push notifications and a small offline shell.
  *
  * Hand-written on purpose — no Workbox. It caches only the app shell (the
  * page and its hashed assets); everything live (/api, /ws, /stream,
@@ -98,7 +98,7 @@ async function cacheFirst(request) {
 function offlinePage() {
   const html = `<!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#0e0f11"><title>Ring Off — offline</title>
+<meta name="theme-color" content="#0e0f11"><title>openring — offline</title>
 <style>
   :root { color-scheme: dark light; }
   body { margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 24px;
@@ -111,7 +111,7 @@ function offlinePage() {
   button { font: inherit; font-weight: 600; border: 0; border-radius: 999px; padding: 12px 22px; background: #f47a48; color: #1a0d06; }
 </style></head><body><main>
   <div class="mark"><svg viewBox="0 0 24 24" width="32" height="32" fill="none"><circle cx="12" cy="12" r="7.5" stroke="#1a0d06" stroke-width="2.25"/><circle cx="12" cy="12" r="2.75" fill="#1a0d06"/></svg></div>
-  <h1>Ring Off can't be reached</h1>
+  <h1>openring can't be reached</h1>
   <p>Your phone is offline, or the server is down or restarting. Notifications still arrive once it is back.</p>
   <button onclick="location.reload()">Try again</button>
 </main></body></html>`
@@ -139,7 +139,7 @@ self.addEventListener('push', (event) => {
   try {
     payload = event.data ? event.data.json() : {}
   } catch {
-    payload = { title: 'Ring Off', body: event.data ? event.data.text() : '' }
+    payload = { title: 'openring', body: event.data ? event.data.text() : '' }
   }
   event.waitUntil(showFromPayload(payload))
 })
@@ -178,7 +178,7 @@ async function showFromPayload(p) {
       options.requireInteraction = false
     }
   }
-  return self.registration.showNotification(p.title || 'Ring Off', options)
+  return self.registration.showNotification(p.title || 'openring', options)
 }
 
 self.addEventListener('notificationclick', (event) => {
@@ -187,7 +187,7 @@ self.addEventListener('notificationclick', (event) => {
 })
 
 /**
- * Brings an open Ring Off window to the front and sends it to the deep link,
+ * Brings an open openring window to the front and sends it to the deep link,
  * or opens a new one. A top-level function so it can be exercised in tests.
  */
 async function openFromNotification(notification, action) {
@@ -223,7 +223,7 @@ self.addEventListener('pushsubscriptionchange', (event) => {
     }
     const subscription = event.newSubscription
       || await self.registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key })
-    let deviceName = 'Ring Off device'
+    let deviceName = 'openring device'
     try {
       const saved = await (await caches.open(META_CACHE)).match(META_DEVICE)
       if (saved) deviceName = (await saved.json()).device_name || deviceName

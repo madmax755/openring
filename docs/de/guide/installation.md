@@ -16,18 +16,37 @@ Jeder Rechner, der durchläuft, reicht: Heimserver, NAS mit Docker oder Raspberr
 ### 1. Repository klonen
 
 ```bash
-git clone https://github.com/m4rcelnoel/ring-off.git
+git clone https://github.com/madmax755/ring-off.git
 cd ring-off
 ```
 
-### 2. Stack starten
+### 2. Stack bauen und starten
+
+`docker-compose.yml` listet aus Deploy-Kompatibilitätsgründen noch historische Upstream-Image-Namen. **Baue webapp und recorder aus diesem Repository**, statt jene Images als openring-Releases zu ziehen:
 
 ```bash
+docker build -t ring-off-webapp:local ./webapp
+docker build -t ring-off-recorder:local ./recorder
+
+cat > docker-compose.override.yml <<'EOF'
+services:
+  webapp:
+    image: ring-off-webapp:local
+  recorder:
+    image: ring-off-recorder:local
+EOF
+
 docker compose up -d
 ```
 
+Für eine lokale Entwicklungsmaschine reicht auch das Dev-Override (veröffentlicht zusätzlich interne Ports auf localhost):
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --build
+```
+
 ::: tip Keine Config-Dateien kopieren
-`config/go2rtc.yaml` wird beim ersten Start automatisch angelegt, und Kameras werden eingetragen, sobald sie gefunden werden. Es gibt keine `.env` zum Ausfüllen – die RTSP-Zugangsdaten für den internen Stream-Server von ring-mqtt erzeugt ring-mqtt selbst, Ring Off übernimmt sie automatisch.
+`config/go2rtc.yaml` wird beim ersten Start automatisch angelegt, und Kameras werden eingetragen, sobald sie gefunden werden. Es gibt keine `.env` zum Ausfüllen – die RTSP-Zugangsdaten für den internen Stream-Server von ring-mqtt erzeugt ring-mqtt selbst, openring übernimmt sie automatisch.
 :::
 
 ### 3. Weboberfläche öffnen
@@ -50,7 +69,7 @@ Der Ring-Refresh-Token wird in `data/ring-mqtt/ring-state.json` gespeichert, und
 Danach kannst du unter **Settings → Cameras** jederzeit Kameras umbenennen oder ausblenden. **Run setup again** im selben Bereich startet den ganzen Assistenten neu, z. B. um dich mit einem anderen Ring-Konto anzumelden.
 
 ::: details Die eigene Token-Oberfläche von ring-mqtt (Port 55123)
-ring-mqtt hat eine eigene Seite zur Token-Einrichtung auf Port 55123. Du brauchst sie nicht, und sie ist nicht freigegeben, weil sie keinerlei Anmeldung hat. Falls die Anmeldung in Ring Off scheitert, kannst du sie vorübergehend in `docker-compose.override.yml` freigeben und danach wieder entfernen:
+ring-mqtt hat eine eigene Seite zur Token-Einrichtung auf Port 55123. Du brauchst sie nicht, und sie ist nicht freigegeben, weil sie keinerlei Anmeldung hat. Falls die Anmeldung in openring scheitert, kannst du sie vorübergehend in `docker-compose.override.yml` freigeben und danach wieder entfernen:
 
 ```yaml
 services:

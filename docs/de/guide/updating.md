@@ -3,14 +3,15 @@
 ```bash
 cd ring-off
 git pull
-docker compose pull
+docker build -t ring-off-webapp:local ./webapp
+docker build -t ring-off-recorder:local ./recorder
 docker compose up -d
 ```
 
-`git pull` aktualisiert die Compose-Datei und `config/ring-mqtt-init.sh`, `docker compose pull` holt die neuen Images. Deine Daten in `data/`, `config/go2rtc.yaml` und die Einstellungen aus der Weboberfläche bleiben erhalten – ein Migrationsschritt ist nicht nötig.
+`git pull` aktualisiert die Compose-Datei und `config/ring-mqtt-init.sh`; baue die lokalen webapp/recorder-Images aus diesem Repo neu. (CI veröffentlicht auch `ghcr.io/madmax755/ring-off-*`; `docker-compose.yml` listet noch historische Upstream-Namen – weiterhin `:local` per Override nutzen.) Deine Daten in `data/`, `config/go2rtc.yaml` und die Einstellungen aus der Weboberfläche bleiben erhalten – ein Migrationsschritt ist nicht nötig.
 
 ::: warning Vor einem Minor-Update
-Lies vor einem Sprung von z. B. 1.3 auf 1.4 die Hinweise unter **Upgrading** im [Changelog](https://github.com/m4rcelnoel/ring-off/blob/main/CHANGELOG.md).
+Lies vor einem Sprung von z. B. 1.3 auf 1.4 die Hinweise unter **Upgrading** im [Changelog](https://github.com/madmax755/ring-off/blob/main/CHANGELOG.md).
 :::
 
 ## „Your local changes would be overwritten by merge“ {#your-local-changes-would-be-overwritten-by-merge}
@@ -39,19 +40,19 @@ Fertige Images für amd64 und arm64 liegen in der GitHub Container Registry:
 
 | Image | Tags |
 |---|---|
-| `ghcr.io/m4rcelnoel/ring-off-webapp` | `latest`, `1.4`, `1.4.2`, `staging` |
-| `ghcr.io/m4rcelnoel/ring-off-recorder` | `latest`, `1.4`, `1.4.2`, `staging` |
+| `ghcr.io/madmax755/ring-off-webapp` | `latest`, `1.4`, `1.4.2`, `staging` |
+| `ghcr.io/madmax755/ring-off-recorder` | `latest`, `1.4`, `1.4.2`, `staging` |
 
 - `latest` folgt `main`
 - Versions-Tags (`1.4.2`, `1.4`) sind feste Releases
 - `staging` ist der Vorabversions-Branch
 
-`docker-compose.yml` zieht `latest`. Um eine Version festzuhalten, setze `image:` für beide Dienste in `docker-compose.override.yml`:
+CI veröffentlicht diese unter `ghcr.io/madmax755/…`. Bis `docker-compose.yml` umgestellt ist, baue lieber `:local`-Tags (siehe [Installation](/de/guide/installation)) oder pinne explizit in `docker-compose.override.yml`:
 
 ```yaml
 services:
-  webapp:   { image: ghcr.io/m4rcelnoel/ring-off-webapp:1.4.2 }
-  recorder: { image: ghcr.io/m4rcelnoel/ring-off-recorder:1.4.2 }
+  webapp:   { image: ghcr.io/madmax755/ring-off-webapp:1.4.2 }
+  recorder: { image: ghcr.io/madmax755/ring-off-recorder:1.4.2 }
 ```
 
 Wie du die Images selbst baust, steht unter [Entwicklung](/de/development#build-from-source).

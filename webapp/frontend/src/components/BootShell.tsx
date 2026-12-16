@@ -21,7 +21,7 @@ export default function BootShell({ error, onRetry }: Props) {
         <div className="mx-auto flex h-14 max-w-[1600px] items-center px-safe">
           <span className="flex items-center gap-2.5">
             <LogoMark />
-            <span className="text-[17px] font-semibold tracking-tight">Ring Off</span>
+            <span className="text-[17px] font-semibold tracking-tight">openring</span>
           </span>
         </div>
       </header>
@@ -30,7 +30,7 @@ export default function BootShell({ error, onRetry }: Props) {
           <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-warning/10">
             <span className="h-2.5 w-2.5 rounded-full bg-warning animate-breathe" />
           </span>
-          <p className="text-base font-semibold">Ring Off is not reachable</p>
+          <p className="text-base font-semibold">openring is not reachable</p>
           <p className="max-w-xs text-sm text-muted-foreground">{error} Trying again automatically.</p>
           {onRetry && (
             <Button variant="outline" className="mt-1 h-11 rounded-full px-5" onClick={onRetry}>Retry now</Button>

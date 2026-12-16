@@ -14,13 +14,13 @@
 
 ```yaml
 services:
-  webapp:   { image: ghcr.io/m4rcelnoel/ring-off-webapp:staging }
-  recorder: { image: ghcr.io/m4rcelnoel/ring-off-recorder:staging }
+  webapp:   { image: ghcr.io/madmax755/ring-off-webapp:staging }
+  recorder: { image: ghcr.io/madmax755/ring-off-recorder:staging }
 ```
 
 ## Aus dem Quellcode bauen {#build-from-source}
 
-`docker-compose.yml` nutzt fertige Images aus der GHCR. Mit dem Dev-Override baust du stattdessen lokal:
+`docker-compose.yml` listet noch historische Upstream-GHCR-Image-Namen. Für openring lokal bauen (empfohlen) mit dem Dev-Override:
 
 ```bash
 docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d
@@ -90,4 +90,4 @@ Englische Seiten liegen in `docs/`, deutsche Übersetzungen in `docs/de/` mit de
 | [ffmpeg](https://ffmpeg.org) | LGPL/GPL | Umwandlung und Aufnahme |
 | [React](https://react.dev), [Vite](https://vitejs.dev), [Tailwind CSS](https://tailwindcss.com), [Radix UI](https://www.radix-ui.com) | MIT | Frontend |
 
-Die vollständige Liste steht im [README](https://github.com/m4rcelnoel/ring-off#credits--open-source-libraries).
+Die vollständige Liste steht im [README](https://github.com/madmax755/ring-off#credits--open-source-libraries).

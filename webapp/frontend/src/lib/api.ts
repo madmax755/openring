@@ -35,7 +35,7 @@ function failureMessage(status: number, data: unknown): string {
   }
   // No usable body — typically a reverse proxy answering for a backend that is down.
   if (status === 502 || status === 503 || status === 504) {
-    return `Ring Off is not responding (HTTP ${status}). It may still be starting.`
+    return `openring is not responding (HTTP ${status}). It may still be starting.`
   }
   return `Request failed (HTTP ${status})`
 }
@@ -63,8 +63,8 @@ async function request<T>(
     } catch {
       throw new ApiError(
         controller.signal.aborted
-          ? 'Ring Off took too long to respond.'
-          : 'Cannot reach Ring Off. Check your connection.',
+          ? 'openring took too long to respond.'
+          : 'Cannot reach openring. Check your connection.',
         0,
       )
     }
@@ -81,7 +81,7 @@ async function request<T>(
       if (res.status === 401 && !PASSWORD_ENDPOINTS.includes(path)) unauthorizedHandler?.()
       throw new ApiError(failureMessage(res.status, data), res.status)
     }
-    if (!parsed) throw new ApiError('Ring Off sent an unexpected response.', res.status)
+    if (!parsed) throw new ApiError('openring sent an unexpected response.', res.status)
     return data as T
   } finally {
     clearTimeout(timer)

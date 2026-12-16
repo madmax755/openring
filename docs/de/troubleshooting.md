@@ -35,7 +35,7 @@ Der Schritt **Checks** im Einrichtungsassistenten führt dieselben Prüfungen im
    ```bash
    docker compose logs go2rtc | grep -i "error\|rtsp"
    ```
-2. **Stimmen die Stream-URLs in `config/go2rtc.yaml`?** Sie müssen zu `livestream_user` / `livestream_pass` in `data/ring-mqtt/config.json` passen (gar keine Zugangsdaten, wenn diese Schlüssel fehlen). Ring Off schreibt sie beim Start und bei jedem Laden des Dashboards automatisch neu. Stehen dort wörtlich `${RTSP_USER}`-Platzhalter, ist deine Version älter als 1.3.0.
+2. **Stimmen die Stream-URLs in `config/go2rtc.yaml`?** Sie müssen zu `livestream_user` / `livestream_pass` in `data/ring-mqtt/config.json` passen (gar keine Zugangsdaten, wenn diese Schlüssel fehlen). openring schreibt sie beim Start und bei jedem Laden des Dashboards automatisch neu. Stehen dort wörtlich `${RTSP_USER}`-Platzhalter, ist deine Version älter als 1.3.0.
 3. **Stimmen die Geräte-IDs?** Starte den MQTT-Abonnenten von oben und vergleiche die IDs mit `config/go2rtc.yaml`.
 4. **Stimmt der Stream-Host?** Die Einträge müssen einen Host nennen, den go2rtc selbst auflösen kann – normalerweise `ring-mqtt`. Steht dort `localhost`, wurde die Datei von einem Backend außerhalb von Docker geschrieben; setze `GO2RTC_RTSP_HOST=ring-mqtt` (der Standard) und starte die Webapp neu, sie repariert die Einträge selbst.
 5. **Hat go2rtc seinen WebRTC-Listener?** `docker compose logs go2rtc` sollte **beide** Zeilen zeigen:
@@ -49,7 +49,7 @@ Der Schritt **Checks** im Einrichtungsassistenten führt dieselben Prüfungen im
 8. **Akku-Kameras, die langsam aufwachen**, brauchen teils 20 s oder mehr bis zum ersten Bild. Im Log der Webapp steht `Camera <id> awake after …s`. Braucht eine Kamera regelmäßig länger, erhöhe [`STREAM_WAKE_TIMEOUT`](/de/guides/streaming#battery-cameras) für Webapp und Recorder.
 
 ::: details Update von 1.2.5 oder älter
-Die `${RTSP_USER}`-Platzhalter kamen aus der `.env`, und deine Ring-Zugangsdaten waren nie die richtigen – ein nicht maskiertes `@` machte die URL außerdem unlesbar. Ring Off repariert vorhandene Einträge inzwischen beim Start, die `.env` wird nicht mehr verwendet.
+Die `${RTSP_USER}`-Platzhalter kamen aus der `.env`, und deine Ring-Zugangsdaten waren nie die richtigen – ein nicht maskiertes `@` machte die URL außerdem unlesbar. openring repariert vorhandene Einträge inzwischen beim Start, die `.env` wird nicht mehr verwendet.
 :::
 
 ## Keine Bewegungs- oder Klingel-Ereignisse {#no-motion-or-ding-events}
@@ -91,7 +91,7 @@ Die `${RTSP_USER}`-Platzhalter kamen aus der `.env`, und deine Ring-Zugangsdaten
 
 **Ursache:** ring-mqtt wurde noch nie angemeldet. Bei einer frischen Installation ist das normal.
 
-**Lösung:** Melde dich über die Weboberfläche von Ring Off auf Port 8080 an. Sie erledigt die OAuth-Anmeldung (inklusive Zwei-Faktor-Code), schreibt den Refresh-Token nach `data/ring-mqtt/ring-state.json`, und `config/ring-mqtt-init.sh` startet ring-mqtt innerhalb weniger Sekunden neu, damit er den Token lädt. Das musst du nur einmal machen.
+**Lösung:** Melde dich über die Weboberfläche von openring auf Port 8080 an. Sie erledigt die OAuth-Anmeldung (inklusive Zwei-Faktor-Code), schreibt den Refresh-Token nach `data/ring-mqtt/ring-state.json`, und `config/ring-mqtt-init.sh` startet ring-mqtt innerhalb weniger Sekunden neu, damit er den Token lädt. Das musst du nur einmal machen.
 
 ::: info `ring-state.json`, nicht `config.json`
 ring-mqtt liest den Token aus der Zustandsdatei; `config.json` hat gar kein Feld `ring_token`. Vor 1.3.0 schrieb die Weboberfläche ihn in die falsche Datei – die Anmeldung schien zu klappen, ring-mqtt blieb aber unangemeldet.
@@ -150,4 +150,4 @@ docker compose restart mosquitto
 
 ## Immer noch nicht gelöst? {#still-stuck}
 
-[Eröffne ein Issue](https://github.com/m4rcelnoel/ring-off/issues) mit deiner Ring-Off-Version, dem Kameramodell und den passenden Zeilen aus `docker compose logs`.
+[Eröffne ein Issue](https://github.com/madmax755/ring-off/issues) mit deiner openring-Version, dem Kameramodell und den passenden Zeilen aus `docker compose logs`.

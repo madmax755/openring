@@ -1,7 +1,7 @@
 {
   "id": "/",
-  "name": "Ring Off",
-  "short_name": "Ring Off",
+  "name": "openring",
+  "short_name": "openring",
   "description": "Your Ring doorbell and cameras, on your own server.",
   "start_url": "/",
   "scope": "/",

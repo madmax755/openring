@@ -1,5 +1,9 @@
 # Umgebungsvariablen
 
+::: tip English reference is complete
+Die englische Seite [Environment variables](/configuration/environment) listet zusätzlich VAPID-/Push-Dateien, `STREAM_LINGER_SECONDS`, MJPEG-Limits und WebRTC-Kandidaten — bitte dort nachschlagen, bis diese DE-Seite nachgezogen ist.
+:::
+
 **Keine davon ist Pflicht.** `docker-compose.yml` setzt bereits alles, was die Dienste brauchen, und es gibt keine `.env`-Datei. Diese Seite listet alle Variablen, die **Webapp** und **Recorder** lesen – damit du weißt, was du ändern musst, wenn dein Aufbau vom Standard abweicht.
 
 ## So setzt du eine Variable {#how-to-set-a-variable}
@@ -81,5 +85,5 @@ docker compose up -d
 | `APP_VERSION` | webapp | aus dem Image | Überschreibt die Version, die in der Oberfläche angezeigt und an Ring gesendet wird. Wird normalerweise beim Bauen ins Image geschrieben. |
 
 ::: info ring-mqtt selbst
-ring-mqtt wird über `data/ring-mqtt/config.json` konfiguriert, nicht über diese Variablen. Das Init-Skript von Ring Off (`config/ring-mqtt-init.sh`) ergänzt fehlende Felder bei jedem Start. Wie du ring-mqtt auf einen anderen Broker zeigst, steht unter [Eigener MQTT-Broker](/de/guides/mqtt-broker).
+ring-mqtt wird über `data/ring-mqtt/config.json` konfiguriert, nicht über diese Variablen. Das Init-Skript von openring (`config/ring-mqtt-init.sh`) ergänzt fehlende Felder bei jedem Start. Wie du ring-mqtt auf einen anderen Broker zeigst, steht unter [Eigener MQTT-Broker](/de/guides/mqtt-broker).
 :::

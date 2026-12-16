@@ -1,6 +1,6 @@
 # Architecture
 
-Ring Off is a small stack of containers. Only the web UI and the WebRTC media port are published; everything else talks over the Docker network.
+openring is a small stack of containers. Only the web UI and the WebRTC media port are published; everything else talks over the Docker network.
 
 ```
                        Browser  (desktop or phone)
@@ -39,8 +39,8 @@ Ring Off is a small stack of containers. Only the web UI and the WebRTC media po
 
 | Service | Image | Role |
 |---|---|---|
-| **webapp** | `ghcr.io/m4rcelnoel/ring-off-webapp` | FastAPI backend and React UI: dashboard, setup wizard, settings, event feed, MJPEG fallback, notifications |
-| **recorder** | `ghcr.io/m4rcelnoel/ring-off-recorder` | Listens for motion and ding events on MQTT and records clips with ffmpeg |
+| **webapp** | `ghcr.io/madmax755/ring-off-webapp` (CI); compose still lists upstream until follow-up — prefer `:local` builds | FastAPI backend and React UI: dashboard, setup wizard, settings, event feed, MJPEG fallback, notifications |
+| **recorder** | `ghcr.io/madmax755/ring-off-recorder` (CI); same as webapp | Listens for motion and ding events on MQTT and records clips with ffmpeg |
 | **ring-mqtt** | `tsightler/ring-mqtt` | Talks to the Ring cloud, publishes device state on MQTT and serves camera streams over RTSP |
 | **go2rtc** | `alexxit/go2rtc` | Relays the RTSP streams to the browser as WebRTC or MSE |
 | **mosquitto** | `eclipse-mosquitto` | MQTT broker that connects everything |

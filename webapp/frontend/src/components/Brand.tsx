@@ -1,4 +1,5 @@
 import { cn } from '@/lib/utils'
+import { APP_NAME } from '@/version'
 
 /** The mark: a doorbell button seen head-on. Drawn inline — no image request. */
 export function LogoMark({ className }: { className?: string }) {
@@ -18,7 +19,7 @@ export function Wordmark() {
   return (
     <span className="flex items-center gap-2.5">
       <LogoMark />
-      <span className="text-[17px] font-semibold tracking-tight">Ring Off</span>
+      <span className="text-[17px] font-semibold tracking-tight">{APP_NAME}</span>
     </span>
   )
 }

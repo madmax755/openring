@@ -49,7 +49,7 @@ export function micAvailability(): TalkProblem | null {
 }
 
 export const PROBLEM_TEXT: Record<TalkProblem, string> = {
-  insecure: 'Talking needs a secure connection. Open Ring Off over HTTPS (for example through tailscale serve) to use the microphone.',
+  insecure: 'Talking needs a secure connection. Open openring over HTTPS (for example through tailscale serve) to use the microphone.',
   unsupported: 'This browser cannot send microphone audio.',
   denied: 'Microphone access was blocked. Allow it for this site in the browser settings, then try again.',
   'no-mic': 'No microphone was found on this device.',

@@ -1,5 +1,5 @@
 """
-Ring Off — Web App Backend
+openring — Web App Backend
 FastAPI server providing:
 - Ring OAuth authentication (with 2FA)
 - Real-time event WebSocket
@@ -1033,7 +1033,7 @@ PUSH_TTL_EVENT         = 3600       # a ding delivered hours late only confuses
 PUSH_TTL_DEVICE        = 86400
 MAX_PUSH_SUBSCRIPTIONS = 50
 PUSH_PAYLOAD_LIMIT     = 3000
-DEFAULT_VAPID_SUB      = "https://github.com/m4rcelnoel/ring-off"
+DEFAULT_VAPID_SUB      = "https://github.com/madmax755/ring-off"
 
 _push_lock = threading.Lock()
 _push_subs: list[dict] | None = None
@@ -2799,7 +2799,7 @@ async def setup_test_notification(req: TestNotificationRequest):
     if not url:
         raise HTTPException(400, "Enter a notification URL first")
     ok, detail = await post_notification(
-        url, "Ring Off", "Test notification — alerts are working.")
+        url, "openring", "Test notification — alerts are working.")
     return {"ok": ok, "detail": detail}
 
 
@@ -3218,7 +3218,7 @@ async def push_test(req: PushTestRequest):
     if req.endpoint is not None and not any(
             s["endpoint"] == req.endpoint for s in await asyncio.to_thread(push_subscriptions)):
         raise HTTPException(404, "This device is not subscribed")
-    payload = push_payload(kind="test", title="Ring Off",
+    payload = push_payload(kind="test", title="openring",
                            body="Test notification — alerts are working.",
                            tag="test", url="/", camera_id=None)
     return await send_push(payload, req.endpoint)

@@ -1,11 +1,11 @@
 # Home Assistant
 
-Ring Off kann deine Ring-bezogenen Entitäten aus Home Assistant in einem eigenen **HA**-Bereich anzeigen.
+openring kann deine Ring-bezogenen Entitäten aus Home Assistant in einem eigenen **HA**-Bereich anzeigen.
 
 ## Home Assistant verbinden {#connect-home-assistant}
 
 1. Öffne in Home Assistant dein **Profil → Sicherheit** und erstelle einen **langlebigen Zugriffstoken** (Long-Lived Access Token).
-2. Öffne in Ring Off die **Settings** und trage unter **Home Assistant → URL** deine HA-Adresse ein, z. B. `http://homeassistant.local:8123`.
+2. Öffne in openring die **Settings** und trage unter **Home Assistant → URL** deine HA-Adresse ein, z. B. `http://homeassistant.local:8123`.
 3. Füge den Token unter **Long-Lived Access Token** ein und speichere.
 
 Der Bereich **HA** in der Seitenleiste (am Handy in der unteren Leiste) zeigt dann die passenden Entitäten.

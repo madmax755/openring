@@ -51,7 +51,7 @@ export default function SetupWizard({ onFinished, ringAlreadyAuthenticated }: Pr
         <div className="flex flex-col items-center gap-3">
           <LogoMark className="h-14 w-14 rounded-2xl" />
           <div className="text-center">
-            <h1 className="text-2xl font-semibold tracking-tight">Set up Ring Off</h1>
+            <h1 className="text-2xl font-semibold tracking-tight">Set up openring</h1>
             <p className="text-sm text-muted-foreground mt-1">
               A few steps and your cameras are live. Nothing leaves your network.
             </p>
