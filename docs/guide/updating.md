@@ -12,9 +12,16 @@ docker compose up -d
 
 Your `data/`, `config/go2rtc.yaml`, `.env`, and `docker-compose.override.yml` stay on disk — Compose recreate does not wipe volumes.
 
-::: tip Local changes
-Keep customisations in `docker-compose.override.yml`, not `docker-compose.yml`, so `git pull` does not conflict. See [Installation](/guide/installation#keep-local-edits-out-of-docker-composeyml).
-:::
+## “Your local changes would be overwritten by merge” {#your-local-changes-would-be-overwritten-by-merge}
+
+You edited `docker-compose.yml`. Move the changes into `docker-compose.override.yml` (gitignored; Compose loads it automatically), then:
+
+```bash
+git checkout -- docker-compose.yml
+git pull
+```
+
+Or keep your edits: `git stash && git pull && git stash pop`. See [Installation](/guide/installation#local-edits).
 
 Read **Upgrading** notes in the [changelog](https://github.com/madmax755/ring-off/blob/main/CHANGELOG.md) before jumping minor versions.
 

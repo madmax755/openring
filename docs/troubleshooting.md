@@ -12,12 +12,12 @@ Or **Settings → Run setup again** → **Checks**.
 
 ---
 
-## No live stream / black screen {#no-live-stream--black-screen}
+## No live stream / black screen {#no-live-stream-black-screen}
 
 1. **go2rtc ↔ ring-mqtt RTSP** — `docker compose logs go2rtc | grep -i 'error\|rtsp'`  
 2. **`config/go2rtc.yaml` URLs** match livestream credentials in `data/ring-mqtt/config.json` (or no auth). openring rewrites these automatically.  
 3. **Port 8555** reachable from the phone: **TCP and UDP**, at an address the browser can use.  
-4. **`WEBRTC_CANDIDATE_HOST`** — if you use Tailscale MagicDNS, a public hostname, or a reverse proxy on another machine, set this to the Docker host’s Tailscale/LAN IP(s). Setup preflight warns when the browser host cannot be resolved inside the container. See [Exposing → WebRTC](/guide/exposing#webrtc-candidate-host-lantailscalepublic).  
+4. **`WEBRTC_CANDIDATE_HOST`** — if you use Tailscale MagicDNS, a public hostname, or a reverse proxy on another machine, set this to the Docker host’s Tailscale/LAN IP(s). Setup preflight warns when the browser host cannot be resolved inside the container. See [Exposing → WebRTC](/guide/exposing#webrtc-candidate-host).  
 5. **Try MJPEG** on the camera card. If MJPEG works but WebRTC does not, it is ICE / 8555, not Ring auth.  
 6. **Battery cameras** — raise `STREAM_WAKE_TIMEOUT` (default 60s) on webapp **and** recorder.  
 7. go2rtc logs should show **both** WebRTC listeners (TCP and UDP on 8555).
@@ -88,12 +88,13 @@ Token is in **`ring-state.json`**, not `config.json`.
 
 ---
 
-## Recordings missing
+## Recordings missing {#recordings-are-not-being-saved}
 
 1. `docker compose logs recorder`  
 2. Record-on-motion / ding enabled.  
-3. Disk space — recorder stops below ~512 MB free on the volume.  
-4. NAS: **both** webapp and recorder must mount the same `/videos` path.
+3. Disk space — the recorder keeps **512 MB free** on the recordings volume. When space runs low it **deletes the oldest clips** to make room; it only skips a recording (log: `not recording`) when deleting clips would not free enough, e.g. something else filled the disk.  
+4. NAS: **both** webapp and recorder must mount the same `/videos` path.  
+5. One clip per camera at a time — an event during a running clip is skipped.
 
 ---
 

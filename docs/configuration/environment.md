@@ -44,7 +44,7 @@ Live video uses go2rtc on port **8555** (TCP+UDP). After WebRTC answer, the weba
 | Proxy on another machine | Docker host LAN IP as seen by clients |
 | LAN + Tailscale | `192.168.1.20,100.x.y.z` |
 
-See [Exposing openring](/guide/exposing#webrtc-candidate-host-lantailscalepublic).
+See [Exposing openring](/guide/exposing#webrtc-candidate-host).
 
 ## VAPID and push files {#vapid-and-push-files}
 
@@ -87,6 +87,15 @@ Software transcode for the MJPEG button. Defaults are sized for small SBCs.
 | `MJPEG_QUALITY` | `8` | ffmpeg `-q:v` (lower is better quality) |
 | `MJPEG_MAX_PER_STREAM` | `2` | Concurrent viewers per stream; `0` = unlimited |
 | `MJPEG_MAX_TOTAL` | `4` | Concurrent viewers total; `0` = unlimited |
+
+## Two-way talk (webapp)
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `TALK_MAX_SECONDS` | `300` | Server-side cap on one talk connection |
+| `TALK_CONNECT_TIMEOUT` | `90` | Seconds to wait for go2rtc to answer (includes waking a battery doorbell) |
+
+The browser has its own, shorter limits: the mic is released after 1 minute of speaking and a session ends after 4 minutes.
 
 ## Files and paths
 
