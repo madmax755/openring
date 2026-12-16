@@ -9,6 +9,7 @@ import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
 import { Badge } from '@/components/ui/badge'
 import CameraEditor from '@/components/CameraEditor'
+import TalkSettings from '@/components/TalkSettings'
 import { ThemeSegmented } from '@/components/ThemeToggle'
 import { api, errorMessage } from '@/lib/api'
 import { APP_AUTHOR, APP_REPO, APP_VERSION, APP_YEAR } from '@/version'
@@ -287,6 +288,8 @@ export default function SettingsSheet({ open, onOpenChange, onCamerasChanged }: 
                 </Section>
               </>
             )}
+
+            <TalkSettings onChanged={onCamerasChanged} />
 
             <Section icon={RotateCcw} title="Ring account">
               <div className="flex items-center justify-between gap-3 px-4 py-3.5">

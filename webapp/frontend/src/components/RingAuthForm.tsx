@@ -7,10 +7,13 @@ import { api } from '@/lib/api'
 
 interface Props {
   onSuccess: () => void
+  /** Whose token this is: ring-mqtt (setup) or go2rtc's two-way talk. */
+  target?: 'ring-mqtt' | 'talk'
 }
 
-/** Ring OAuth sign-in with 2FA, shared by the standalone login and the wizard. */
-export default function RingAuthForm({ onSuccess }: Props) {
+/** Ring OAuth sign-in with 2FA, shared by the standalone login, the wizard
+ *  and the two-way talk setup. */
+export default function RingAuthForm({ onSuccess, target = 'ring-mqtt' }: Props) {
   const [step, setStep] = useState<'login' | '2fa'>('login')
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
@@ -24,7 +27,7 @@ export default function RingAuthForm({ onSuccess }: Props) {
     setLoading(true); setError('')
     try {
       const res = await api.post<{ success?: boolean; needs_2fa?: boolean; session_id?: string }>(
-        '/api/auth/ring', { email, password }
+        '/api/auth/ring', { email, password, target }
       )
       if (res.needs_2fa && res.session_id) {
         setSessionId(res.session_id)
