@@ -45,6 +45,7 @@ def rec(tmp_path, monkeypatch):
     recorder._stopping.clear()
     recorder._busy.clear()
     recorder._pending.clear()
+    recorder._visit_start.clear()
     recorder._active.clear()
 
 
@@ -503,7 +504,8 @@ def test_an_event_late_in_a_recording_gets_a_follow_up_clip(rec, monkeypatch, tm
 def test_follow_up_clips_are_bounded(rec, monkeypatch, tmp_path):
     """Continuous motion must not keep a battery camera streaming forever."""
     def script(n, clock):
-        clock[0] += 30
+        # Late in each clip, so none of them is covered by the one before.
+        clock[0] += 45
         rec.record("cam", "motion")
 
     clips = scripted(rec, monkeypatch, tmp_path, script)
@@ -513,6 +515,68 @@ def test_follow_up_clips_are_bounded(rec, monkeypatch, tmp_path):
     assert len(clips) == 1 + rec.MAX_FOLLOW_UPS
     assert all(length <= 60 for _, length in clips)
     assert not rec._pending
+
+
+def test_a_ding_early_in_a_motion_clip_needs_no_clip_of_its_own(rec, monkeypatch, tmp_path):
+    """One visit, one clip: the visitor walked up (motion) and rang 10 s
+    later; the motion clip went on to show them for another 52 s."""
+    def script(n, clock):
+        if n == 1:
+            clock[0] = 10
+            rec.record("cam", "ding")
+
+    clips = scripted(rec, monkeypatch, tmp_path, script)
+    rec.record("cam", "motion")
+    wait_idle(rec)
+
+    assert clips == [("motion.mp4", 60)]
+    assert not rec._busy and not rec._pending and not rec._visit_start
+
+
+def test_a_ding_the_clip_covered_only_briefly_is_followed_up(rec, monkeypatch, tmp_path):
+    """Seen for less than VISIT_COVERAGE: the rest of the visit is recorded."""
+    def script(n, clock):
+        if n == 1:
+            clock[0] = 62 - rec.VISIT_COVERAGE + 1
+            rec.record("cam", "ding")
+
+    clips = scripted(rec, monkeypatch, tmp_path, script)
+    rec.record("cam", "motion")
+    wait_idle(rec)
+
+    assert [kind for kind, _ in clips] == ["motion.mp4", "ding.mp4"]
+
+
+def test_short_clips_need_only_cover_their_own_length(rec, monkeypatch, tmp_path):
+    rec.SETTINGS_FILE.write_text(json.dumps({"record_duration": 20}))
+
+    def script(n, clock):
+        if n == 1:
+            clock[0] = 1                # the 0→22 clip shows the ding for 21 s
+            rec.record("cam", "ding")
+
+    clips = scripted(rec, monkeypatch, tmp_path, script)
+    rec.record("cam", "motion")
+    wait_idle(rec)
+
+    assert clips == [("motion.mp4", 20)]
+
+
+def test_an_event_after_the_visit_window_is_a_visit_of_its_own(rec, monkeypatch, tmp_path):
+    """Long clips: motion 80 s in is somebody new, owed its full length."""
+    rec.SETTINGS_FILE.write_text(json.dumps({"record_duration": 120}))
+
+    def script(n, clock):
+        if n == 1:
+            clock[0] = rec.VISIT_WINDOW + 20
+            rec.record("cam", "motion")
+
+    clips = scripted(rec, monkeypatch, tmp_path, script)
+    rec.record("cam", "motion")
+    wait_idle(rec)
+
+    # First clip 0→122; the motion at 80 is owed footage until 200.
+    assert clips == [("motion.mp4", 120), ("motion.mp4", 78)]
 
 
 def test_a_failed_recording_is_not_followed_up(rec, monkeypatch, tmp_path):
