@@ -50,13 +50,27 @@ export interface DeviceState {
 
 export type DeviceStates = Record<string, DeviceState>
 
+/** One motion or ring that is part of an event (one doorbell visit). */
+export interface EventPart {
+  kind: 'motion' | 'ding'
+  timestamp: string
+  person_detected?: boolean
+}
+
 export interface RingEvent {
   id: string
   device_id: string
   location_id: string
+  /** 'ding' once any part of the visit was a ring. */
   kind: 'motion' | 'ding'
+  /** When the visit began: its first part. */
   timestamp: string
+  /** True if any part saw a person. */
   person_detected?: boolean
+  /** What happened, in order of first occurrence. Absent on older events. */
+  kinds?: ('motion' | 'ding')[]
+  /** Every part with its time, oldest first. Absent on older events. */
+  parts?: EventPart[]
   /** A picture of this event exists (GET /api/events/<id>/thumbnail). Absent = false. */
   thumbnail?: boolean
   /** Signed, session-free URL of the same picture (for notifications). */
