@@ -4,7 +4,6 @@ FastAPI server providing:
 - Ring OAuth authentication (with 2FA)
 - Real-time event WebSocket
 - go2rtc HTTP + WebSocket proxy (camera streams)
-- Home Assistant REST API proxy
 - Settings persistence
 - Snapshot preview (MQTT binary JPEG)
 - Person detection (motion/attributes)
@@ -155,8 +154,6 @@ _mqtt_connected: bool = False
 # ── Persistence helpers ───────────────────────────────────────────────────────
 
 SETTINGS_DEFAULTS: dict = {
-    "ha_url":                    "",
-    "ha_token":                  "",
     "record_motion":             True,
     "record_ding":               True,
     "record_duration":           60,
@@ -169,7 +166,6 @@ SETTINGS_DEFAULTS: dict = {
     "notify_on_connection_lost": True,
     "app_password_hash":         "",
     "setup_complete":            False,
-    "ha_entity_filter":          "",   # comma-separated match terms, blank = ring,doorbell
     "camera_names":              {},   # device_id → friendly name
     "disabled_cameras":          [],   # device_ids the user chose not to show
     "notify_on_person":          True,  # person alerts even with motion alerts off
@@ -188,6 +184,11 @@ SETTINGS_DEFAULTS: dict = {
 _settings_cache: dict | None = None
 _settings_mtime: float | None = None
 _settings_lock = threading.Lock()
+
+
+# Keys from removed features. Dropped on load, so the next save no longer
+# writes them (the Home Assistant token in particular) back to disk.
+OBSOLETE_SETTINGS = ("ha_url", "ha_token", "ha_entity_filter")
 
 
 def load_settings() -> dict:
@@ -210,6 +211,8 @@ def load_settings() -> dict:
                 stored = json.loads(SETTINGS_FILE.read_text())
             except Exception:
                 return dict(SETTINGS_DEFAULTS)
+            for key in OBSOLETE_SETTINGS:
+                stored.pop(key, None)
             _settings_cache = {**SETTINGS_DEFAULTS, **stored}
             _settings_mtime = mtime
         # Copy: callers mutate what they get back before saving it again.
@@ -531,7 +534,7 @@ _http_client: tuple[asyncio.AbstractEventLoop, httpx.AsyncClient] | None = None
 
 
 def http_client() -> httpx.AsyncClient:
-    """The one HTTP client for go2rtc, Home Assistant and notifications.
+    """The one HTTP client for go2rtc and notifications.
 
     A client per call meant building a TLS context (parsing the whole CA
     bundle) and a connection pool for every camera-list request and every
@@ -2191,8 +2194,6 @@ class RingVerifyRequest(BaseModel):
     code: str
 
 class SettingsRequest(BaseModel):
-    ha_url: str = ""
-    ha_token: str | None = None
     record_motion: bool = True
     record_ding: bool = True
     record_duration: int = 60
@@ -2203,7 +2204,6 @@ class SettingsRequest(BaseModel):
     notify_on_low_battery: bool = True
     low_battery_threshold: int = 20
     notify_on_connection_lost: bool = True
-    ha_entity_filter: str = ""
     # Notification rules. Optional: a client that does not know them (or an
     # older UI) leaves them unchanged.
     notify_on_person: bool | None = None
@@ -2484,10 +2484,8 @@ async def set_password(req: SetPasswordRequest):
 
 @app.get("/api/status")
 async def get_status():
-    cfg = load_settings()
     return {
         "ring_configured": ring_token_present(),
-        "ha_configured": bool(cfg.get("ha_url") and cfg.get("ha_token")),
     }
 
 # ── Guided setup ──────────────────────────────────────────────────────────────
@@ -2922,8 +2920,6 @@ async def get_devices():
 async def get_settings():
     s = load_settings()
     return {
-        "ha_url":           s.get("ha_url", ""),
-        "ha_token_set":     bool(s.get("ha_token")),
         "record_motion":    s.get("record_motion", True),
         "record_ding":      s.get("record_ding", True),
         "record_duration":  s.get("record_duration", 60),
@@ -2934,7 +2930,6 @@ async def get_settings():
         "notify_on_low_battery":     s.get("notify_on_low_battery", True),
         "low_battery_threshold":     s.get("low_battery_threshold", 20),
         "notify_on_connection_lost": s.get("notify_on_connection_lost", True),
-        "ha_entity_filter": s.get("ha_entity_filter", ""),
         "app_password_set": bool(s.get("app_password_hash")),
         **{key: s.get(key, SETTINGS_DEFAULTS[key]) for key in NOTIFY_RULE_KEYS},
     }
@@ -2970,8 +2965,6 @@ async def save_settings_route(req: SettingsRequest):
     current = load_settings()
     updated = {
         **current,
-        "ha_url":           req.ha_url,
-        "ha_token":         req.ha_token if req.ha_token else current.get("ha_token", ""),
         "record_motion":    req.record_motion,
         "record_ding":      req.record_ding,
         "record_duration":  max(10, min(300, req.record_duration)),
@@ -2982,7 +2975,6 @@ async def save_settings_route(req: SettingsRequest):
         "notify_on_low_battery":     req.notify_on_low_battery,
         "low_battery_threshold":     max(1, min(100, req.low_battery_threshold)),
         "notify_on_connection_lost": req.notify_on_connection_lost,
-        "ha_entity_filter":          req.ha_entity_filter,
     }
     rules = {
         "notify_on_person":       req.notify_on_person,
@@ -3110,43 +3102,6 @@ async def push_test(req: PushTestRequest):
                            tag="test", url="/", camera_id=None)
     return await send_push(payload, req.endpoint)
 
-
-def ha_filter_terms() -> list[str]:
-    """Substrings that mark a Home Assistant entity as interesting.
-
-    Configurable because entity names are language-specific — the default list
-    used to be hardcoded and included one German word from the author's own
-    setup, which matched nothing for anyone else.
-    """
-    raw = load_settings().get("ha_entity_filter") or ""
-    terms = [t.strip().lower() for t in raw.split(",") if t.strip()]
-    return terms or ["ring", "doorbell"]
-
-
-@app.get("/api/ha/entities")
-async def get_ha_entities():
-    settings = load_settings()
-    if not settings.get("ha_url") or not settings.get("ha_token"):
-        raise HTTPException(400, "Home Assistant not configured")
-    try:
-        resp = await http_client().get(
-            f"{settings['ha_url'].rstrip('/')}/api/states",
-            headers={"Authorization": f"Bearer {settings['ha_token']}"},
-        )
-        if resp.status_code != 200:
-            raise HTTPException(resp.status_code, "HA API error")
-        terms = ha_filter_terms()
-        return [
-            e for e in resp.json()
-            if any(term in e["entity_id"].lower()
-                   or term in str(e.get("attributes", {})
-                                   .get("friendly_name", "")).lower()
-                   for term in terms)
-        ]
-    except HTTPException:
-        raise
-    except Exception as e:
-        raise HTTPException(502, f"Could not reach Home Assistant: {e}")
 
 # ── Recordings browser ────────────────────────────────────────────────────────
 

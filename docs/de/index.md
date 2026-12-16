@@ -13,7 +13,7 @@ openring ist ein selbst gehostetes Dashboard für Ring-Türklingeln und -Kameras
 - **Gerätestatus** – Akkustand und WLAN-Signal der Kameras, WLAN-Signal der Gongs.
 - **Einrichtungsassistent** – Ring-Anmeldung mit Zwei-Faktor-Code im Browser, keine Config-Dateien.
 - **Automatische Erkennung** – neue Kameras werden von selbst für das Live-Bild eingerichtet.
-- **Home-Assistant-Panel**, optionales **Dashboard-Passwort**, **NAS-fähig**, **handytauglich**, Images für **x86-64 und arm64**.
+- **Dashboard-Passwort**, **NAS-fähig**, **handytauglich**, Images für **x86-64 und arm64**.
 
 ## Aufbau der Dokumentation
 
@@ -25,7 +25,7 @@ openring ist ein selbst gehostetes Dashboard für Ring-Türklingeln und -Kameras
 | [Umgebungsvariablen](/de/configuration/environment) | Alle Variablen, die Webapp und Recorder lesen |
 | [Einstellungen in der Weboberfläche](/de/configuration/settings) | Aufnahme, Benachrichtigungen, Passwort, Kameras |
 | [Ports & Sicherheit](/de/configuration/ports) | Freigegebene Ports, Docker-Socket, Broker-Passwort |
-| Anleitungen | [Streaming](/de/guides/streaming), [Aufnahmen & NAS](/de/guides/recording), [Benachrichtigungen](/de/guides/notifications), [Home Assistant](/de/guides/home-assistant), [eigener MQTT-Broker](/de/guides/mqtt-broker) |
+| Anleitungen | [Streaming](/de/guides/streaming), [Aufnahmen & NAS](/de/guides/recording), [Benachrichtigungen](/de/guides/notifications), [eigener MQTT-Broker](/de/guides/mqtt-broker) |
 | [Fehlerbehebung](/de/troubleshooting) | Symptome, Ursachen und Lösungen für die häufigsten Probleme |
 | [Entwicklung](/de/development) | Branches, aus dem Quellcode bauen, Tests |
 

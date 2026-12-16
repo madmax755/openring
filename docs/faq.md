@@ -42,10 +42,10 @@ On the host under **`data/`** (and `config/go2rtc.yaml`):
 
 openring’s authors do not receive data from your install. If you expose the UI to the internet, **you** are responsible for HTTPS and access control — see [Exposing openring](/guide/exposing).
 
-## How does this relate to Home Assistant and ring-mqtt?
+## How does this relate to ring-mqtt and Home Assistant?
 
 - **ring-mqtt** is the bridge to Ring (MQTT + RTSP). openring runs it in Compose by default.  
-- **Home Assistant** is optional: paste a HA URL + long-lived token to show matching entities in openring’s HA panel, and/or point HA at the same MQTT broker. See [Home Assistant](/guides/home-assistant).
+- **Home Assistant** is separate: openring has no HA panel. ring-mqtt can still publish your devices to Home Assistant if you point both at the same MQTT broker — see [Existing MQTT broker](/guides/mqtt-broker).
 
 openring does **not** replace the official Ring app or HA’s own Ring integrations; it is a focused self-hosted dashboard.
 

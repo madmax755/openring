@@ -73,17 +73,16 @@ def test_battery_threshold_is_clamped(app):
     assert save(app, low_battery_threshold=500)["low_battery_threshold"] == 100
 
 
-def test_ha_token_is_kept_when_not_resubmitted(app):
-    """The UI sends the token only when it changes."""
-    save(app, ha_url="http://ha:8123", ha_token="secret")
-    assert save(app, ha_url="http://ha:8123")["ha_token"] == "secret"
-
-
-def test_settings_response_hides_the_ha_token(app):
-    save(app, ha_url="http://ha:8123", ha_token="secret")
-    body = asyncio.run(app.get_settings())
-    assert body["ha_token_set"] is True
-    assert "ha_token" not in body
+def test_settings_from_the_removed_home_assistant_panel_are_dropped(app):
+    """Older settings.json files hold a Home Assistant token; the next save must
+    not write it back."""
+    app.SETTINGS_FILE.parent.mkdir(parents=True, exist_ok=True)
+    app.SETTINGS_FILE.write_text(json.dumps({"ha_url": "http://ha:8123", "ha_token": "secret",
+                                             "ha_entity_filter": "ring"}))
+    assert "ha_token" not in app.load_settings()
+    save(app, record_duration=30)
+    on_disk = json.loads(app.SETTINGS_FILE.read_text())
+    assert not {"ha_url", "ha_token", "ha_entity_filter"} & on_disk.keys()
 
 
 # ── Recordings ────────────────────────────────────────────────────────────────
@@ -306,48 +305,6 @@ def test_the_version_falls_back_to_dev(app, monkeypatch):
     monkeypatch.delenv("APP_VERSION", raising=False)
     monkeypatch.setattr(app, "__file__", "/nonexistent/main.py")
     assert app._app_version() == "dev"
-
-
-# ── Home Assistant entity filter ──────────────────────────────────────────────
-
-def test_the_default_filter_is_language_neutral(app):
-    """It used to hardcode one German word from the author's own setup."""
-    assert app.ha_filter_terms() == ["ring", "doorbell"]
-
-
-def test_the_filter_is_configurable(app):
-    app.save_settings({**app.SETTINGS_DEFAULTS, "ha_entity_filter": "Haustür, Klingel"})
-    assert app.ha_filter_terms() == ["haustür", "klingel"]
-
-
-def test_a_blank_filter_falls_back_to_the_default(app):
-    app.save_settings({**app.SETTINGS_DEFAULTS, "ha_entity_filter": "  ,  "})
-    assert app.ha_filter_terms() == ["ring", "doorbell"]
-
-
-def test_entities_are_matched_on_id_and_friendly_name(app, monkeypatch):
-    app.save_settings({**app.SETTINGS_DEFAULTS, "ha_url": "http://ha:8123",
-                       "ha_token": "t", "ha_entity_filter": "haustür"})
-
-    states = [
-        {"entity_id": "binary_sensor.haustuer", "attributes": {"friendly_name": "Haustür"}},
-        {"entity_id": "light.kitchen", "attributes": {"friendly_name": "Kitchen"}},
-        {"entity_id": "sensor.haustür_battery", "attributes": {}},
-    ]
-
-    class Response:
-        status_code = 200
-        @staticmethod
-        def json(): return states
-
-    class Client:
-        async def __aenter__(self): return self
-        async def __aexit__(self, *a): return False
-        async def get(self, url, headers=None): return Response()
-
-    monkeypatch.setattr(app.httpx, "AsyncClient", lambda **kw: Client())
-    found = {e["entity_id"] for e in asyncio.run(app.get_ha_entities())}
-    assert found == {"binary_sensor.haustuer", "sensor.haustür_battery"}
 
 
 # ── Frontend cache headers ────────────────────────────────────────────────────

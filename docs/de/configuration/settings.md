@@ -38,16 +38,6 @@ Siehe [Aufnahmen & NAS](/de/guides/recording).
 
 Siehe [Push-Benachrichtigungen](/de/guides/notifications).
 
-## Home Assistant {#home-assistant}
-
-| Einstellung | Standard | Bedeutung |
-|---|---|---|
-| URL | – | Adresse deines Home Assistant, z. B. `http://homeassistant.local:8123` |
-| Long-Lived Access Token | – | Token, den du in HA unter Profil → Sicherheit erstellst |
-| Entity Filter | `ring, doorbell` | Kommagetrennte Begriffe, die mit Entitäts-IDs und Anzeigenamen abgeglichen werden |
-
-Siehe [Home Assistant](/de/guides/home-assistant).
-
 ## App Access {#access}
 
 | Einstellung | Standard | Bedeutung |

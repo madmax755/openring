@@ -75,15 +75,7 @@ export interface Clip {
   kind: 'motion' | 'ding'
 }
 
-export interface HAEntity {
-  entity_id: string
-  state: string
-  attributes: { friendly_name?: string; [key: string]: unknown }
-}
-
 export interface Settings {
-  ha_url: string
-  ha_token_set: boolean
   record_motion: boolean
   record_ding: boolean
   record_duration: number
@@ -94,7 +86,6 @@ export interface Settings {
   notify_on_low_battery: boolean
   low_battery_threshold: number
   notify_on_connection_lost: boolean
-  ha_entity_filter: string
   app_password_set: boolean
   // Notification rules. Optional: an older backend does not send them, and
   // they are then neither shown nor posted back.
@@ -129,7 +120,6 @@ export interface PushTestResult {
 
 export interface Status {
   ring_configured: boolean
-  ha_configured: boolean
 }
 
 export interface AppStatus {

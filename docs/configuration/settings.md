@@ -39,14 +39,6 @@ Clips: `data/videos/<device_id>/`. See [Recording & NAS](/guides/recording).
 
 Separate Ring sign-in stored in `data/webapp/talk-auth.json` (not the ring-mqtt token). Requires HTTPS for the mic. See [Phone](/guide/phone#two-way-talk-microphone) and [two-way talk notes](/development/two-way-talk).
 
-## Home Assistant
-
-| Setting | Default | Notes |
-|---|---|---|
-| URL | empty | e.g. `http://homeassistant.local:8123` |
-| Long-lived access token | empty | HA → Profile → Security |
-| Entity filter | blank → `ring,doorbell` | Comma-separated match terms |
-
 ## App access {#access}
 
 | Setting | Default | Notes |

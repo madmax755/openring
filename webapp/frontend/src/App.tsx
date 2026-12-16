@@ -49,9 +49,8 @@ export default function App() {
   }, [bootError])
 
   // A 401 in the middle of a session, or a refused events socket. The status
-  // endpoint decides — not the 401 itself, because /api/ha/entities passes
-  // Home Assistant's own status codes through, and a rejected HA token must
-  // not log the user out of openring.
+  // endpoint decides, not the 401 itself: one failed request is not proof
+  // that the session is gone.
   const recheck = useRef<Promise<void> | null>(null)
   const recheckAuth = useCallback(() => {
     if (recheck.current) return

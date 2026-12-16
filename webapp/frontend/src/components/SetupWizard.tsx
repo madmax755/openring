@@ -326,7 +326,6 @@ function AlertsStep({ onNext }: { onNext: () => void }) {
     setSaving(true); setError('')
     try {
       await api.post('/api/settings', {
-        ha_url: settings.ha_url,
         record_motion: settings.record_motion,
         record_ding: settings.record_ding,
         record_duration: settings.record_duration,

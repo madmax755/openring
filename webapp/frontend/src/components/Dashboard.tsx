@@ -1,10 +1,9 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Bell, Clock, Footprints, House, Info, Loader2, PersonStanding, RefreshCw, Settings, Video, VideoOff, X } from 'lucide-react'
+import { Bell, Clock, Footprints, Info, Loader2, PersonStanding, RefreshCw, Settings, Video, VideoOff, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Wordmark } from '@/components/Brand'
 import CameraCard from '@/components/CameraCard'
 import ChimeCard from '@/components/ChimeCard'
-import HAPanel from '@/components/HAPanel'
 import HealthIndicator from '@/components/HealthIndicator'
 import { SnoozeBanner, SnoozeButton } from '@/components/SnoozeControl'
 import { ThemeToggle } from '@/components/ThemeToggle'
@@ -23,11 +22,7 @@ import type { Camera, RingEvent, SnapshotInfo } from '@/types'
 // Most visits never open these, so they are not part of the first download.
 // The import functions are kept so the chunks can be warmed up ahead of a tap.
 const importSettings = () => import('@/components/SettingsSheet')
-const importMobilePanel = () => import('@/components/MobilePanel')
 const SettingsSheet = lazy(importSettings)
-const MobilePanel = lazy(importMobilePanel)
-
-type AsideTab = 'activity' | 'ha'
 
 // Several cameras on a wide screen share the row (auto-fit); min(100%, …)
 // keeps a single column from overflowing small phones.
@@ -71,9 +66,6 @@ export default function Dashboard({ onConnectionRefused }: Props) {
   // Lazy panels are mounted on first use and then kept, so closing and
   // reopening does not go through Suspense again.
   const [settingsUsed, setSettingsUsed] = useState(false)
-  const [haSheetUsed, setHaSheetUsed] = useState(false)
-  const [haSheetOpen, setHaSheetOpen] = useState(false)
-  const [asideTab, setAsideTab] = useState<AsideTab>('activity')
   const [toasts, setToasts] = useState<RingEvent[]>([])
   // Time of the latest motion/ding: tells the timeline a clip is coming.
   const [lastEventAt, setLastEventAt] = useState(0)
@@ -193,18 +185,17 @@ export default function Dashboard({ onConnectionRefused }: Props) {
 
   // Once the dashboard is up and idle, fetch what the next tap will need:
   // the go2rtc player (otherwise requested only on "start stream", in front of
-  // an already slow start) and, on phones, the sheet behind the bottom bar.
+  // an already slow start).
   const hasCameras = cameras.length > 0
   useEffect(() => {
     if (!camsLoaded) return
     return whenIdle(() => {
       if (hasCameras) preloadVideoRtc()
-      if (!isDesktop) void importMobilePanel().catch(() => {})
       // Whether alerts are snoozed — shown on the bell. After the first
       // paint: nothing on screen waits for it.
       void loadSnooze()
     })
-  }, [camsLoaded, hasCameras, isDesktop])
+  }, [camsLoaded, hasCameras])
 
   const showNotice = useCallback((text: string) => {
     const id = Date.now() + Math.random()
@@ -223,7 +214,6 @@ export default function Dashboard({ onConnectionRefused }: Props) {
     if (!route) return
     if (route.type === 'activity') {
       clearRoute(); setRoute(null)
-      setAsideTab('activity')
       requestAnimationFrame(() => activityRef.current?.scrollIntoView({ block: 'start' }))
     } else if (route.type === 'live') {
       if (!camsLoaded) return     // wait for the camera list
@@ -235,7 +225,6 @@ export default function Dashboard({ onConnectionRefused }: Props) {
         // A notification tapped while a sheet was open: the live view goes on
         // top, not underneath it (the sheets are later in the page).
         setSettingsOpen(false)
-        setHaSheetOpen(false)
         setExpandRequest({ cameraId: camera.id, token: Date.now() })
       }
       else showNotice('That camera is no longer available')
@@ -243,7 +232,6 @@ export default function Dashboard({ onConnectionRefused }: Props) {
       if (!historyLoaded) return  // wait for the event history
       clearRoute(); setRoute(null)
       if (events.some(e => e.id === route.id)) {
-        setAsideTab('activity')
         setFocusEvent({ id: route.id, token: Date.now() })
       } else {
         showNotice('That event is no longer available')
@@ -283,11 +271,6 @@ export default function Dashboard({ onConnectionRefused }: Props) {
     setSettingsOpen(true)
   }
   const warmSettings = () => { void importSettings().catch(() => {}) }
-
-  const openHaSheet = () => {
-    setHaSheetUsed(true)
-    setHaSheetOpen(true)
-  }
 
   const chimes = useMemo(
     () => Object.values(deviceStates).filter(d => d.type === 'chime'),
@@ -421,30 +404,10 @@ export default function Dashboard({ onConnectionRefused }: Props) {
             'mt-8 scroll-mt-[calc(4.5rem+var(--safe-top))] lg:mt-0',
             'lg:sticky lg:top-[calc(3.5rem+1.5rem)] lg:-mr-2 lg:h-[calc(100dvh-3.5rem-3rem)] lg:overscroll-contain lg:overflow-y-auto lg:pr-2')}
         >
-          <div className="mb-3 flex items-center justify-between gap-3">
-            <h2 className="text-lg font-semibold tracking-tight">
-              {asideTab === 'ha' && isDesktop ? 'Home Assistant' : 'Activity'}
-            </h2>
-            {isDesktop && (
-              <div role="tablist" aria-label="Side panel" className="flex rounded-lg bg-muted p-0.5">
-                {([['activity', 'Activity'], ['ha', 'Home Assistant']] as const).map(([key, label]) => (
-                  <button key={key} type="button" role="tab" aria-selected={asideTab === key}
-                    onClick={() => setAsideTab(key)}
-                    className={cn('h-8 rounded-md px-3 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
-                      asideTab === key ? 'bg-card text-foreground shadow-card' : 'text-muted-foreground hover:text-foreground')}>
-                    {label}
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-          {isDesktop && asideTab === 'ha' ? (
-            <div className="overflow-hidden rounded-2xl border bg-card shadow-card"><HAPanel /></div>
-          ) : (
-            <Timeline events={events} cameras={cameras} lastEventAt={lastEventAt}
-              focusEvent={focusEvent}
-              stickyClass={isDesktop ? 'top-0' : HEADER_OFFSET} />
-          )}
+          <h2 className="mb-3 text-lg font-semibold tracking-tight">Activity</h2>
+          <Timeline events={events} cameras={cameras} lastEventAt={lastEventAt}
+            focusEvent={focusEvent}
+            stickyClass={isDesktop ? 'top-0' : HEADER_OFFSET} />
         </aside>
 
         {/* Phone: chimes are status, not something to act on — below the activity. */}
@@ -455,24 +418,15 @@ export default function Dashboard({ onConnectionRefused }: Props) {
       {!isDesktop && (
         <nav aria-label="Sections"
           className="fixed inset-x-0 bottom-0 z-30 border-t bg-background/85 pb-[var(--safe-bottom)] backdrop-blur-md">
-          <div className={cn('mx-auto grid max-w-md', snooze.supported ? 'grid-cols-5' : 'grid-cols-4')}>
+          <div className={cn('mx-auto grid max-w-md', snooze.supported ? 'grid-cols-4' : 'grid-cols-3')}>
             <NavButton icon={Video} label="Live" active={!inActivity}
               onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })} />
             <NavButton icon={Clock} label="Activity" active={inActivity}
               onClick={() => activityRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })} />
             {snooze.supported && <SnoozeButton variant="nav" />}
-            <NavButton icon={House} label="Home" onClick={openHaSheet} />
             <NavButton icon={Settings} label="Settings" onClick={openSettings} onWarm={warmSettings} />
           </div>
         </nav>
-      )}
-
-      {!isDesktop && haSheetUsed && (
-        <Suspense fallback={null}>
-          <MobilePanel title="Home Assistant" open={haSheetOpen} onOpenChange={setHaSheetOpen}>
-            <HAPanel />
-          </MobilePanel>
-        </Suspense>
       )}
 
       {/* Toasts: above the bottom bar on a phone, bottom-right on a desktop */}
@@ -498,7 +452,6 @@ export default function Dashboard({ onConnectionRefused }: Props) {
           const watch = event.kind === 'ding' && camera
             ? () => {
                 setExpandRequest({ cameraId: camera.id, token: Date.now() })
-                setHaSheetOpen(false)
                 setSettingsOpen(false)
                 removeToast(event.id)
               }

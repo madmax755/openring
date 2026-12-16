@@ -43,7 +43,6 @@ German translations for older pages live under [`docs/de/`](docs/de/). New Engli
 - **Password protection** — set during setup (skipping needs an explicit confirmation), bcrypt-hashed
 - **Device status** — battery and WiFi where Ring reports them
 - **Ring login in the UI** — OAuth with 2FA, no hand-edited tokens
-- **Home Assistant panel** — Ring-related entities in the sidebar
 - **NAS-ready** — point `/videos` at a share via compose override
 - **PWA** — installable on phone and desktop
 - **Multi-arch** — amd64 and arm64
@@ -60,7 +59,7 @@ German translations for older pages live under [`docs/de/`](docs/de/). New Engli
 | Timeline of events with their clips | — | ✅ | ✅ |
 | Notifications with a picture | — | ✅ | ✅ Web Push, ntfy or Gotify |
 | Quiet hours, per-camera cooldown, snooze | partly | partly | ✅ |
-| Home Assistant, MQTT, ntfy, Gotify | — | — | ✅ |
+| MQTT, ntfy, Gotify | — | — | ✅ |
 | Monthly cost | free | subscription | free |
 | Who holds your recordings | — | Ring | you |
 
@@ -157,7 +156,7 @@ Full list: [`docs/configuration/environment.md`](docs/configuration/environment.
 
 ### Settings (web UI)
 
-Recording toggles, clip duration/retention, notification URL, Web Push, dashboard password, Home Assistant URL/token, camera rename/hide — stored in `data/webapp/settings.json`.
+Recording toggles, clip duration/retention, notification URL, Web Push, dashboard password, camera rename/hide — stored in `data/webapp/settings.json`.
 
 ### Ports
 

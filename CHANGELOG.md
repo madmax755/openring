@@ -45,6 +45,9 @@ The installable app, push notifications and two-way talk need the dashboard on *
 - **Notifications named the device ID** instead of the camera's name.
 - **Every update signed everyone out** — sessions are persisted (hashed, 0600), and discarded if the password is changed by hand.
 
+### Removed
+- **The Home Assistant panel** and its settings (URL, token, entity filter). A saved Home Assistant token is deleted from `settings.json` on the next save. ring-mqtt can still feed Home Assistant over MQTT; see the MQTT broker guide.
+
 ### Security
 - **The setup wizard asks for a dashboard password** (at least 8 characters, entered twice). Continuing without one takes an explicit confirmation. The API refuses new passwords shorter than 8 characters; existing ones keep working.
 - **The session cookie is marked `Secure`** when the dashboard is reached over HTTPS, directly or through a reverse proxy that sets `X-Forwarded-Proto`.

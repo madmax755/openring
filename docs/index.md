@@ -19,7 +19,7 @@ openring is an **unofficial** community project. It is not affiliated with, endo
 | [Installation](/guide/installation) | Requirements, Docker Compose quick start, first-run wizard, Ring login / 2FA, where clips live, ports |
 | [Phone setup](/guide/phone) | Install as an app (iPhone & Android), notifications, microphone for talk, snooze |
 | [Exposing openring](/guide/exposing) | HTTPS, reverse proxies (nginx / Caddy / Traefik), Tailscale, Cloudflare, security |
-| [FAQ](/faq) | Official?, subscription?, devices, privacy, Home Assistant, credit to upstream |
+| [FAQ](/faq) | Official?, subscription?, devices, privacy, credit to upstream |
 
 ## Configure
 
@@ -36,7 +36,6 @@ openring is an **unofficial** community project. It is not affiliated with, endo
 | [Live streaming](/guides/streaming) | WebRTC, battery wake, MJPEG fallback |
 | [Recording & NAS](/guides/recording) | Clips on disk or a network share |
 | [Push notifications](/guides/notifications) | Web Push, ntfy, Gotify |
-| [Home Assistant](/guides/home-assistant) | HA panel and MQTT options |
 | [Updating & backups](/guide/updating) | Upgrade steps and what to back up (including VAPID keys) |
 
 ## Help

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
-  CheckCircle2, ChevronLeft, Download, Film, Home, Info, KeyRound, Loader2, Palette, RotateCcw, Smartphone, Video,
+  CheckCircle2, ChevronLeft, Download, Film, Info, KeyRound, Loader2, Palette, RotateCcw, Smartphone, Video,
 } from 'lucide-react'
 import { Sheet, SheetClose, SheetContent, SheetTitle } from '@/components/ui/sheet'
 import { Button } from '@/components/ui/button'
@@ -36,10 +36,8 @@ type Toggle = 'record_motion' | 'record_ding' | 'notify_on_motion' | 'notify_on_
   | 'notify_on_low_battery' | 'notify_on_connection_lost'
 
 /** Exactly what POST /api/settings receives; also what "unsaved changes" compares. */
-function payload(settings: Settings, haUrl: string, haToken: string) {
+function payload(settings: Settings) {
   return {
-    ha_url:                    haUrl,
-    ha_token:                  haToken || undefined,
     record_motion:             settings.record_motion,
     record_ding:               settings.record_ding,
     record_duration:           settings.record_duration,
@@ -50,7 +48,6 @@ function payload(settings: Settings, haUrl: string, haToken: string) {
     notify_on_low_battery:     settings.notify_on_low_battery,
     low_battery_threshold:     settings.low_battery_threshold,
     notify_on_connection_lost: settings.notify_on_connection_lost,
-    ha_entity_filter:          settings.ha_entity_filter,
     ...Object.fromEntries(OPTIONAL_KEYS.filter(key => settings[key] !== undefined).map(key => [key, settings[key]])),
   }
 }
@@ -58,8 +55,6 @@ function payload(settings: Settings, haUrl: string, haToken: string) {
 export default function SettingsSheet({ open, onOpenChange, onCamerasChanged, cameras = [] }: Props) {
   const [settings, setSettings] = useState<Settings | null>(null)
   const [baseline, setBaseline] = useState('')
-  const [haUrl, setHaUrl] = useState('')
-  const [haToken, setHaToken] = useState('')
   const [newPassword, setNewPassword] = useState('')
   const [currentPassword, setCurrentPassword] = useState('')
   const [pwError, setPwError] = useState('')
@@ -81,9 +76,7 @@ export default function SettingsSheet({ open, onOpenChange, onCamerasChanged, ca
       .then(s => {
         if (cancelled) return
         setSettings(s)
-        setHaUrl(s.ha_url)
-        setHaToken('')
-        setBaseline(JSON.stringify(payload(s, s.ha_url, '')))
+        setBaseline(JSON.stringify(payload(s)))
         seedSnooze(s)
       })
       // Without the settings, "Save" silently did nothing; say why.
@@ -94,19 +87,17 @@ export default function SettingsSheet({ open, onOpenChange, onCamerasChanged, ca
   }, [open])
 
   const dirty = useMemo(
-    () => !!settings && JSON.stringify(payload(settings, haUrl, haToken)) !== baseline,
-    [settings, haUrl, haToken, baseline])
+    () => !!settings && JSON.stringify(payload(settings)) !== baseline,
+    [settings, baseline])
   dirtyRef.current = dirty
 
   async function save() {
     if (!settings) return
     setSaving(true); setError(''); setSaved(false)
     try {
-      const body = payload(settings, haUrl, haToken)
+      const body = payload(settings)
       await api.post('/api/settings', body)
-      setHaToken('')
-      setSettings(s => (s && haToken ? { ...s, ha_token_set: true } : s))
-      setBaseline(JSON.stringify({ ...body, ha_token: undefined }))
+      setBaseline(JSON.stringify(body))
       setSaved(true)
       setTimeout(() => setSaved(false), 2000)
     } catch (e) {
@@ -202,26 +193,6 @@ export default function SettingsSheet({ open, onOpenChange, onCamerasChanged, ca
                 <NotificationSettings settings={settings} cameras={cameras}
                   patch={change => setSettings(prev => (prev ? { ...prev, ...change } : prev))} />
 
-                <Section icon={Home} title="Home Assistant" description="Show your Ring entities next to the activity.">
-                  <div className="space-y-4 p-4">
-                    <Field id="s-ha-url" label="URL">
-                      <Input id="s-ha-url" type="url" inputMode="url" placeholder="http://homeassistant.local:8123"
-                        className="h-11" value={haUrl} onChange={e => setHaUrl(e.target.value)} />
-                    </Field>
-                    <Field id="s-ha-token" label="Long-lived access token"
-                      hint="Home Assistant → Profile → Security → Long-lived access tokens">
-                      <Input id="s-ha-token" type="password" autoComplete="off" className="h-11"
-                        placeholder={settings.ha_token_set ? 'Saved — enter a new one to replace it' : 'Paste token here'}
-                        value={haToken} onChange={e => setHaToken(e.target.value)} />
-                    </Field>
-                    <Field id="s-ha-filter" label="Entity filter"
-                      hint="Comma-separated words matched against entity ids and names. Blank means “ring, doorbell”.">
-                      <Input id="s-ha-filter" placeholder="ring, doorbell" className="h-11"
-                        value={settings.ha_entity_filter}
-                        onChange={e => setSettings(s => (s ? { ...s, ha_entity_filter: e.target.value } : s))} />
-                    </Field>
-                  </div>
-                </Section>
 
                 <Section icon={KeyRound} title="Dashboard password"
                   description="Anyone who can reach this server can otherwise watch your cameras.">
