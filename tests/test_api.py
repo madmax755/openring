@@ -481,7 +481,7 @@ def test_routes_send_what_the_handler_returns(app):
     assert [r.path for r in routes if r.response_model is not None] == []
 
 
-def test_bookmarks_protect_clips_until_removed(app):
+def test_bookmarks_protect_clips_until_removed(app, nfs_locks):
     path = config.VIDEO_PATH / "cam" / "clip.mp4"
     path.parent.mkdir(parents=True)
     path.write_bytes(b"clip")
@@ -492,3 +492,5 @@ def test_bookmarks_protect_clips_until_removed(app):
         assert api.get("/api/recordings").json()[0]["bookmarked"] is saved
         assert api.delete(url).status_code == (409 if saved else 200)
         assert path.exists() is saved
+        if saved:
+            assert path.read_bytes() == b"clip"

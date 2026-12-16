@@ -231,7 +231,8 @@ def free_bytes(path: Path) -> int:
 
 def _delete_unbookmarked(path: Path) -> bool:
     # The webapp locks the same clip when changing its bookmark.
-    with path.open("rb") as clip:
+    # NFS requires a writable descriptor for LOCK_EX. r+b preserves the video.
+    with path.open("r+b") as clip:
         fcntl.flock(clip, fcntl.LOCK_EX)
         # Only a confirmed missing marker permits deletion, even on a flaky NAS.
         try:

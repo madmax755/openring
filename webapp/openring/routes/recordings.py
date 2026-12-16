@@ -87,7 +87,8 @@ def _update_clip(device_id: str, filename: str, bookmarked: bool | None) -> None
     path = recordings.safe_clip_path(device_id, filename)
     marker = path.with_suffix(".mp4.bookmark")
     try:
-        with path.open("rb") as clip:
+        # NFS requires a writable descriptor for LOCK_EX. r+b preserves the video.
+        with path.open("r+b") as clip:
             fcntl.flock(clip, fcntl.LOCK_EX)
             if not path.is_file():
                 raise HTTPException(404, "Clip not found")

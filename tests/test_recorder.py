@@ -1644,7 +1644,7 @@ def test_the_remux_runs_at_low_priority(rec, monkeypatch, tmp_path):
     assert out.exists()
 
 
-def test_bookmarks_protect_against_retention_and_eviction(rec, monkeypatch, tmp_path):
+def test_bookmarks_protect_against_retention_and_eviction(rec, monkeypatch, tmp_path, nfs_locks):
     monkeypatch.setattr(rec, "VIDEO_PATH", tmp_path)
     monkeypatch.setattr(rec, "load_settings", lambda: {"retention_days": 1})
     path = tmp_path / "cam" / "clip.mp4"
