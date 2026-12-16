@@ -1,6 +1,7 @@
 import * as React from 'react'
 import * as DialogPrimitive from '@radix-ui/react-dialog'
 import { X } from 'lucide-react'
+import { useReturnFocus } from '@/hooks/useModal'
 import { cn } from '@/lib/utils'
 
 const Sheet = DialogPrimitive.Root
@@ -13,7 +14,7 @@ const SheetOverlay = React.forwardRef<
 >(({ className, ...props }, ref) => (
   <DialogPrimitive.Overlay
     ref={ref}
-    className={cn('fixed inset-0 z-50 bg-black/60 backdrop-blur-sm data-[state=open]:animate-fade-in', className)}
+    className={cn('fixed inset-0 z-50 bg-black/50 data-[state=open]:animate-fade-in', className)}
     {...props}
   />
 ))
@@ -22,26 +23,34 @@ SheetOverlay.displayName = DialogPrimitive.Overlay.displayName
 const SheetContent = React.forwardRef<
   React.ElementRef<typeof DialogPrimitive.Content>,
   React.ComponentPropsWithoutRef<typeof DialogPrimitive.Content>
->(({ className, children, ...props }, ref) => (
+>(({ className, children, ...props }, ref) => {
+  const returnFocus = useReturnFocus()
+  return (
   <DialogPrimitive.Portal>
     <SheetOverlay />
     <DialogPrimitive.Content
       ref={ref}
+      {...returnFocus}
       className={cn(
-        'fixed inset-y-0 right-0 z-50 flex w-full flex-col bg-card shadow-2xl sm:max-w-md',
-        'data-[state=open]:animate-slide-in-right data-[state=closed]:animate-slide-out-right',
-        'border-l border-border',
+        'fixed inset-y-0 right-0 z-50 flex w-full flex-col bg-background shadow-pop sm:max-w-lg sm:rounded-l-2xl sm:border-l',
+        'data-[state=open]:animate-slide-in-right data-[state=closed]:animate-slide-out-right focus:outline-none',
         className
       )}
       {...props}
     >
       {children}
-      <DialogPrimitive.Close className="absolute right-4 top-4 rounded-sm opacity-70 hover:opacity-100">
-        <X className="h-4 w-4" />
+      {/* 40px target (the icon alone was 16px, hard to hit on a phone) and a
+          name for screen readers, which otherwise announced just "button". */}
+      <DialogPrimitive.Close
+        aria-label="Close"
+        className="absolute right-2 top-[calc(0.375rem+env(safe-area-inset-top))] flex h-11 w-11 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        <X className="h-5 w-5" />
       </DialogPrimitive.Close>
     </DialogPrimitive.Content>
   </DialogPrimitive.Portal>
-))
+  )
+})
 SheetContent.displayName = DialogPrimitive.Content.displayName
 
 const SheetHeader = ({ className, ...props }: React.HTMLAttributes<HTMLDivElement>) => (

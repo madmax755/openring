@@ -230,11 +230,16 @@ These are worth knowing if you deviate from the default compose setup:
 | `RING_MQTT_STATE` | alongside the config | ring-mqtt's state file, where the Ring refresh token is written |
 | `STATIC_DIR` | `static` | Built frontend. Skipped when absent, so the backend can run without it in development |
 | `TZ` | `UTC` | Timezone for clip filenames and logs. Set it to match the UI, e.g. `TZ=Europe/Berlin` |
-| `WEBRTC_CANDIDATE_HOST` | the host the browser used | Address browsers use to reach port 8555 for WebRTC. Only needed behind a reverse proxy on another machine |
+| `WEBRTC_CANDIDATE_HOST` | the host the browser used | Address(es) browsers use to reach port 8555 for WebRTC, comma-separated (e.g. a Tailscale IP and a LAN IP). Needed behind a reverse proxy on another machine, or when the dashboard is opened by a name the container cannot resolve (Tailscale MagicDNS) — Setup → preflight flags this |
 | `WEBRTC_PORT` | `8555` | Published WebRTC port, if you map 8555 to something else on the host |
 | `MQTT_HOST` / `MQTT_PORT` | `mosquitto` / `1883` | Broker for the webapp and recorder — see [Using an Existing MQTT Broker](#using-an-existing-mqtt-broker) |
 | `VIDEO_PATH` | `/videos` | Recordings folder inside the webapp and recorder containers |
 | `STREAM_WAKE_TIMEOUT` | `60` | Seconds to wait for a camera to start streaming — for the live view, the MJPEG fallback and recordings. Battery doorbells can need over 20 s |
+| `STREAM_LINGER_SECONDS` | `20` | Keep a camera's stream running this long after the last viewer leaves, so reopening, expanding or reloading is instant. `0` stops it at once (saves battery) |
+| `MJPEG_FPS` / `MJPEG_HEIGHT` / `MJPEG_QUALITY` | `5` / `480` / `8` | MJPEG fallback transcode settings. Kept low because every MJPEG viewer is a software transcode; `MJPEG_HEIGHT=0` keeps the source size |
+| `MJPEG_MAX_PER_STREAM` / `MJPEG_MAX_TOTAL` | `2` / `4` | Concurrent MJPEG transcodes allowed; further viewers get a 503 and retry. `0` lifts a cap |
+| `SESSIONS_FILE` | alongside settings | Persisted logins (token hashes only, mode 0600) |
+| `GO2RTC_URL` / `GO2RTC_CONFIG` (recorder) | `http://go2rtc:1984` / `/config/go2rtc.yaml` | The recorder saves clips through go2rtc, which starts far faster than spawning ffmpeg; it falls back to ffmpeg when go2rtc is absent |
 | `EVENTS_FILE` | alongside settings | Persisted event feed |
 | `SNAPSHOT_DIR` | alongside settings | Persisted camera thumbnails |
 

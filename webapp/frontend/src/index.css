@@ -2,39 +2,144 @@
 @tailwind components;
 @tailwind utilities;
 
+/*
+ * Two palettes, one set of names. Dark is the default; light follows the
+ * system unless the user picked one (html[data-theme], set before first paint
+ * by index.html — see src/lib/theme.ts).
+ *
+ * Neutrals are a warm graphite rather than the usual navy, and the single
+ * accent is a coral: distinct from Ring's blue, and from the red "live" dot.
+ * Every text colour here is at least WCAG AA (4.5:1) on the surfaces it is
+ * used on; the event colours are only ever text or icons on their own 12% tint.
+ */
 @layer base {
   :root {
-    --background: 222 47% 4%;
-    --foreground: 210 40% 98%;
-    --card: 222 40% 6%;
-    --card-foreground: 210 40% 98%;
-    --border: 217 33% 13%;
-    --input: 217 33% 13%;
-    --primary: 238 84% 67%;
-    --primary-foreground: 0 0% 100%;
-    --secondary: 217 33% 13%;
-    --secondary-foreground: 210 40% 98%;
-    --muted: 217 33% 13%;
-    --muted-foreground: 215 20% 45%;
-    --accent: 217 33% 16%;
-    --accent-foreground: 210 40% 98%;
-    --destructive: 0 84% 60%;
+    color-scheme: dark;
+    --background: 228 10% 6%;
+    --foreground: 40 20% 96%;
+    --card: 228 9% 9%;
+    --card-foreground: 40 20% 96%;
+    --elevated: 228 9% 12%;
+    --border: 228 8% 16%;
+    --input: 228 8% 22%;
+    --primary: 18 90% 62%;
+    --primary-foreground: 18 60% 8%;
+    --secondary: 228 8% 15%;
+    --secondary-foreground: 40 20% 96%;
+    --muted: 228 8% 14%;
+    --muted-foreground: 228 7% 64%;
+    --accent: 228 8% 16%;
+    --accent-foreground: 40 20% 96%;
+    --destructive: 0 80% 64%;
     --destructive-foreground: 0 0% 100%;
-    --ring: 238 84% 67%;
-    --radius: 0.625rem;
+    --success: 152 58% 52%;
+    --warning: 40 92% 60%;
+    --motion: 205 85% 66%;
+    --person: 268 85% 77%;
+    --ring: 18 90% 62%;
+    --radius: 0.75rem;
+    --shadow-card: 0 1px 0 0 hsl(0 0% 100% / 0.04) inset, 0 12px 32px -16px rgb(0 0 0 / 0.7);
+    --shadow-pop: 0 1px 0 0 hsl(0 0% 100% / 0.05) inset, 0 24px 48px -12px rgb(0 0 0 / 0.75);
+  }
+
+  /* Light, chosen explicitly … */
+  :root[data-theme='light'] {
+    color-scheme: light;
+    --background: 40 20% 97%;
+    --foreground: 228 16% 10%;
+    --card: 0 0% 100%;
+    --card-foreground: 228 16% 10%;
+    --elevated: 0 0% 100%;
+    --border: 36 12% 87%;
+    --input: 36 10% 80%;
+    --primary: 16 80% 40%;
+    --primary-foreground: 0 0% 100%;
+    --secondary: 36 14% 92%;
+    --secondary-foreground: 228 16% 10%;
+    --muted: 36 14% 93%;
+    --muted-foreground: 228 8% 36%;
+    --accent: 36 14% 92%;
+    --accent-foreground: 228 16% 10%;
+    --destructive: 0 72% 45%;
+    --destructive-foreground: 0 0% 100%;
+    --success: 152 70% 27%;
+    --warning: 30 92% 34%;
+    --motion: 205 85% 34%;
+    --person: 268 55% 48%;
+    --ring: 16 80% 40%;
+    --shadow-card: 0 1px 2px 0 rgb(30 25 15 / 0.05), 0 10px 28px -14px rgb(30 25 15 / 0.18);
+    --shadow-pop: 0 2px 4px 0 rgb(30 25 15 / 0.06), 0 24px 48px -12px rgb(30 25 15 / 0.25);
+  }
+
+  /* … or by the system, unless dark was chosen. Same values as above. */
+  @media (prefers-color-scheme: light) {
+    :root:not([data-theme='dark']) {
+      color-scheme: light;
+      --background: 40 20% 97%;
+      --foreground: 228 16% 10%;
+      --card: 0 0% 100%;
+      --card-foreground: 228 16% 10%;
+      --elevated: 0 0% 100%;
+      --border: 36 12% 87%;
+      --input: 36 10% 80%;
+      --primary: 16 80% 40%;
+      --primary-foreground: 0 0% 100%;
+      --secondary: 36 14% 92%;
+      --secondary-foreground: 228 16% 10%;
+      --muted: 36 14% 93%;
+      --muted-foreground: 228 8% 36%;
+      --accent: 36 14% 92%;
+      --accent-foreground: 228 16% 10%;
+      --destructive: 0 72% 45%;
+      --destructive-foreground: 0 0% 100%;
+      --success: 152 70% 27%;
+      --warning: 30 92% 34%;
+      --motion: 205 85% 34%;
+      --person: 268 55% 48%;
+      --ring: 16 80% 40%;
+      --shadow-card: 0 1px 2px 0 rgb(30 25 15 / 0.05), 0 10px 28px -14px rgb(30 25 15 / 0.18);
+      --shadow-pop: 0 2px 4px 0 rgb(30 25 15 / 0.06), 0 24px 48px -12px rgb(30 25 15 / 0.25);
+    }
   }
 }
 
 @layer base {
   * { border-color: hsl(var(--border)); }
+  html {
+    -webkit-text-size-adjust: 100%;
+    -webkit-tap-highlight-color: transparent;
+  }
   body {
     background-color: hsl(var(--background));
     color: hsl(var(--foreground));
+    /* No web font: the system UI face is already on the device, costs no
+       request and renders at once — which matters more on a Pi than a brand
+       typeface would. */
+    font-family: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
     font-feature-settings: "rlig" 1, "calt" 1;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
   }
-  ::-webkit-scrollbar { width: 6px; height: 6px; }
+  ::selection { background: hsl(var(--primary) / 0.3); }
+  ::-webkit-scrollbar { width: 8px; height: 8px; }
   ::-webkit-scrollbar-track { background: transparent; }
-  ::-webkit-scrollbar-thumb { background: hsl(var(--border)); border-radius: 3px; }
+  ::-webkit-scrollbar-thumb { background: hsl(var(--border)); border-radius: 4px; border: 2px solid transparent; background-clip: padding-box; }
+}
+
+/* Motion is decoration here; nothing depends on it. Spinners keep turning —
+   a frozen spinner reads as a hang. */
+@media (prefers-reduced-motion: reduce) {
+  *, ::before, ::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+  .animate-spin {
+    animation-duration: 1s !important;
+    animation-iteration-count: infinite !important;
+  }
 }
 
 video-rtc {

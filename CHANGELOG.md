@@ -7,6 +7,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Upgrading
+
+Pull the updated `docker-compose.yml`: the recorder now mounts `./config` read-only and gets `GO2RTC_URL`/`GO2RTC_CONFIG`, so it can record through go2rtc. Without them it still works, using ffmpeg as before. Logins now persist in `data/webapp/sessions.json`; everyone is signed out once more by this update, and never again by later ones.
+
+If you open the dashboard by a name the webapp container cannot resolve (for example a Tailscale MagicDNS name such as `http://pi:8080`), set `WEBRTC_CANDIDATE_HOST` to the host's IP — or several, comma-separated. Without it, WebRTC never connects and the player falls back to the much heavier MSE/MJPEG paths. The setup preflight now reports this.
+
+### Added
+- **Redesigned dashboard** — camera-first layout with a large live/snapshot hero, battery and Wi-Fi chips and last-activity time; light and dark themes (following the system, with a toggle); a connection-health indicator with an on-demand service check; reorganised settings with a sticky save bar and a test-notification button.
+- **One activity timeline** — doorbell, motion and person events are listed together with the clip each one triggered, playable in place, grouped by day, filterable, with today's counts at a glance. `/api/recordings` gains `started`, the clip's start time.
+- **Real stream progress** — the player shows *Contacting Ring…*, *Camera waking up…* and *Connecting video…* over the last snapshot, driven by ring-mqtt's stream status (new `stream_status` / `stream_statuses` WebSocket messages). The play button says *Live now* when a stream is already running, and the doorbell toast opens the live view.
+- **Streams linger** — a camera's stream stays up for `STREAM_LINGER_SECONDS` (20 s) after the last viewer, and all viewers of a camera share one wake-up, so reopening, expanding or reloading no longer costs another full wake.
+- **Snapshots refresh live** — new snapshots are pushed over the WebSocket and served with ETags.
+
+### Fixed
+- **Doorbell clips missed the visitor** — the recorder started ffmpeg first and only then woke the camera; on a Raspberry Pi Zero ffmpeg alone took up to 10 s to start, so a clip began 14 s after the press. The recorder now wakes the camera the moment the event arrives and records through the already-running go2rtc, falling back to ffmpeg. Clips are written under a temporary name and renamed when complete, and are rewritten in the background for smooth seeking.
+- **Reconnecting too soon failed** — ring-mqtt answers 404 while a previous stream is still shutting down; the wake-up now retries within `STREAM_WAKE_TIMEOUT`.
+- **The dashboard waited on go2rtc** — `/api/cameras` answers from `go2rtc.yaml` immediately; blocking disk, bcrypt and Docker work no longer stalls the server.
+- **Hidden cameras were still recorded**, the retention sweep first ran an hour after start, a full disk stopped recording instead of dropping the oldest clips, the recorder crashed if the broker was not up yet, and ffmpeg errors logged the RTSP password.
+- **A forgotten tab kept a battery doorbell streaming** — streams stop after 30 s in a hidden tab (not in Picture-in-Picture), and battery cameras ask *Still watching?* after 5 minutes.
+- **Notifications named the device ID** instead of the camera's name.
+- **Every update signed everyone out** — sessions are persisted (hashed, 0600), and discarded if the password is changed by hand.
+
+### Changed
+- **Lighter on small hosts** — gzip for the UI and API; the MJPEG fallback transcodes at 5 fps and 480p by default (`MJPEG_*`) with a cap on concurrent transcodes; the frontend loads its admin and panel code lazily and preloads the player script; container health checks run every 30 s instead of 10.
+
 ## [1.4.2] - 2026-11-16
 
 ### Upgrading

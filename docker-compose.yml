@@ -13,7 +13,9 @@ services:
       - ./data/mosquitto:/mosquitto/data
     healthcheck:
       test: ["CMD-SHELL", "mosquitto_sub -h 127.0.0.1 -p 1883 -t '$$SYS/#' -C 1 -i healthcheck --quiet 2>/dev/null"]
-      interval: 10s
+      # Every check is a process spawned inside the container; at 10 s these
+      # kept a Raspberry Pi Zero measurably busy. 30 s still gates start-up.
+      interval: 30s
       timeout: 5s
       retries: 5
       start_period: 5s
@@ -64,7 +66,9 @@ services:
         condition: service_started
     healthcheck:
       test: ["CMD-SHELL", "nc -z 127.0.0.1 1984"]
-      interval: 10s
+      # Every check is a process spawned inside the container; at 10 s these
+      # kept a Raspberry Pi Zero measurably busy. 30 s still gates start-up.
+      interval: 30s
       timeout: 5s
       retries: 5
       start_period: 15s
@@ -127,6 +131,8 @@ services:
       - ./data/videos:/videos
       - ./data/webapp:/app/data:ro
       - ./data/ring-mqtt:/ring-mqtt-data:ro
+      # go2rtc.yaml maps each camera to its go2rtc stream name.
+      - ./config:/config:ro
     environment:
       - MQTT_HOST=mosquitto
       - MQTT_PORT=1883
@@ -135,6 +141,11 @@ services:
       - RING_MQTT_CONFIG=/ring-mqtt-data/config.json
       - VIDEO_PATH=/videos
       - SETTINGS_FILE=/app/data/settings.json
+      # Clips are recorded through the already-running go2rtc when it is there:
+      # spawning ffmpeg on a small Pi took up to 10 s, long enough to miss the
+      # visitor entirely. Without go2rtc the recorder falls back to ffmpeg.
+      - GO2RTC_URL=http://go2rtc:1984
+      - GO2RTC_CONFIG=/config/go2rtc.yaml
       # Clip filenames use local time. Without this a container clock is UTC.
       - TZ=${TZ:-UTC}
     depends_on:
