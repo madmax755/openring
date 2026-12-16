@@ -8,7 +8,7 @@
  * cached index.html, 401, network error) the normal request runs instead, with
  * the normal error handling.
  */
-type BootKey = 'status' | 'setup' | 'cameras'
+type BootKey = 'status' | 'setup' | 'cameras' | 'settings'
 
 declare global {
   interface Window {

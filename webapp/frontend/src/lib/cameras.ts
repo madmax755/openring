@@ -26,6 +26,7 @@ export function mergeCameras(previous: Camera[], next: Camera[]): Camera[] {
       && (old.device_id ?? null) === (cam.device_id ?? null)
       && Boolean(old.has_snapshot) === Boolean(cam.has_snapshot)
       && (old.snapshot_version ?? null) === (cam.snapshot_version ?? null)
+      && (old.live ?? null) === (cam.live ?? null)
     return same ? old : cam
   })
   const unchanged = merged.length === previous.length && merged.every((c, i) => c === previous[i])

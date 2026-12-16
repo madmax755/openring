@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState } from 'react'
-import { Loader2, Mic } from 'lucide-react'
+import { useCallback, useEffect, useState, type ReactNode } from 'react'
+import { Loader2, Video } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import RingAuthForm from '@/components/RingAuthForm'
@@ -8,67 +8,60 @@ import { api, ApiError, errorMessage } from '@/lib/api'
 import type { TalkStatus } from '@/types'
 
 /**
- * Settings → Two-way talk. Opt-in: talking uses go2rtc's own Ring connection,
- * which needs a second Ring sign-in (with 2FA) separate from ring-mqtt's.
+ * Settings → Live view & talk. The live view (and talking, on the same
+ * connection) uses go2rtc's own Ring connection, which needs a Ring sign-in of
+ * its own, separate from ring-mqtt's. Setup does it; this shows its state and
+ * signs in again when Ring stops accepting it.
+ *
+ * `children`: further rows for the same card (the auto-start switch, which is
+ * saved with the rest of the settings sheet).
  */
-export default function TalkSettings({ onChanged }: { onChanged?: () => void }) {
+export default function LiveSettings({ onChanged, children }: {
+  onChanged?: () => void
+  children?: ReactNode
+}) {
   const [status, setStatus] = useState<TalkStatus | null>(null)
   const [signingIn, setSigningIn] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  // A backend without two-way talk answers 404: no section, rather than a
-  // bare "Not found" under a "Checking…" that never finished.
-  const [unsupported, setUnsupported] = useState(false)
   const [loadFailed, setLoadFailed] = useState(false)
 
   const load = useCallback(() => {
     api.get<TalkStatus>('/api/talk/status')
       .then(s => { setStatus(s); setLoadFailed(false); setError('') })
       .catch(e => {
-        if (e instanceof ApiError && e.status === 404) { setUnsupported(true); return }
         setLoadFailed(true)
-        setError(`Could not load the talk status: ${errorMessage(e, 'unknown error')}`)
+        setError(e instanceof ApiError && e.status === 404
+          ? 'This server does not support the live view through go2rtc.'
+          : `Could not load the live view status: ${errorMessage(e, 'unknown error')}`)
       })
   }, [])
   useEffect(load, [load])
 
-  async function disable() {
-    if (!window.confirm('Turn off two-way talk? You can enable it again with another Ring sign-in.')) return
+  async function signOut() {
+    if (!window.confirm('Remove the live view’s Ring sign-in? The live view and talk stop working until you sign in again.')) return
     setBusy(true); setError('')
     try {
       await api.delete('/api/talk')
       load(); onChanged?.()
     } catch (e) {
-      setError(errorMessage(e, 'Could not turn talk off'))
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  async function setLiveSource(value: 'auto' | 'ring-mqtt') {
-    setBusy(true); setError('')
-    try {
-      await api.post('/api/talk/live-source', { value })
-      load(); onChanged?.()          // the camera list carries each live_source
-    } catch (e) {
-      setError(errorMessage(e, 'Could not change the live view source'))
+      setError(errorMessage(e, 'Could not remove the sign-in'))
     } finally {
       setBusy(false)
     }
   }
 
   const insecure = micAvailability()
-  if (unsupported) return null
   const needsSignIn = !status?.enabled || status.status === 'reauth'
 
   return (
-    <section aria-label="Two-way talk">
+    <section aria-label="Live view & talk">
       <div className="mb-2 flex items-center gap-2 px-1">
-        <Mic className="h-4 w-4 text-primary" aria-hidden />
-        <h3 className="text-[13px] font-semibold uppercase tracking-[0.06em] text-muted-foreground">Two-way talk</h3>
+        <Video className="h-4 w-4 text-primary" aria-hidden />
+        <h3 className="text-[13px] font-semibold uppercase tracking-[0.06em] text-muted-foreground">Live view &amp; talk</h3>
       </div>
       <p className="-mt-1 mb-2 px-1 text-[13px] text-muted-foreground">
-        Answer the door: speak through the doorbell from the large live view.
+        Watch, listen and speak through the doorbell, all on one Ring connection.
       </p>
       <div className="divide-y overflow-hidden rounded-2xl border bg-card shadow-card">
         <div className="flex items-center justify-between gap-3 px-4 py-3.5">
@@ -76,20 +69,20 @@ export default function TalkSettings({ onChanged }: { onChanged?: () => void }) 
             <p className="text-[15px]">
               {!status ? loadFailed ? 'Unavailable' : 'Checking…'
                 : status.status === 'reauth' ? 'Sign in again'
-                : status.enabled ? `On for ${status.cameras.length} camera${status.cameras.length === 1 ? '' : 's'}`
-                : 'Off'}
+                : status.enabled ? `Ready for ${status.cameras.length} camera${status.cameras.length === 1 ? '' : 's'}`
+                : 'Not set up'}
             </p>
             <p className="text-[13px] text-muted-foreground">
               {status?.status === 'reauth'
-                ? (status.error ?? 'Ring no longer accepts the talk sign-in.')
+                ? (status.error ?? 'Ring no longer accepts the live view’s sign-in.')
                 : status?.enabled
-                  ? status.cameras.map(c => c.name).join(', ') || 'No camera on this dashboard matched'
-                  : 'Uses a separate Ring sign-in for go2rtc'}
+                  ? status.cameras.map(c => c.name).join(', ') || 'No camera on this dashboard matched yet'
+                  : 'The live view needs its own Ring sign-in for go2rtc'}
             </p>
           </div>
           {status && (
-            <Badge variant={status.status === 'reauth' ? 'warning' : status.enabled ? 'success' : 'muted'}>
-              {status.status === 'reauth' ? 'Action needed' : status.enabled ? 'Active' : 'Off'}
+            <Badge variant={status.status === 'reauth' ? 'warning' : status.enabled ? 'success' : 'warning'}>
+              {status.status === 'reauth' || !status.enabled ? 'Action needed' : 'Active'}
             </Badge>
           )}
         </div>
@@ -100,28 +93,7 @@ export default function TalkSettings({ onChanged }: { onChanged?: () => void }) 
           </p>
         )}
 
-        {status?.enabled && status.status === 'ok' && (
-          <div className="flex min-h-[56px] items-center justify-between gap-4 px-4 py-2.5">
-            <label htmlFor="live-source" className="min-w-0">
-              <span className="block text-[15px]">Live view source</span>
-              <span className="block text-[13px] text-muted-foreground">
-                {(status.live_source ?? 'auto') === 'auto'
-                  ? 'Video, sound and talk on one Ring connection; ring-mqtt if that fails'
-                  : 'Live view from ring-mqtt; talk opens its own connection'}
-              </span>
-            </label>
-            <select
-              id="live-source"
-              value={status.live_source ?? 'auto'}
-              disabled={busy}
-              onChange={e => setLiveSource(e.target.value as 'auto' | 'ring-mqtt')}
-              className="h-11 shrink-0 rounded-xl border border-input bg-card px-3 text-base text-foreground sm:text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-            >
-              <option value="auto">Automatic</option>
-              <option value="ring-mqtt">ring-mqtt only</option>
-            </select>
-          </div>
-        )}
+        {children}
 
         {insecure && (
           <p className="px-4 py-3 text-[13px] text-warning">{PROBLEM_TEXT[insecure]}</p>
@@ -144,13 +116,13 @@ export default function TalkSettings({ onChanged }: { onChanged?: () => void }) 
             <div className="flex gap-2">
               {needsSignIn && !loadFailed && (
                 <Button variant="soft" className="h-11 flex-1 rounded-xl" onClick={() => setSigningIn(true)}>
-                  {status?.status === 'reauth' ? 'Sign in again' : 'Enable talk'}
+                  {status?.status === 'reauth' ? 'Sign in again' : 'Set up live view'}
                 </Button>
               )}
               {status?.enabled && (
-                <Button variant="outline" className="h-11 flex-1 rounded-xl" onClick={disable} disabled={busy}>
+                <Button variant="outline" className="h-11 flex-1 rounded-xl" onClick={signOut} disabled={busy}>
                   {busy && <Loader2 className="h-4 w-4 animate-spin" />}
-                  Turn off
+                  Remove sign-in
                 </Button>
               )}
             </div>

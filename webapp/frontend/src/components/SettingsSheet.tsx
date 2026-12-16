@@ -9,7 +9,7 @@ import { Badge } from '@/components/ui/badge'
 import CameraEditor from '@/components/CameraEditor'
 import NotificationSettings, { IosInstallGuide } from '@/components/NotificationSettings'
 import { Field, NumberField, Row, Section, ToggleRow } from '@/components/SettingsParts'
-import TalkSettings from '@/components/TalkSettings'
+import LiveSettings from '@/components/LiveSettings'
 import { ThemeSegmented } from '@/components/ThemeToggle'
 import { api, errorMessage } from '@/lib/api'
 import { isIos, isStandalone, promptInstall, usePwa } from '@/lib/pwa'
@@ -21,6 +21,8 @@ interface Props {
   open: boolean
   onOpenChange: (open: boolean) => void
   onCamerasChanged?: () => void
+  /** After a save: what was saved (the dashboard follows live_autostart). */
+  onSaved?: (saved: Partial<Settings>) => void
   /** For the per-camera mute switches. */
   cameras?: Camera[]
 }
@@ -30,6 +32,7 @@ interface Props {
 const OPTIONAL_KEYS = [
   'notify_on_person', 'notify_motion_cooldown', 'quiet_hours_enabled', 'quiet_hours_start',
   'quiet_hours_end', 'quiet_hours_allow_ding', 'quiet_hours_tz', 'notify_muted_cameras', 'dashboard_url',
+  'live_autostart',
 ] as const
 
 type Toggle = 'record_motion' | 'record_ding' | 'notify_on_motion' | 'notify_on_ding'
@@ -55,7 +58,7 @@ function payload(settings: Settings, haUrl: string, haToken: string) {
   }
 }
 
-export default function SettingsSheet({ open, onOpenChange, onCamerasChanged, cameras = [] }: Props) {
+export default function SettingsSheet({ open, onOpenChange, onCamerasChanged, onSaved, cameras = [] }: Props) {
   const [settings, setSettings] = useState<Settings | null>(null)
   const [baseline, setBaseline] = useState('')
   const [haUrl, setHaUrl] = useState('')
@@ -104,6 +107,7 @@ export default function SettingsSheet({ open, onOpenChange, onCamerasChanged, ca
     try {
       const body = payload(settings, haUrl, haToken)
       await api.post('/api/settings', body)
+      onSaved?.(body as Partial<Settings>)
       setHaToken('')
       setSettings(s => (s && haToken ? { ...s, ha_token_set: true } : s))
       setBaseline(JSON.stringify({ ...body, ha_token: undefined }))
@@ -175,6 +179,15 @@ export default function SettingsSheet({ open, onOpenChange, onCamerasChanged, ca
               description="Rename a camera or hide it from the dashboard. Applies immediately.">
               <div className="p-3">{open && <CameraEditor confirmInline onSaved={onCamerasChanged} />}</div>
             </Section>
+
+            <LiveSettings onChanged={onCamerasChanged}>
+              {settings?.live_autostart !== undefined && (
+                <ToggleRow title="Start live view automatically"
+                  description="When the dashboard opens, or comes back into view, the first camera (or the one a link names) starts by itself"
+                  checked={settings.live_autostart}
+                  onChange={v => setSettings(s => (s ? { ...s, live_autostart: v } : s))} />
+              )}
+            </LiveSettings>
 
             {loading && (
               <div className="flex items-center justify-center gap-2 py-6 text-sm text-muted-foreground" role="status">
@@ -261,8 +274,6 @@ export default function SettingsSheet({ open, onOpenChange, onCamerasChanged, ca
                 </Section>
               </>
             )}
-
-            <TalkSettings onChanged={onCamerasChanged} />
 
             <Section icon={RotateCcw} title="Ring account">
               <div className="flex items-center justify-between gap-3 px-4 py-3.5">
