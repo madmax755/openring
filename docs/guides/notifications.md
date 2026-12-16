@@ -23,6 +23,8 @@ Keys live in `data/webapp/vapid.json` (auto-generated). **Back them up** or ever
 | Low battery | Below threshold (default 20%) |
 | Connection lost | Device offline |
 
+A tap on an alert opens that camera **live**, with **Talk** ready if two-way talk is on. **See event** opens the clip in the timeline instead.
+
 Also: **quiet hours**, **muted cameras**, and **snooze** — [Phone setup → Snooze](/guide/phone#snooze) and [Settings](/configuration/settings#notifications).
 
 ## ntfy

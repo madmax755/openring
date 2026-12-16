@@ -41,7 +41,7 @@ On plain HTTP, the Notifications screen shows an **Open the secure address** but
 ## Two-way talk (microphone)
 
 1. Turn on **Settings → Two-way talk**. It asks for one more Ring sign-in, because talk uses go2rtc’s own Ring connection.  
-2. Open a camera’s large live view and use the talk button: **Hold to talk** on a touch screen (let go to listen), **Click to talk** with a mouse.  
+2. Open a camera’s live view (the card or the large view) and use the talk button: **Hold to talk** on a touch screen (let go to listen), **Click to talk** with a mouse.  
 3. Allow **microphone** access when the browser asks.  
 4. Limits: the mic is released after 1 minute of speaking, and a session ends after 4 minutes. Press again to carry on.
 
