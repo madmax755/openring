@@ -45,9 +45,12 @@ export default function TalkSettings({ onChanged }: { onChanged?: () => void }) 
       <div className="mb-2 flex items-center gap-2 px-1">
         <Mic className="h-4 w-4 text-primary" aria-hidden />
         <h3 className="text-[13px] font-semibold uppercase tracking-[0.06em] text-muted-foreground">Two-way talk</h3>
+        <Badge variant="outline" className="px-2 py-0 text-[10px] uppercase tracking-wide">Beta</Badge>
       </div>
       <p className="-mt-1 mb-2 px-1 text-[13px] text-muted-foreground">
         Answer the door: speak through the doorbell from the large live view.
+        Talk is new and has only been tried on a few devices. If it does not work
+        with yours, please open an issue with the camera model.
       </p>
       <div className="divide-y overflow-hidden rounded-2xl border bg-card shadow-card">
         <div className="flex items-center justify-between gap-3 px-4 py-3.5">

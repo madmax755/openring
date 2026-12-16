@@ -7,7 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.0.0] - 2026-12-16
+
+First release as **openring**, a fork of [Ring Off](https://github.com/m4rcelnoel/ring-off) by Marcel Gruber.
+
 ### Upgrading
+
+**Coming from Ring Off:** the images now come from `ghcr.io/madmax755/ring-off-webapp` and `ghcr.io/madmax755/ring-off-recorder`. Point your clone at this repository (`git remote set-url origin https://github.com/madmax755/ring-off.git`), then `git pull && docker compose pull && docker compose up -d`. Your `data/` and `config/` carry over unchanged. If you pinned images in `docker-compose.override.yml`, update those names too.
+
+ring-mqtt, go2rtc and Mosquitto are now pinned (`5.9.3`, `1.10.0`, `2.0.23`) instead of following `latest`. If you had moved to a newer go2rtc by hand, pin it in `docker-compose.override.yml`.
 
 Pull the updated `docker-compose.yml`: the recorder now mounts `./config` read-only and gets `GO2RTC_URL`/`GO2RTC_CONFIG`, so it can record through go2rtc. Without them it still works, using ffmpeg as before. Logins now persist in `data/webapp/sessions.json`; everyone is signed out once more by this update, and never again by later ones.
 
@@ -37,7 +45,15 @@ The installable app, push notifications and two-way talk need the dashboard on *
 - **Notifications named the device ID** instead of the camera's name.
 - **Every update signed everyone out** — sessions are persisted (hashed, 0600), and discarded if the password is changed by hand.
 
+### Security
+- **The setup wizard asks for a dashboard password** (at least 8 characters, entered twice). Continuing without one takes an explicit confirmation. The API refuses new passwords shorter than 8 characters; existing ones keep working.
+- **The session cookie is marked `Secure`** when the dashboard is reached over HTTPS, directly or through a reverse proxy that sets `X-Forwarded-Proto`.
+
 ### Changed
+- **Renamed to openring**, with its own images, documentation and issue tracker.
+- **Pinned third-party images**, updated through Dependabot, so a new upstream release cannot break a working install on the next pull.
+- **Two-way talk is marked beta** in Settings until it has been confirmed on more devices.
+- **CI also lints, unit-tests and builds the frontend**; contributor guide, security policy and issue templates added.
 - **Lighter on small hosts** — gzip for the UI and API; the MJPEG fallback transcodes at 5 fps and 480p by default (`MJPEG_*`) with a cap on concurrent transcodes; the frontend loads its admin and panel code lazily and preloads the player script; container health checks run every 30 s instead of 10.
 
 ## [1.4.2] - 2026-11-16

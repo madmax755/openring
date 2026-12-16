@@ -1,0 +1,46 @@
+name: Device report
+description: Tell us how openring works with your Ring camera or doorbell.
+labels: [device-report]
+body:
+  - type: markdown
+    attributes:
+      value: Device reports grow the tested-hardware list in the README. Partial results are useful too.
+  - type: input
+    id: model
+    attributes:
+      label: Ring model
+      placeholder: "Video Doorbell (2nd Gen)"
+    validations:
+      required: true
+  - type: dropdown
+    id: power
+    attributes:
+      label: Power
+      options: [Wired, Battery, Solar, Plug-in]
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: openring version
+      placeholder: "2.0.0"
+    validations:
+      required: true
+  - type: checkboxes
+    id: works
+    attributes:
+      label: What works
+      options:
+        - label: Live view
+        - label: Snapshots on the dashboard
+        - label: Motion events
+        - label: Doorbell (ding) events
+        - label: Person detection
+        - label: Recording clips
+        - label: Two-way talk
+        - label: Battery / Wi-Fi status
+  - type: textarea
+    id: notes
+    attributes:
+      label: Notes
+      description: How long the camera takes to wake, anything that fails, workarounds.

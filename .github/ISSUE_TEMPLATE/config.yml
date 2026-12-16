@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Question or idea
+    url: https://github.com/madmax755/ring-off/discussions
+    about: Setup questions, feature ideas and show-and-tell go in Discussions.
+  - name: Security vulnerability
+    url: https://github.com/madmax755/ring-off/security/advisories/new
+    about: Please report security problems privately, not as an issue.
+  - name: Documentation
+    url: https://github.com/madmax755/ring-off/tree/main/docs
+    about: Installation, exposing openring safely, troubleshooting and FAQ.

@@ -1,0 +1,71 @@
+name: Bug report
+description: Something in openring does not work as it should.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. Please check [Troubleshooting](https://github.com/madmax755/ring-off/blob/main/docs/troubleshooting.md) first.
+        **Remove tokens, passwords and RTSP credentials from anything you paste.**
+  - type: input
+    id: version
+    attributes:
+      label: openring version
+      description: Settings → About, or `docker compose images`.
+      placeholder: "2.0.0"
+    validations:
+      required: true
+  - type: input
+    id: device
+    attributes:
+      label: Ring device(s) involved
+      placeholder: "Video Doorbell 3, Stick Up Cam Battery…"
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Setup wizard / Ring sign-in
+        - Live view
+        - Two-way talk
+        - Recording / timeline
+        - Notifications (Web Push, ntfy, Gotify)
+        - Installable app (PWA)
+        - Home Assistant
+        - Other
+    validations:
+      required: true
+  - type: dropdown
+    id: host
+    attributes:
+      label: Host
+      options:
+        - Raspberry Pi (arm64)
+        - x86-64 Linux / mini PC
+        - NAS (Synology, Unraid, TrueNAS…)
+        - Proxmox LXC / VM
+        - Other
+  - type: input
+    id: access
+    attributes:
+      label: How you open the dashboard
+      description: Browser and device, and plain LAN, Tailscale, or a reverse proxy (which one).
+      placeholder: "Safari on iPhone, PWA, Tailscale Serve"
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what you expected
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: "`docker compose logs --tail 200 webapp recorder go2rtc ring-mqtt` — tokens removed."
+      render: text
