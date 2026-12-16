@@ -512,15 +512,11 @@ def test_whether_to_wake_follows_the_events_kind(app):
     assert app.stream_will_be_up("abc", "ding") is True
 
 
-def test_a_lingering_viewer_hold_counts_as_awake(app, monkeypatch):
+def test_a_live_view_does_not_count_as_awake(app):
+    """The live view runs on go2rtc's own Ring session, not ring-mqtt's
+    stream: a frame of the latter would wake the camera a second time."""
     settings(app, record_ding=False)
-
-    class Alive:
-        def _alive(self):
-            return True
-
-    monkeypatch.setitem(app._holds, "abc", Alive())
-    assert app.stream_will_be_up("abc", "ding") is True
+    assert app.stream_will_be_up("abc", "ding") is False
 
 
 def test_without_a_wake_a_fresh_snapshot_is_used(app, fast, updates, monkeypatch, mqtt_handler):

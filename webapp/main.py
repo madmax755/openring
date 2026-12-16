@@ -3,7 +3,7 @@ openring — Web App Backend
 FastAPI server providing:
 - Ring OAuth authentication (with 2FA)
 - Real-time event WebSocket
-- go2rtc HTTP + WebSocket proxy (camera streams)
+- Live view and two-way talk through go2rtc's Ring source (talk.py)
 - Home Assistant REST API proxy
 - Settings persistence
 - Snapshot preview (MQTT binary JPEG)
@@ -34,13 +34,12 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Literal
-from urllib.parse import quote, unquote, urlsplit
+from urllib.parse import quote, urlsplit
 from zoneinfo import ZoneInfo
 
 import bcrypt
 import yaml
 import httpx
-import websockets as ws_lib
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -73,7 +72,7 @@ RTSP_PORT         = os.getenv("RTSP_PORT",              "8554")
 RING_MQTT_UI_PORT = os.getenv("RING_MQTT_UI_PORT",      "55123")
 # How go2rtc reaches ring-mqtt's RTSP server. go2rtc always runs in Docker, so
 # this stays a service name even when the backend itself runs on the host for
-# development and needs RTSP_HOST=localhost for its own ffmpeg pulls.
+# development and needs RTSP_HOST=localhost for its own checks.
 GO2RTC_RTSP_HOST  = os.getenv("GO2RTC_RTSP_HOST",       "ring-mqtt")
 # ring-mqtt's internal RTSP server runs without authentication unless
 # livestream_user/livestream_pass are set in its own config.json. These env vars
@@ -102,14 +101,6 @@ def _env_int(name: str, default: int, low: int, high: int) -> int:
         return default
 
 
-# The MJPEG fallback transcodes in software. The defaults are sized for a
-# Raspberry Pi Zero 2 W, where full-resolution 15 fps saturated all four cores.
-MJPEG_FPS         = _env_int("MJPEG_FPS",     5,   1, 30)
-MJPEG_HEIGHT      = _env_int("MJPEG_HEIGHT",  480, 0, 2160)   # 0 = source size
-MJPEG_QUALITY     = _env_int("MJPEG_QUALITY", 8,   2, 31)     # ffmpeg -q:v, lower is better
-# Concurrent ffmpeg transcodes, per stream and in total; 0 lifts the limit.
-MJPEG_MAX_PER_STREAM = _env_int("MJPEG_MAX_PER_STREAM", 2, 0, 64)
-MJPEG_MAX_TOTAL      = _env_int("MJPEG_MAX_TOTAL",      4, 0, 64)
 def _app_version() -> str:
     """One version for the UI, the image and the Ring User-Agent.
 
@@ -182,7 +173,20 @@ SETTINGS_DEFAULTS: dict = {
     "notify_muted_cameras":      [],    # device_ids that never alert
     "notify_snooze_until":       0,     # unix seconds; nothing alerts before then
     "dashboard_url":             "",    # public address, for links in ntfy/Gotify
+    "live_autostart":            True,  # the dashboard starts a live view by itself
 }
+
+# Keys earlier versions wrote that nothing reads any more; dropped at startup.
+STALE_SETTINGS_KEYS = ("live_view_source",)
+
+
+def drop_stale_settings() -> None:
+    try:
+        stored = json.loads(SETTINGS_FILE.read_text()) if SETTINGS_FILE.exists() else {}
+    except Exception:
+        return
+    if isinstance(stored, dict) and any(k in stored for k in STALE_SETTINGS_KEYS):
+        save_settings({k: v for k, v in load_settings().items() if k not in STALE_SETTINGS_KEYS})
 
 
 _settings_cache: dict | None = None
@@ -195,7 +199,7 @@ def load_settings() -> dict:
 
     This is read on every HTTP request by the auth middleware and on every MQTT
     message, so the naive re-read was a synchronous file read and JSON parse per
-    MJPEG frame request. The mtime check keeps an external edit of settings.json
+    request. The mtime check keeps an external edit of settings.json
     working.
     """
     global _settings_cache, _settings_mtime
@@ -424,7 +428,7 @@ def forget_device(device_id: str) -> None:
 
 def load_ring_config() -> dict:
     # ring-mqtt rewrites this file at startup; a read in that window used to
-    # raise out of every caller (and leaked an MJPEG slot, see stream_mjpeg).
+    # raise out of every caller.
     try:
         if RING_MQTT_CONFIG.exists():
             data = json.loads(RING_MQTT_CONFIG.read_text())
@@ -890,16 +894,14 @@ def _stream_name_for(device_id: str) -> str | None:
 def stream_will_be_up(device_id: str, kind: str) -> bool:
     """Whether someone other than the thumbnail is bringing the stream up.
 
-    Fetching a frame makes go2rtc open the stream, which wakes a battery
-    camera. That is free when the recorder (or a viewer) wakes it anyway,
-    and a needless drain on the battery otherwise.
+    Fetching a frame makes go2rtc open ring-mqtt's stream, which wakes a
+    battery camera. That is free when the recorder wakes it anyway, and a
+    needless drain on the battery otherwise. (The live view runs on its own
+    Ring session through go2rtc's Ring source and does not count.)
     """
     if _stream_statuses.get(device_id) in ("activating", "active"):
         return True
-    if load_settings().get("record_ding" if kind == "ding" else "record_motion", True):
-        return True
-    shared = _holds.get(device_id)
-    return shared is not None and shared._alive()
+    return bool(load_settings().get("record_ding" if kind == "ding" else "record_motion", True))
 
 
 async def _wait_stream_active(device_id: str, deadline: float) -> bool:
@@ -1685,8 +1687,8 @@ def go2rtc_all_streams() -> dict[str, str | None]:
     """Every stream name in go2rtc.yaml → its Ring device_id, or None for a
     hand-written stream pointing at other hardware.
 
-    Cached until the file changes: this is consulted for every camera list,
-    MJPEG request and video WebSocket, and parsing YAML with the pure-Python
+    Cached until the file changes: this is consulted for every camera list
+    and live view, and parsing YAML with the pure-Python
     loader is slow enough on a Pi to be felt on each of them.
     """
     global _go2rtc_cache
@@ -2046,11 +2048,10 @@ def setup_mqtt() -> mqtt.Client:
                     status = json.loads(payload).get("status")
                 except Exception:
                     return
-                device_id = parts[3]
-                if isinstance(status, str) and _stream_statuses.get(device_id) != status:
-                    _stream_statuses[device_id] = status
-                    schedule(broadcast({"type": "stream_status",
-                                        "device_id": device_id, "status": status}))
+                # Kept for the event thumbnails (capture_thumbnail), which
+                # take a frame only once the recorder's stream is up.
+                if isinstance(status, str):
+                    _stream_statuses[parts[3]] = status
                 return
 
             # motion / ding events  (ring/<loc>/camera/<id>/motion|ding/state ON)
@@ -2186,7 +2187,7 @@ def setup_mqtt() -> mqtt.Client:
 
 _UNPROTECTED_PATHS = {"/api/app/status", "/api/app/login", "/api/status",
                       "/api/setup/state"}
-_PROTECTED_PREFIXES = ("/api/", "/ws/", "/stream/", "/recordings/", "/proxy/")
+_PROTECTED_PREFIXES = ("/api/", "/ws/", "/recordings/")
 # Fetched without cookies — by a phone rendering a notification image — so the
 # handlers there check a signature instead of a session.
 _PUBLIC_PREFIXES = ("/public/",)
@@ -2209,7 +2210,7 @@ class AuthMiddleware:
 
     A plain ASGI callable rather than Starlette's BaseHTTPMiddleware: that one
     runs every request through an extra task and memory stream and re-wraps
-    each body chunk, which is measurable per MJPEG frame and mp4 chunk on a
+    each body chunk, which is measurable per mp4 chunk on a
     Pi, and it hides client disconnects from streaming responses.
     """
 
@@ -2236,11 +2237,10 @@ class AuthMiddleware:
         await self.app(scope, receive, send)
 
 
-# Already compressed (JPEG, mp4) or a live multipart stream that must not be
-# buffered: gzip there only burns CPU. Matched by path rather than content
+# Already compressed (JPEG, mp4) or a live socket: gzip there only burns CPU. Matched by path rather than content
 # type so it holds on Starlette versions whose GZipMiddleware compresses
 # every content type.
-_UNCOMPRESSED_PREFIXES = ("/stream/", "/recordings/files/", "/api/snapshot/", "/ws/",
+_UNCOMPRESSED_PREFIXES = ("/recordings/files/", "/api/snapshot/", "/ws/",
                           "/public/")
 _UNCOMPRESSED_SUFFIXES = ("/thumbnail",)
 
@@ -2271,6 +2271,7 @@ async def lifespan(app: FastAPI):
     ensure_go2rtc_config()
     sync_go2rtc_credentials()
     adopt_existing_install()
+    drop_stale_settings()
     load_events()
     load_snapshots()
     load_sessions()
@@ -2279,8 +2280,7 @@ async def lifespan(app: FastAPI):
     app.state.mqtt = setup_mqtt()
     yield
     app.state.mqtt.loop_stop()
-    # Lingering streams would otherwise stay up until the process dies.
-    close_all_holds()
+    # Lingering Ring live sessions would otherwise stay up until go2rtc restarts.
     await talk.shutdown()
     # Events and snapshots are written a moment after they arrive; make sure
     # the last ones reach the disk before the container stops.
@@ -2319,9 +2319,11 @@ def json_route(path: str):
 class RingLoginRequest(BaseModel):
     email: str
     password: str
-    # Who the token is for: ring-mqtt (the default, used by setup) or
-    # go2rtc's talk stream, which gets a sign-in of its own (webapp/talk.py).
-    target: Literal["ring-mqtt", "talk"] = "ring-mqtt"
+    # Who the token is for: ring-mqtt (the default); go2rtc's Ring source for
+    # the live view and talk, which gets a sign-in of its own (talk.py); or
+    # "both", which the setup wizard uses: ring-mqtt first, then go2rtc with
+    # the same email and password, so only a second 2FA code is asked for.
+    target: Literal["ring-mqtt", "talk", "both"] = "ring-mqtt"
 
 class RingVerifyRequest(BaseModel):
     session_id: str
@@ -2353,6 +2355,8 @@ class SettingsRequest(BaseModel):
     notify_muted_cameras: list[str] | None = None
     notify_snooze_until: int | None = None
     dashboard_url: str | None = None
+    # Live view. Optional like the rules above.
+    live_autostart: bool | None = None
 
 class SnoozeRequest(BaseModel):
     minutes: int
@@ -2714,9 +2718,9 @@ async def setup_preflight():
     # there is nothing to judge it by.
     add("webrtc", "WebRTC address", _webrtc_unresolved is None,
         f"Browsers open this dashboard as '{_webrtc_unresolved}', a name this "
-        f"container cannot resolve, so live video cannot connect over WebRTC and "
-        f"falls back to much heavier playback. Set WEBRTC_CANDIDATE_HOST to this "
-        f"machine's IP address (several may be given, comma-separated).",
+        f"container cannot resolve, so the live view may not connect. Set "
+        f"WEBRTC_CANDIDATE_HOST to this machine's IP address (several may be "
+        f"given, comma-separated).",
         required=False)
 
     return {
@@ -2837,14 +2841,23 @@ def _capture_token(hardware_id: str | None = None) -> tuple[Auth, dict]:
     return auth, captured
 
 
-async def _finish_ring_sign_in(target: str, token: str, hardware_id: str | None) -> dict:
+async def _finish_ring_sign_in(target: str, token: str, hardware_id: str | None,
+                               email: str, password: str) -> dict:
     """Hand a fresh refresh token to whoever the sign-in was for."""
     if target == "talk":
         return await talk.enable(token, hardware_id or talk.hardware_id())
     save_ring_token(token)
     # The Docker client is synchronous and a restart takes seconds.
     await asyncio.to_thread(restart_ring_mqtt)
-    return {"success": True}
+    if target != "both":
+        return {"success": True}
+    # ring-mqtt is signed in whatever happens next: a failure of the live
+    # view's sign-in is reported alongside, not as a failed setup step.
+    try:
+        live = await _start_ring_sign_in("talk", email, password)
+    except HTTPException as e:
+        live = {"success": False, "error": str(e.detail)}
+    return {"success": True, "live": live}
 
 
 def _refresh_token_from(auth: Auth, captured: dict) -> str:
@@ -2858,21 +2871,21 @@ def _refresh_token_from(auth: Auth, captured: dict) -> str:
     return token
 
 
-@app.post("/api/auth/ring")
-async def ring_login(req: RingLoginRequest):
-    hardware_id = talk.hardware_id() if req.target == "talk" else None
+async def _start_ring_sign_in(target: str, email: str, password: str) -> dict:
+    """Email and password to Ring; a pending session if Ring wants a 2FA code."""
+    hardware_id = talk.hardware_id() if target == "talk" else None
     auth, captured = _capture_token(hardware_id) if hardware_id else _capture_token()
     try:
-        await auth.async_fetch_token(req.email, req.password)
+        await auth.async_fetch_token(email, password)
         token = _refresh_token_from(auth, captured)
         await auth.async_close()
-        return await _finish_ring_sign_in(req.target, token, hardware_id)
+        return await _finish_ring_sign_in(target, token, hardware_id, email, password)
     except Requires2FAError:
         sid = str(uuid.uuid4())
         prune_pending_auth()
-        pending_auth[sid] = {"auth": auth, "captured": captured, "email": req.email,
-                             "password": req.password, "created": time.time(),
-                             "target": req.target, "hardware_id": hardware_id}
+        pending_auth[sid] = {"auth": auth, "captured": captured, "email": email,
+                             "password": password, "created": time.time(),
+                             "target": target, "hardware_id": hardware_id}
         return {"needs_2fa": True, "session_id": sid}
     except HTTPException:
         raise
@@ -2884,6 +2897,11 @@ async def ring_login(req: RingLoginRequest):
         except Exception:
             pass
         raise HTTPException(400, str(e))
+
+
+@app.post("/api/auth/ring")
+async def ring_login(req: RingLoginRequest):
+    return await _start_ring_sign_in(req.target, req.email, req.password)
 
 
 @app.post("/api/auth/ring/verify")
@@ -2898,15 +2916,16 @@ async def ring_verify(req: RingVerifyRequest):
         token = _refresh_token_from(auth, session.get("captured", {}))
         await auth.async_close()
         pending_auth.pop(req.session_id, None)
-        return await _finish_ring_sign_in(session.get("target", "ring-mqtt"), token,
-                                          session.get("hardware_id"))
     except HTTPException:
         raise
     except Exception as e:
-        # The session is deliberately kept: a mistyped code, or a failure while
-        # saving the token, should not force the user back through email and
-        # password. Abandoned sessions are cleaned up by their TTL.
+        # The session is deliberately kept: a mistyped code should not force
+        # the user back through email and password. Abandoned sessions are
+        # cleaned up by their TTL.
         raise HTTPException(400, str(e))
+    return await _finish_ring_sign_in(session.get("target", "ring-mqtt"), token,
+                                      session.get("hardware_id"),
+                                      session["email"], session["password"])
 
 # ── Cameras ───────────────────────────────────────────────────────────────────
 
@@ -2989,9 +3008,9 @@ async def get_cameras():
             "stream": name,
             "device_id": device_id,
             "has_snapshot": device_id in snapshots if device_id else False,
-            "talk": talk.available(device_id),
-            # "ring": live view and talk on one go2rtc Ring session (talk.py).
-            "live_source": talk.live_source(device_id),
+            # Whether the live view (and talk, on the same connection) can
+            # start, or what it needs first: see talk.live_state().
+            "live": talk.live_state(device_id),
         }
         # By name, which is the order go2rtc's own listing had. Ring streams
         # exist in go2rtc only while someone watches or talks and are not cameras.
@@ -3053,14 +3072,15 @@ async def get_settings():
         "notify_on_connection_lost": s.get("notify_on_connection_lost", True),
         "ha_entity_filter": s.get("ha_entity_filter", ""),
         "app_password_set": bool(s.get("app_password_hash")),
-        **{key: s.get(key, SETTINGS_DEFAULTS[key]) for key in NOTIFY_RULE_KEYS},
+        **{key: s.get(key, SETTINGS_DEFAULTS[key]) for key in OPTIONAL_SETTING_KEYS},
     }
 
 
-NOTIFY_RULE_KEYS = ("notify_on_person", "notify_motion_cooldown", "quiet_hours_enabled",
-                    "quiet_hours_start", "quiet_hours_end", "quiet_hours_allow_ding",
-                    "quiet_hours_tz",
-                    "notify_muted_cameras", "notify_snooze_until", "dashboard_url")
+# Settings a client may leave out of POST /api/settings to keep them unchanged.
+OPTIONAL_SETTING_KEYS = ("notify_on_person", "notify_motion_cooldown", "quiet_hours_enabled",
+                         "quiet_hours_start", "quiet_hours_end", "quiet_hours_allow_ding",
+                         "quiet_hours_tz", "notify_muted_cameras", "notify_snooze_until",
+                         "dashboard_url", "live_autostart")
 
 
 def _time_zone(value: str) -> str:
@@ -3117,6 +3137,7 @@ async def save_settings_route(req: SettingsRequest):
                                   else max(0, req.notify_snooze_until),
         "dashboard_url":          None if req.dashboard_url is None
                                   else _dashboard_url(req.dashboard_url),
+        "live_autostart":         req.live_autostart,
     }
     updated.update({key: value for key, value in rules.items() if value is not None})
     save_settings(updated)
@@ -3412,183 +3433,7 @@ async def delete_recording(device_id: str, filename: str):
     await asyncio.to_thread(remove)
     return {"success": True}
 
-# ── MJPEG streaming via ffmpeg ────────────────────────────────────────────────
-
-async def _get_device_id(stream_name: str) -> str | None:
-    # go2rtc.yaml first: producers is empty unless the stream is already being
-    # viewed, which is exactly when the MJPEG fallback is needed.
-    device_id = go2rtc_streams().get(stream_name)
-    if device_id:
-        return device_id
-    await _query_go2rtc_streams(timeout=3)
-    current = _go2rtc_runtime
-    return current[1].get(stream_name) if current else None
-
-
-def mjpeg_command(src: str) -> list[str]:
-    """ffmpeg arguments for the MJPEG fallback.
-
-    Decoding cannot be avoided, but everything after it can be made cheap:
-    frames are dropped to MJPEG_FPS *before* scaling and JPEG encoding, and
-    scaled down to MJPEG_HEIGHT (never up) with the fastest scaler. The
-    previous full-resolution 15 fps at quality 5 pinned a Pi Zero's CPU for a
-    single viewer and starved the rest of the stack.
-    """
-    filters = [f"fps={MJPEG_FPS}"]
-    if MJPEG_HEIGHT:
-        # -2 keeps the aspect ratio with an even width.
-        filters.append(f"scale=-2:'min({MJPEG_HEIGHT},ih)':flags=fast_bilinear")
-    return [
-        "ffmpeg",
-        "-loglevel", "error",
-        "-rtsp_transport", "tcp",
-        # Socket timeout, which also bounds the wait for DESCRIBE: a
-        # waking battery camera needs well over 20 s.
-        "-timeout", str(int(STREAM_WAKE_TIMEOUT * 1_000_000)),
-        "-i", src,
-        "-an",
-        "-vf", ",".join(filters),
-        "-f", "mpjpeg",
-        "-q:v", str(MJPEG_QUALITY),
-        "pipe:1",
-    ]
-
-
-_mjpeg_viewers: dict[str, int] = {}   # stream name → running transcodes
-
-
-def _mjpeg_acquire(stream_name: str) -> bool:
-    if MJPEG_MAX_TOTAL and sum(_mjpeg_viewers.values()) >= MJPEG_MAX_TOTAL:
-        return False
-    if MJPEG_MAX_PER_STREAM and _mjpeg_viewers.get(stream_name, 0) >= MJPEG_MAX_PER_STREAM:
-        return False
-    _mjpeg_viewers[stream_name] = _mjpeg_viewers.get(stream_name, 0) + 1
-    return True
-
-
-def _mjpeg_release(stream_name: str) -> None:
-    left = _mjpeg_viewers.get(stream_name, 0) - 1
-    if left > 0:
-        _mjpeg_viewers[stream_name] = left
-    else:
-        _mjpeg_viewers.pop(stream_name, None)
-
-
-class MjpegResponse(StreamingResponse):
-    """Gives its transcode slot back however the response ends.
-
-    Releasing in the generator's `finally` is not enough: a client that
-    disconnects before the first chunk is requested never starts the
-    generator, and the slot would stay taken until the next restart.
-    """
-
-    def __init__(self, *args, stream_name: str, **kwargs):
-        super().__init__(*args, **kwargs)
-        self.stream_name = stream_name
-
-    async def __call__(self, scope, receive, send) -> None:
-        try:
-            await super().__call__(scope, receive, send)
-        finally:
-            _mjpeg_release(self.stream_name)
-
-
-@app.get("/stream/{stream_name}")
-async def stream_mjpeg(stream_name: str):
-    device_id = await _get_device_id(stream_name)
-    if not device_id:
-        raise HTTPException(404, f"No RTSP source found for stream '{stream_name}'")
-
-    # Every viewer is its own software transcode. Past a handful the machine
-    # stops serving anyone, so further ones are turned away instead.
-    # Built before taking a slot: anything that raises between the acquire and
-    # the MjpegResponse that releases it would hold the slot until a restart.
-    command = mjpeg_command(rtsp_url(device_id))
-
-    if not _mjpeg_acquire(stream_name):
-        raise HTTPException(503, "Too many MJPEG viewers — try again shortly",
-                            headers={"Retry-After": "5"})
-
-    async def generate():
-        proc = await asyncio.create_subprocess_exec(
-            *command,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.DEVNULL,
-        )
-        try:
-            while True:
-                # Whole frames where possible: 4 KB reads meant a dozen or
-                # more wake-ups and ASGI messages per JPEG.
-                chunk = await proc.stdout.read(65536)
-                if not chunk:
-                    break
-                yield chunk
-        finally:
-            try:
-                proc.kill()
-            except Exception:
-                pass
-            await proc.wait()
-
-    return MjpegResponse(
-        generate(),
-        media_type="multipart/x-mixed-replace; boundary=ffmpeg",
-        headers={"Cache-Control": "no-store"},
-        stream_name=stream_name,
-    )
-
-# ── go2rtc HTTP proxy ─────────────────────────────────────────────────────────
-
-# go2rtc's player script changes only when go2rtc is updated, yet every page
-# load fetched it from go2rtc again and the browser was told nothing about
-# caching it.
-SCRIPT_CACHE_TTL     = 300          # seconds before go2rtc is asked again
-SCRIPT_CACHE_ENTRIES = 8
-SCRIPT_CACHE_BYTES   = 1024 * 1024
-# path → (monotonic fetch time, body, content type, etag)
-_script_cache: dict[str, tuple[float, bytes, str, str]] = {}
-
-
-@app.get("/proxy/go2rtc/{path:path}")
-async def proxy_go2rtc(request: Request, path: str):
-    # The frontend only loads go2rtc's player script through here. Forwarding
-    # arbitrary methods and paths exposed go2rtc's whole REST API — including
-    # POST /api/streams, which can register exec: sources — and /api/config,
-    # which contains the RTSP credentials.
-    if not re.fullmatch(r"[A-Za-z0-9_\-]+\.js", path):
-        raise HTTPException(404, "Not found")
-
-    cached = _script_cache.get(path)
-    if cached is None or time.monotonic() - cached[0] > SCRIPT_CACHE_TTL:
-        try:
-            # Neither the browser's headers nor its query string are passed
-            # on, and only the content type comes back: relaying both ways
-            # verbatim would hand the browser a Content-Encoding header for a
-            # body httpx has already decoded.
-            resp = await http_client().get(f"{GO2RTC_URL}/{path}")
-        except Exception as e:
-            if cached is None:
-                raise HTTPException(502, f"go2rtc unreachable: {e}")
-            # Stale beats broken: the script is what starts the live view.
-        else:
-            if resp.status_code != 200:
-                return Response(content=resp.content, status_code=resp.status_code,
-                                media_type=resp.headers.get("content-type"))
-            body = resp.content
-            cached = (time.monotonic(), body,
-                      resp.headers.get("content-type", "text/javascript"),
-                      f'"{hashlib.blake2s(body, digest_size=12).hexdigest()}"')
-            if (len(body) <= SCRIPT_CACHE_BYTES
-                    and (path in _script_cache or len(_script_cache) < SCRIPT_CACHE_ENTRIES)):
-                _script_cache[path] = cached
-
-    _, body, content_type, etag = cached
-    headers = {"ETag": etag, "Cache-Control": "private, max-age=3600"}
-    if _etag_matches(request, etag):
-        return Response(status_code=304, headers=headers)
-    return Response(content=body, media_type=content_type, headers=headers)
-
-# ── go2rtc WebSocket proxy (WebRTC video streams) ─────────────────────────────
+# ── WebRTC candidates ─────────────────────────────────────────────────────────
 
 def _split_host(host_header: str) -> str:
     """'nas:8080' → 'nas', '[fe80::1]:8080' → 'fe80::1'."""
@@ -3665,364 +3510,17 @@ def webrtc_candidates(host_header: str) -> list[str]:
     return candidates
 
 
-# How long a viewer may wait for a camera to wake up. Battery doorbells were
-# measured at up to ~26 s from request to first frame.
+# How long an event's thumbnail waits for ring-mqtt's stream (woken by the
+# recorder) to come up. Battery doorbells were measured at up to ~26 s.
 STREAM_WAKE_TIMEOUT = float(os.getenv("STREAM_WAKE_TIMEOUT", "60"))
-# How long a camera's stream is kept up after its last viewer leaves. Starting
-# one costs ~16 s on a Pi (Ring ticket, worker, ffmpeg, Ring WebRTC); reopening
-# a card, reloading the page or switching player within this window is then
-# instant. 0 stops the stream as soon as nobody watches.
+# How long a camera's Ring live session is kept up after its last viewer
+# leaves (talk.py). Stop then Play, closing the large view or a page reload
+# within this window is then instant. 0 ends it as soon as nobody watches.
 try:
     STREAM_LINGER_SECONDS = max(0.0, float(os.getenv("STREAM_LINGER_SECONDS", "") or 20))
 except ValueError:
     print("Ignoring STREAM_LINGER_SECONDS: not a number")
     STREAM_LINGER_SECONDS = 20.0
-
-
-class RtspHold:
-    """A DESCRIBE-only RTSP session on ring-mqtt that wakes a camera and keeps
-    its stream running while someone watches.
-
-    go2rtc answers its own RTSP requests within a fixed 5 s (`Timeout` in
-    go2rtc's pkg/rtsp/conn.go; `#timeout=` only covers dialing and data), but
-    ring-mqtt answers DESCRIBE only once the camera delivers video. A battery
-    doorbell that takes 20 s or more to wake was therefore never streamable:
-    go2rtc gave up, ring-mqtt stopped the half-started stream for lack of
-    viewers, and every retry started from scratch.
-
-    ring-mqtt's RTSP server counts a client as a viewer from DESCRIBE until the
-    connection closes. So this waits for the DESCRIBE answer without go2rtc's
-    limit, then keeps the connection open — answering the server's 5 s idle
-    deadline with OPTIONS — until the viewer leaves. If this process dies, the
-    socket closes and the stream ends with it; nothing can be left running the
-    way ring-mqtt's own 24 h "stream ON" keepalive could.
-    """
-
-    KEEPALIVE_INTERVAL = 2.0
-    # Wait before the first retry; each further one waits this much longer.
-    RETRY_BACKOFF      = 1.0
-    RETRY_BACKOFF_MAX  = 5.0
-
-    def __init__(self, device_id: str):
-        self.device_id = device_id
-        self._writer: asyncio.StreamWriter | None = None
-        self._tasks: list[asyncio.Task] = []
-
-    def _request(self, method: str, url: str, cseq: int, auth: str) -> bytes:
-        extra = "Accept: application/sdp\r\n" if method == "DESCRIBE" else ""
-        return (f"{method} {url} RTSP/1.0\r\nCSeq: {cseq}\r\n"
-                f"User-Agent: {USER_AGENT}\r\n{extra}{auth}\r\n").encode()
-
-    async def open(self) -> bool:
-        """True once the camera's stream is up; False if it could not be woken."""
-        parts = urlsplit(rtsp_url(self.device_id))
-        host, port = parts.hostname or RTSP_HOST, parts.port or 554
-        url = f"rtsp://{host}:{port}{parts.path}"
-        auth = ""
-        if parts.username or parts.password:
-            pair = f"{unquote(parts.username or '')}:{unquote(parts.password or '')}"
-            auth = f"Authorization: Basic {base64.b64encode(pair.encode()).decode()}\r\n"
-
-        # ring-mqtt answers 404 within a few seconds when its stream source
-        # fails to start — typically because a viewer came back while the
-        # previous live stream was still being torn down. Taking that as final
-        # left the player with nothing; a moment later the same request works.
-        started = time.monotonic()
-        deadline = started + STREAM_WAKE_TIMEOUT
-        attempt, reported = 0, None
-        while True:
-            reader, problem, retry = await self._describe(host, port, url, auth, deadline)
-            if reader is not None:
-                break
-            self.close()
-            attempt += 1
-            delay = min(attempt * self.RETRY_BACKOFF, self.RETRY_BACKOFF_MAX)
-            if not retry or time.monotonic() + delay >= deadline:
-                tries = f" after {attempt} attempts" if attempt > 1 else ""
-                print(f"Stream wake-up for {self.device_id} failed{tries}: {problem}")
-                return False
-            if problem != reported:
-                # Once per distinct reason, not once per attempt.
-                print(f"Stream wake-up for {self.device_id}: {problem} — retrying")
-                reported = problem
-            await asyncio.sleep(delay)
-
-        print(f"Camera {self.device_id} awake after {time.monotonic() - started:.1f}s"
-              + (f" ({attempt + 1} attempts)" if attempt else ""))
-        self._tasks = [asyncio.create_task(self._drain(reader)),
-                       asyncio.create_task(self._keepalive(url, auth))]
-        return True
-
-    async def _describe(self, host: str, port: int, url: str, auth: str,
-                        deadline: float):
-        """One DESCRIBE on a fresh connection.
-
-        Returns (reader, "", False) once the stream is up, otherwise
-        (None, what went wrong, whether trying again could help).
-        """
-        try:
-            reader, self._writer = await asyncio.wait_for(
-                asyncio.open_connection(host, port),
-                max(0.1, min(5, deadline - time.monotonic())))
-        except Exception as e:
-            # ring-mqtt itself is not there; waiting will not change that, and
-            # failing fast lets go2rtc report the error to the player.
-            return None, f"cannot connect: {e!r}", False
-        try:
-            self._writer.write(self._request("DESCRIBE", url, 1, auth))
-            await self._writer.drain()
-            status = await asyncio.wait_for(
-                reader.readline(), max(0.1, deadline - time.monotonic()))
-        except asyncio.TimeoutError:
-            return None, f"no answer within {STREAM_WAKE_TIMEOUT:.0f}s", False
-        except Exception as e:
-            return None, f"connection lost: {e!r}", True
-
-        if status.startswith(b"RTSP/1.0 200"):
-            return reader, "", False
-        if not status:
-            return None, "connection closed without an answer", True
-        text = status.decode(errors="replace").strip()
-        # Wrong credentials do not fix themselves within a minute.
-        return None, text, not status.startswith((b"RTSP/1.0 401", b"RTSP/1.0 403"))
-
-    async def _drain(self, reader: asyncio.StreamReader) -> None:
-        # The SDP body and OPTIONS replies are of no interest; reading them
-        # just keeps the server from blocking on a full socket.
-        try:
-            while await reader.read(65536):
-                pass
-        except Exception:
-            pass
-
-    async def _keepalive(self, url: str, auth: str) -> None:
-        cseq = 2
-        try:
-            while self._writer is not None:
-                await asyncio.sleep(self.KEEPALIVE_INTERVAL)
-                self._writer.write(self._request("OPTIONS", url, cseq, auth))
-                await self._writer.drain()
-                cseq += 1
-        except Exception:
-            pass
-
-    @property
-    def is_open(self) -> bool:
-        """Still holding the stream: ring-mqtt has not closed the connection."""
-        return (self._writer is not None and bool(self._tasks)
-                and not any(t.done() for t in self._tasks))
-
-    def close(self) -> None:
-        for task in self._tasks:
-            task.cancel()
-        self._tasks = []
-        if self._writer is not None:
-            try:
-                self._writer.close()
-            except Exception:
-                pass
-            self._writer = None
-
-
-class SharedHold:
-    """One RtspHold per camera, shared by everyone watching it.
-
-    Each viewer used to wake the camera with its own DESCRIBE and drop it the
-    moment it left. A second viewer therefore started a second wake-up, and a
-    viewer who came back a few seconds later — card reopened, page reloaded,
-    player switched — paid the full start-up again, because ring-mqtt had
-    already torn the stream down. Now viewers join the one wake-up in flight,
-    and the last to leave starts a STREAM_LINGER_SECONDS grace period instead
-    of ending the stream. That includes leaving *during* the wake-up: the
-    stream is usually wanted again moments later, and abandoning it there is
-    exactly what made the next attempt start from scratch.
-
-    Lives entirely on the event loop, so needs no locking.
-    """
-
-    def __init__(self, device_id: str):
-        self.device_id = device_id
-        self.viewers = 0
-        self.loop = asyncio.get_running_loop()
-        self._hold: RtspHold | None = None
-        self._wake: asyncio.Task | None = None
-        self._expiry: asyncio.TimerHandle | None = None
-
-    def _alive(self) -> bool:
-        """Waking, or awake and still connected."""
-        wake = self._wake
-        if wake is None:
-            return False
-        if not wake.done():
-            return True
-        return (not wake.cancelled() and wake.exception() is None
-                and wake.result() is True and self._hold is not None
-                and self._hold.is_open)
-
-    def join(self) -> None:
-        self.viewers += 1
-        if self._expiry is not None:
-            self._expiry.cancel()
-            self._expiry = None
-        if not self._alive():
-            # First viewer, or the last wake-up failed, or ring-mqtt dropped
-            # the stream since: start over.
-            if self._hold is not None:
-                self._hold.close()
-            self._hold = RtspHold(self.device_id)
-            self._wake = asyncio.create_task(self._hold.open())
-
-    async def ready(self) -> bool:
-        """Wait for the shared wake-up. Cancelling this waits no longer but
-        leaves the wake-up running for the others."""
-        wake = self._wake
-        if wake is None:
-            return False
-        await asyncio.wait({wake})
-        return not wake.cancelled() and wake.exception() is None and wake.result() is True
-
-    def leave(self) -> None:
-        self.viewers -= 1
-        if self.viewers > 0:
-            return
-        if STREAM_LINGER_SECONDS <= 0 or not self._alive():
-            self.close()
-            return
-        self._expiry = self.loop.call_later(STREAM_LINGER_SECONDS, self._expire)
-
-    def _expire(self) -> None:
-        self._expiry = None
-        if self.viewers <= 0:
-            self.close()
-
-    def close(self) -> None:
-        if self._expiry is not None:
-            self._expiry.cancel()
-            self._expiry = None
-        if self._wake is not None and not self._wake.done():
-            self._wake.cancel()
-        if self._hold is not None:
-            self._hold.close()
-        self._hold = self._wake = None
-        if _holds.get(self.device_id) is self:
-            del _holds[self.device_id]
-
-
-_holds: dict[str, SharedHold] = {}   # device_id → its shared hold
-
-
-def join_hold(device_id: str) -> SharedHold:
-    shared = _holds.get(device_id)
-    if shared is None or shared.loop is not asyncio.get_running_loop():
-        # (A hold from another loop only ever exists in tests.)
-        shared = _holds[device_id] = SharedHold(device_id)
-    shared.join()
-    return shared
-
-
-def close_all_holds() -> None:
-    """End every camera stream we keep up, lingering or not."""
-    for shared in list(_holds.values()):
-        shared.close()
-
-
-@app.websocket("/ws/video")
-async def video_proxy(websocket: WebSocket, src: str):
-    if not request_is_authorized(websocket.cookies):
-        await websocket.close(code=1008)
-        return
-    await websocket.accept()
-    host_header = (websocket.headers.get("x-forwarded-host", "").split(",")[0]
-                   or websocket.headers.get("host", ""))
-    # Encoded: a raw "&" or "#" in src would inject extra upstream parameters.
-    upstream_url = f"{GO2RTC_WS}/api/ws?src={quote(src, safe='')}"
-
-    # The browser's messages are queued, not forwarded directly: its offer
-    # arrives at once, but go2rtc may only be asked once the camera is awake.
-    # Reading continuously also notices a viewer who leaves while waiting.
-    inbox: asyncio.Queue = asyncio.Queue()
-
-    async def read_client():
-        try:
-            while True:
-                message = await websocket.receive()
-                if message["type"] == "websocket.disconnect":
-                    break
-                await inbox.put(message)
-        except Exception:
-            pass
-        finally:
-            inbox.put_nowait(None)
-
-    reader_task = asyncio.create_task(read_client())
-    device_id = go2rtc_streams().get(src)
-    shared = join_hold(device_id) if device_id else None
-    try:
-        if shared is not None:
-            waking = asyncio.create_task(shared.ready())
-            await asyncio.wait({waking, reader_task}, return_when=asyncio.FIRST_COMPLETED)
-            if not waking.done():
-                # The viewer left before the camera woke. Stop waiting; the
-                # wake-up itself carries on through the linger period (see
-                # SharedHold) in case they are back in a moment.
-                waking.cancel()
-                await asyncio.gather(waking, return_exceptions=True)
-                return
-            # Not awake within the limit: still try go2rtc, which reports the
-            # error to the player instead of leaving it waiting silently.
-
-        async with ws_lib.connect(upstream_url) as upstream:
-            async def to_upstream():
-                # go2rtc's signaling is JSON *text* frames. Forward whatever
-                # frame type actually arrives — iter_bytes() used to raise on
-                # text and silently drop the browser's WebRTC offer.
-                try:
-                    while (message := await inbox.get()) is not None:
-                        if message.get("text") is not None:
-                            await upstream.send(message["text"])
-                        elif message.get("bytes") is not None:
-                            await upstream.send(message["bytes"])
-                except Exception:
-                    pass
-
-            async def to_client():
-                try:
-                    async for message in upstream:
-                        if isinstance(message, bytes):
-                            await websocket.send_bytes(message)
-                            continue
-                        await websocket.send_text(message)
-                        # Candidates are only accepted once the answer is set,
-                        # so they follow it directly.
-                        if '"webrtc/answer"' in message:
-                            for candidate in await asyncio.to_thread(
-                                    webrtc_candidates, host_header):
-                                await websocket.send_text(json.dumps(
-                                    {"type": "webrtc/candidate", "value": candidate}))
-                except Exception:
-                    pass
-
-            # Whichever side ends first ends the session. gather() waited for
-            # both: once WebRTC is up go2rtc sends nothing more over this
-            # socket, so after the browser left, to_client() blocked forever,
-            # the go2rtc consumer stayed open and so did the Ring livestream —
-            # draining the doorbell's battery with nobody watching.
-            tasks = [asyncio.create_task(to_upstream()),
-                     asyncio.create_task(to_client())]
-            await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
-            for task in tasks:
-                task.cancel()
-            await asyncio.gather(*tasks, return_exceptions=True)
-    except Exception as e:
-        print(f"Video proxy error ({src}): {e}")
-    finally:
-        reader_task.cancel()
-        if shared is not None:
-            shared.leave()
-        try:
-            await websocket.close()
-        except Exception:
-            pass
 
 # ── Events WebSocket ──────────────────────────────────────────────────────────
 
@@ -4034,8 +3532,6 @@ async def events_ws(websocket: WebSocket):
     await websocket.accept()
     ws_clients.add(websocket)
     await websocket.send_json({"type": "history", "data": events})
-    # A copy: the MQTT thread may add a camera while this is being encoded.
-    await websocket.send_json({"type": "stream_statuses", "data": dict(_stream_statuses)})
     await websocket.send_json({"type": "device_states", "data": device_states})
     try:
         while True:

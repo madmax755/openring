@@ -18,7 +18,7 @@ def lock(app):
 
 # ── WebSockets bypass BaseHTTPMiddleware, so they check auth themselves ───────
 
-@pytest.mark.parametrize("path", ["/ws/events", "/ws/video?src=front"])
+@pytest.mark.parametrize("path", ["/ws/events", "/ws/ring?src=front"])
 def test_websockets_are_refused_without_a_session(app, path):
     lock(app)
     with pytest.raises(WebSocketDisconnect) as exc:
@@ -40,38 +40,14 @@ def test_events_websocket_is_open_without_a_password(app):
         assert ws.receive_json()["type"] == "history"
 
 
-def test_video_proxy_encodes_the_source(app, monkeypatch):
-    seen = []
+# ── No go2rtc proxy ──────────────────────────────────────────────────────────
 
-    class Refuse:
-        def __init__(self, url):
-            seen.append(url)
-        async def __aenter__(self):
-            raise OSError("no go2rtc in tests")
-        async def __aexit__(self, *a):
-            return False
-
-    monkeypatch.setattr(app.ws_lib, "connect", Refuse)
-    with client(app).websocket_connect("/ws/video?src=a%26b%3Dc") as ws:
-        with pytest.raises(WebSocketDisconnect):
-            ws.receive_text()
-    assert seen == [f"{app.GO2RTC_WS}/api/ws?src=a%26b%3Dc"]
-
-
-# ── go2rtc proxy ─────────────────────────────────────────────────────────────
-
-def test_go2rtc_proxy_requires_a_session(app):
-    lock(app)
-    assert client(app).get("/proxy/go2rtc/video-rtc.js").status_code == 401
-
-
-@pytest.mark.parametrize("path", ["api/config", "api/streams", "../api/config", "video-rtc.js/x"])
-def test_go2rtc_proxy_only_serves_player_scripts(app, path):
+@pytest.mark.parametrize("path", ["api/config", "api/streams", "video-rtc.js"])
+def test_go2rtc_is_not_proxied(app, path):
+    """go2rtc's API holds RTSP credentials and can register exec: sources; the
+    player-script proxy that used to sit here is gone with the old player."""
     assert client(app).get(f"/proxy/go2rtc/{path}").status_code == 404
-
-
-def test_go2rtc_proxy_refuses_writes(app):
-    assert client(app).post("/proxy/go2rtc/api/streams?name=x&src=exec:id").status_code == 405
+    assert client(app).post(f"/proxy/go2rtc/{path}").status_code in (404, 405)
 
 
 # ── Recordings ───────────────────────────────────────────────────────────────

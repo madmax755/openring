@@ -221,19 +221,18 @@ def _status(mqtt_handler, device_id, status):
                  json.dumps({"status": status}))
 
 
-def test_stream_status_changes_are_broadcast(app, mqtt_handler, monkeypatch):
+def test_stream_status_is_tracked_for_the_thumbnails(app, mqtt_handler, monkeypatch):
+    """ring-mqtt's stream state tells capture_thumbnail when the recorder's
+    stream is up. Browsers are no longer told: the live view does not use
+    ring-mqtt's stream."""
     sent = []
     monkeypatch.setattr(app, "broadcast", lambda message: sent.append(message))
     monkeypatch.setattr(app, "schedule", lambda coro: None)
 
-    for status in ("activating", "activating", "active", "inactive"):
+    for status in ("activating", "active", "inactive"):
         _status(mqtt_handler, "abc123", status)
 
-    assert sent == [
-        {"type": "stream_status", "device_id": "abc123", "status": "activating"},
-        {"type": "stream_status", "device_id": "abc123", "status": "active"},
-        {"type": "stream_status", "device_id": "abc123", "status": "inactive"},
-    ]
+    assert sent == []
     assert app._stream_statuses == {"abc123": "inactive"}
 
 
@@ -244,29 +243,12 @@ def test_malformed_stream_attributes_are_ignored(app, mqtt_handler):
     assert app._stream_statuses == {}
 
 
-def test_stream_statuses_are_sent_to_new_browsers(app, mqtt_handler):
+def test_new_browsers_get_history_then_device_states(app, mqtt_handler):
     from fastapi.testclient import TestClient
     _status(mqtt_handler, "abc123", "active")
-    _status(mqtt_handler, "def456", "failed")
     with TestClient(app.app).websocket_connect("/ws/events") as ws:
         assert ws.receive_json()["type"] == "history"
-        assert ws.receive_json() == {"type": "stream_statuses",
-                                     "data": {"abc123": "active", "def456": "failed"}}
         assert ws.receive_json()["type"] == "device_states"
-
-
-def test_stream_status_reaches_a_connected_browser(app, mqtt_handler):
-    from fastapi.testclient import TestClient
-    with TestClient(app.app).websocket_connect("/ws/events") as ws:
-        for _ in range(3):
-            ws.receive_json()
-        app._loop = ws.portal.call(asyncio.get_running_loop)
-        try:
-            _status(mqtt_handler, "abc123", "activating")
-            message = ws.receive_json()
-        finally:
-            app._loop = None
-    assert message == {"type": "stream_status", "device_id": "abc123", "status": "activating"}
 
 
 def test_forgetting_a_device_drops_its_stream_status(app, mqtt_handler):

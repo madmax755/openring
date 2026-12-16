@@ -86,6 +86,38 @@ def test_settings_response_hides_the_ha_token(app):
     assert "ha_token" not in body
 
 
+def test_live_view_starts_automatically_by_default(app):
+    assert asyncio.run(app.get_settings())["live_autostart"] is True
+
+
+def test_automatic_live_view_can_be_turned_off_and_on(app):
+    assert save(app, live_autostart=False)["live_autostart"] is False
+    assert asyncio.run(app.get_settings())["live_autostart"] is False
+    assert save(app, live_autostart=True)["live_autostart"] is True
+
+
+def test_a_client_that_leaves_out_autostart_keeps_it(app):
+    """Older UIs (and the setup wizard) post settings without the key."""
+    save(app, live_autostart=False)
+    assert save(app, record_duration=30)["live_autostart"] is False
+
+
+def test_autostart_goes_through_the_http_route(app):
+    session = client(app)
+    assert session.post("/api/settings", json={"live_autostart": False}).status_code == 200
+    assert session.get("/api/settings").json()["live_autostart"] is False
+    assert session.post("/api/settings", json={"live_autostart": "maybe"}).status_code == 422
+
+
+def test_the_old_live_source_setting_is_dropped_at_startup(app):
+    app.save_settings({**app.SETTINGS_DEFAULTS, "live_view_source": "ring-mqtt",
+                       "record_duration": 90})
+    app.drop_stale_settings()
+    stored = json.loads(app.SETTINGS_FILE.read_text())
+    assert "live_view_source" not in stored
+    assert stored["record_duration"] == 90
+
+
 # ── Recordings ────────────────────────────────────────────────────────────────
 
 @pytest.mark.parametrize("device_id,filename", [

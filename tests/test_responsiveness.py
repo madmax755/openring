@@ -180,8 +180,8 @@ def test_foreign_yaml_streams_are_listed_without_go2rtc(app, monkeypatch):
     cameras = {c["id"]: c for c in asyncio.run(app.get_cameras())}
 
     assert cameras["garage"] == {"id": "garage", "name": "Garage", "stream": "garage",
-                                 "device_id": None, "has_snapshot": False, "talk": False,
-                                 "live_source": "ring-mqtt"}
+                                 "device_id": None, "has_snapshot": False,
+                                 "live": "unsupported"}
     assert app.go2rtc_streams() == {"front": "abc"}, "only Ring cameras have a device id"
 
 
@@ -403,8 +403,7 @@ def test_the_auth_middleware_is_plain_asgi(app):
 
 
 @pytest.mark.parametrize("path", [
-    "/api/settings", "/api/snapshot/abc", "/stream/front", "/recordings/files/a/b.mp4",
-    "/proxy/go2rtc/video-rtc.js"])
+    "/api/settings", "/api/snapshot/abc", "/recordings/files/a/b.mp4"])
 def test_protected_paths_need_a_session(app, path):
     lock(app)
     response = client(app).get(path)
@@ -469,7 +468,6 @@ def test_recordings_are_not_gzipped(app):
 
 
 @pytest.mark.parametrize("path,compressed", [
-    ("/stream/front", False),
     ("/recordings/files/cam/a.mp4", False),
     ("/api/snapshot/abc", False),
     ("/api/recordings", True),
@@ -477,7 +475,7 @@ def test_recordings_are_not_gzipped(app):
 ])
 def test_compression_is_decided_by_path(app, path, compressed):
     """Checked against a stand-in app, so it holds whatever the real route
-    would have answered (the MJPEG route needs ffmpeg and a camera)."""
+    would have answered."""
     from starlette.responses import PlainTextResponse
     from starlette.testclient import TestClient
 
@@ -530,63 +528,6 @@ def test_plain_json_routes_bypass_the_slow_encoder(app, monkeypatch):
 def test_json_routes_still_return_plain_data_when_called_directly(app):
     assert asyncio.run(app.get_events()) is app.events
     assert asyncio.run(app.get_devices()) is app.device_states
-
-
-# ── go2rtc player script ──────────────────────────────────────────────────────
-
-SCRIPT = b"export class VideoRTC extends HTMLElement {}\n" * 50
-
-
-def test_the_player_script_is_fetched_once_and_cacheable(app, monkeypatch):
-    calls = fake_http(app, monkeypatch, lambda url: FakeResponse(
-        content=SCRIPT, headers={"content-type": "application/javascript"}))
-    session = client(app)
-
-    first = session.get("/proxy/go2rtc/video-rtc.js")
-    second = session.get("/proxy/go2rtc/video-rtc.js?v=2")
-
-    assert first.content == second.content == SCRIPT
-    assert first.headers["content-type"].startswith("application/javascript")
-    assert "max-age=3600" in first.headers["cache-control"]
-    assert calls == [f"{app.GO2RTC_URL}/video-rtc.js"]
-
-
-def test_the_player_script_revalidates_with_a_304(app, monkeypatch):
-    fake_http(app, monkeypatch, lambda url: FakeResponse(content=SCRIPT))
-    session = client(app)
-    etag = session.get("/proxy/go2rtc/video-rtc.js").headers["etag"]
-
-    again = session.get("/proxy/go2rtc/video-rtc.js", headers={"if-none-match": etag})
-    assert again.status_code == 304 and again.content == b""
-
-
-def test_the_player_script_is_refetched_after_its_ttl(app, monkeypatch):
-    calls = fake_http(app, monkeypatch, lambda url: FakeResponse(content=SCRIPT))
-    session = client(app)
-    session.get("/proxy/go2rtc/video-rtc.js")
-    monkeypatch.setattr(app, "SCRIPT_CACHE_TTL", -1)
-    session.get("/proxy/go2rtc/video-rtc.js")
-    assert len(calls) == 2
-
-
-def test_a_stale_player_script_beats_none_when_go2rtc_is_down(app, monkeypatch):
-    answers = [FakeResponse(content=SCRIPT), OSError("go2rtc restarting")]
-    fake_http(app, monkeypatch, lambda url: answers.pop(0))
-    session = client(app)
-    session.get("/proxy/go2rtc/video-rtc.js")
-    monkeypatch.setattr(app, "SCRIPT_CACHE_TTL", -1)
-
-    assert session.get("/proxy/go2rtc/video-rtc.js").content == SCRIPT
-
-
-def test_go2rtc_errors_are_passed_on_and_not_cached(app, monkeypatch):
-    fake_http(app, monkeypatch, lambda url: FakeResponse(status_code=404, content=b"nope"))
-    assert client(app).get("/proxy/go2rtc/missing.js").status_code == 404
-    assert app._script_cache == {}
-
-    fake_http(app, monkeypatch, lambda url: OSError("down"))
-    app._http_client = None
-    assert client(app).get("/proxy/go2rtc/video-rtc.js").status_code == 502
 
 
 def test_one_http_client_is_shared(app, monkeypatch):
@@ -753,7 +694,6 @@ def test_the_snapshot_message_reaches_a_connected_browser(app, mqtt_handler):
     from fastapi.testclient import TestClient
     with TestClient(app.app).websocket_connect("/ws/events") as ws:
         assert ws.receive_json()["type"] == "history"
-        assert ws.receive_json()["type"] == "stream_statuses"
         assert ws.receive_json()["type"] == "device_states"
         # The loop serving the socket, as the lifespan would have recorded it.
         app._loop = ws.portal.call(asyncio.get_running_loop)
@@ -766,174 +706,15 @@ def test_the_snapshot_message_reaches_a_connected_browser(app, mqtt_handler):
     assert isinstance(message["version"], int)
 
 
-# ── MJPEG fallback ────────────────────────────────────────────────────────────
-
-def test_the_mjpeg_defaults_are_light(app):
-    assert app.MJPEG_FPS <= 5
-    assert 0 < app.MJPEG_HEIGHT <= 480
-    command = app.mjpeg_command("rtsp://ring-mqtt:8554/abc_live")
-    filters = command[command.index("-vf") + 1]
-    assert filters.startswith(f"fps={app.MJPEG_FPS},scale=")
-    assert "-r" not in command, "the frame rate is set before scaling, in the filter"
-    assert command[command.index("-q:v") + 1] == str(app.MJPEG_QUALITY)
-
-
-def test_the_mjpeg_settings_are_tunable(app, monkeypatch):
-    monkeypatch.setattr(app, "MJPEG_FPS", 2)
-    monkeypatch.setattr(app, "MJPEG_HEIGHT", 0)
-    monkeypatch.setattr(app, "MJPEG_QUALITY", 12)
-    command = app.mjpeg_command("rtsp://x/abc_live")
-    assert command[command.index("-vf") + 1] == "fps=2"
-    assert command[command.index("-q:v") + 1] == "12"
-
+# ── Tuning variables ──────────────────────────────────────────────────────────
 
 def test_tuning_variables_are_clamped_and_typo_proof(app, monkeypatch):
-    monkeypatch.setenv("MJPEG_FPS", "fast")
-    assert app._env_int("MJPEG_FPS", 5, 1, 30) == 5
-    monkeypatch.setenv("MJPEG_FPS", "500")
-    assert app._env_int("MJPEG_FPS", 5, 1, 30) == 30
-    monkeypatch.setenv("MJPEG_FPS", "")
-    assert app._env_int("MJPEG_FPS", 5, 1, 30) == 5
-
-
-@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg not installed")
-def test_ffmpeg_accepts_the_filter_and_produces_small_slow_frames(app, tmp_path):
-    """The real filter string against a synthetic 720p/15 fps source."""
-    command = app.mjpeg_command("unused")
-    filters = command[command.index("-vf") + 1]
-    out = tmp_path / "out.mjpeg"
-    result = subprocess.run(
-        ["ffmpeg", "-loglevel", "error", "-f", "lavfi",
-         "-i", "testsrc=size=1280x720:rate=15", "-t", "2",
-         "-an", "-vf", filters, "-f", "mpjpeg",
-         "-q:v", str(app.MJPEG_QUALITY), str(out)],
-        capture_output=True, text=True, timeout=60)
-    assert result.returncode == 0, result.stderr
-
-    data = out.read_bytes()
-    frames = data.count(b"--ffmpeg")
-    assert abs(frames - 2 * app.MJPEG_FPS) <= 2, frames
-
-    # Frame size from the first JPEG's SOF0 marker: FF C0, length, precision, h, w.
-    sof = data.index(b"\xff\xc0")
-    height = int.from_bytes(data[sof + 5:sof + 7], "big")
-    width = int.from_bytes(data[sof + 7:sof + 9], "big")
-    assert (width, height) == (854, 480)
-
-
-@pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg not installed")
-def test_small_sources_are_not_scaled_up(app, tmp_path):
-    command = app.mjpeg_command("unused")
-    out = tmp_path / "out.mjpeg"
-    subprocess.run(
-        ["ffmpeg", "-loglevel", "error", "-f", "lavfi",
-         "-i", "testsrc=size=320x240:rate=15", "-t", "1",
-         "-vf", command[command.index("-vf") + 1], "-f", "mpjpeg", str(out)],
-        check=True, timeout=60)
-    data = out.read_bytes()
-    sof = data.index(b"\xff\xc0")
-    assert int.from_bytes(data[sof + 5:sof + 7], "big") == 240
-
-
-class FakeFfmpeg:
-    """Stands in for the ffmpeg process: a few chunks, then end of stream."""
-    started: list = []
-
-    def __init__(self, chunks):
-        self._chunks = list(chunks)
-        self.stdout = self
-        self.killed = False
-
-    async def read(self, n):
-        FakeFfmpeg.read_sizes.append(n)
-        return self._chunks.pop(0) if self._chunks else b""
-
-    def kill(self):
-        self.killed = True
-
-    async def wait(self):
-        return 0
-
-
-@pytest.fixture
-def ffmpeg(app, monkeypatch):
-    FakeFfmpeg.started, FakeFfmpeg.read_sizes = [], []
-
-    async def spawn(*command, **kwargs):
-        proc = FakeFfmpeg([b"--ffmpeg\r\nframe1", b"--ffmpeg\r\nframe2"])
-        FakeFfmpeg.started.append((command, proc))
-        return proc
-
-    monkeypatch.setattr(app.asyncio, "create_subprocess_exec", spawn)
-    streams(app)
-    return FakeFfmpeg
-
-
-def test_the_mjpeg_stream_is_relayed_in_large_reads_and_frees_its_slot(app, ffmpeg):
-    response = client(app).get("/stream/front")
-
-    assert response.status_code == 200
-    assert response.headers["content-type"].startswith("multipart/x-mixed-replace")
-    assert response.content == b"--ffmpeg\r\nframe1--ffmpeg\r\nframe2"
-    assert min(ffmpeg.read_sizes) >= 32768
-    command, proc = ffmpeg.started[0]
-    assert command[0] == "ffmpeg" and "rtsp://ring-mqtt:8554/abc_live" in command
-    assert proc.killed
-    assert app._mjpeg_viewers == {}
-
-
-def test_transcodes_per_stream_are_capped(app, ffmpeg, monkeypatch):
-    monkeypatch.setattr(app, "MJPEG_MAX_PER_STREAM", 2)
-    app._mjpeg_viewers["front"] = 2
-
-    refused = client(app).get("/stream/front")
-
-    assert refused.status_code == 503
-    assert refused.headers["retry-after"] == "5"
-    assert ffmpeg.started == []
-    assert app._mjpeg_viewers == {"front": 2}, "a refusal must not consume or free a slot"
-
-
-def test_transcodes_in_total_are_capped(app, ffmpeg, monkeypatch):
-    monkeypatch.setattr(app, "MJPEG_MAX_TOTAL", 3)
-    app._mjpeg_viewers.update({"a": 2, "b": 1})
-    assert client(app).get("/stream/front").status_code == 503
-
-
-def test_the_caps_can_be_lifted(app, ffmpeg, monkeypatch):
-    monkeypatch.setattr(app, "MJPEG_MAX_PER_STREAM", 0)
-    monkeypatch.setattr(app, "MJPEG_MAX_TOTAL", 0)
-    app._mjpeg_viewers["front"] = 50
-    assert client(app).get("/stream/front").status_code == 200
-    assert app._mjpeg_viewers == {"front": 50}
-
-
-def test_a_slot_is_freed_even_if_the_stream_never_starts(app):
-    """A viewer gone before the first chunk never runs the generator."""
-    async def never():
-        yield b""       # pragma: no cover
-
-    async def run():
-        assert app._mjpeg_acquire("front")
-        response = app.MjpegResponse(never(), stream_name="front")
-
-        async def receive():
-            return {"type": "http.disconnect"}
-
-        async def send(message):
-            raise OSError("client went away")
-
-        with pytest.raises(BaseException):
-            await response({"type": "http", "asgi": {"spec_version": "2.0"}}, receive, send)
-
-    asyncio.run(run())
-    assert app._mjpeg_viewers == {}
-
-
-def test_an_unknown_stream_is_a_404_without_a_slot(app, monkeypatch):
-    fake_http(app, monkeypatch, lambda url: OSError("down"))
-    assert client(app).get("/stream/nope").status_code == 404
-    assert app._mjpeg_viewers == {}
+    monkeypatch.setenv("EVENT_MERGE_WINDOW", "fast")
+    assert app._env_int("EVENT_MERGE_WINDOW", 60, 0, 3600) == 60
+    monkeypatch.setenv("EVENT_MERGE_WINDOW", "5000")
+    assert app._env_int("EVENT_MERGE_WINDOW", 60, 0, 3600) == 3600
+    monkeypatch.setenv("EVENT_MERGE_WINDOW", "")
+    assert app._env_int("EVENT_MERGE_WINDOW", 60, 0, 3600) == 60
 
 
 # ── Notification wording ──────────────────────────────────────────────────────
@@ -1325,24 +1106,3 @@ def test_a_refused_broker_connection_is_not_reported_as_connected(app, monkeypat
 
     broker.on_connect(broker, None, None, Accepted(), None)
     assert app._mqtt_connected is True and subscribed == ["ring/#"]
-
-
-
-def test_a_broken_ring_config_does_not_leak_mjpeg_slots(app, monkeypatch):
-    """rtsp_url() raised on a half-written ring-mqtt config.json after a slot
-    was taken; two such requests left the camera's MJPEG answering 503 for good."""
-    app.GO2RTC_CONFIG.parent.mkdir(parents=True, exist_ok=True)
-    app.GO2RTC_CONFIG.write_text("streams:\n  cam: rtsp://ring-mqtt:8554/dev1_live\n")
-    app.RING_MQTT_CONFIG.parent.mkdir(parents=True, exist_ok=True)
-    app.RING_MQTT_CONFIG.write_text('{"livestream_user": "u", "livestream_pa')
-    assert app.load_ring_config() == {}
-
-    calls = []
-    monkeypatch.setattr(app, "mjpeg_command", lambda url: calls.append(url) or (_ for _ in ()).throw(RuntimeError("boom")))
-    c = client(app)
-    for _ in range(4):
-        try:
-            c.get("/stream/cam")
-        except RuntimeError:
-            pass
-    assert app._mjpeg_viewers == {}

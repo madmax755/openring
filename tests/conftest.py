@@ -65,8 +65,6 @@ def app(tmp_path, monkeypatch):
     main._secret = None
     main._vapid = None
     main._push_subs = None
-    main._script_cache.clear()
-    main._mjpeg_viewers.clear()
     main._go2rtc_cache = None
     main._go2rtc_runtime = None
     main._credentials_synced = None
@@ -75,7 +73,6 @@ def app(tmp_path, monkeypatch):
     main._http_client = None
     main._webrtc_unresolved = None
     main._stream_statuses.clear()
-    main._holds.clear()
     # Events and snapshots reach the disk a moment after they arrive. Nothing
     # queued by one test may be written into the next one's directory.
     main._writer.discard()
