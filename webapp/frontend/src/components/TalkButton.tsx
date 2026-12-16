@@ -11,11 +11,17 @@ import { PROBLEM_TEXT, useTalk } from '@/hooks/useTalk'
  * feeds them back to the doorbell. Letting go unmutes it, so the reply is heard
  * even when the player started muted (browsers' autoplay rule).
  */
-export default function TalkButton({ stream, label, mediaRoot }: {
+export default function TalkButton({ stream, label, mediaRoot, compact = false }: {
   stream: string
   label: string
   /** Contains the live view's <video>, which is muted while transmitting. */
   mediaRoot: RefObject<HTMLElement | null>
+  /**
+   * In the dashboard card rather than the large view: a smaller button, and
+   * the hint pill only when there is something to say — on a phone the card's
+   * picture is about 200 px tall and shares its edges with other controls.
+   */
+  compact?: boolean
 }) {
   const talk = useTalk(stream)
   const holdMode = useHoldMode()
@@ -63,11 +69,20 @@ export default function TalkButton({ stream, label, mediaRoot }: {
   }
 
   const transmittingLive = talk.transmitting && talk.phase === 'live'
+  // The resting "Hold to talk" hint is left out of the small card; the button's
+  // label and tooltip still say it. Anything else (connecting, speaking, an
+  // error) is always shown.
+  const showText = !compact || text !== action
+  const size = compact ? 'h-12 w-12' : 'h-16 w-16'
+  const icon = compact ? 'h-5 w-5' : 'h-7 w-7'
 
   return (
-    <div className="pointer-events-none absolute inset-x-0 bottom-14 z-10 flex flex-col items-center gap-2 px-4">
+    <div className={`pointer-events-none absolute inset-x-0 z-10 flex flex-col items-center gap-2 px-16 ${
+      compact ? 'bottom-3' : 'bottom-6'}`}>
+      {/* Always in the tree so screen readers hear changes; hidden when idle in the card. */}
       <p role="status" aria-live="polite"
         className={`max-w-xs rounded-full px-3 py-1 text-center text-xs font-medium ring-1 animate-fade-in ${
+          showText ? '' : 'sr-only'} ${
           talk.phase === 'error' || unavailable
             ? 'bg-black/75 text-white ring-white/15 rounded-2xl'
             : transmittingLive ? 'bg-red-600 text-white ring-red-400/40' : 'bg-black/60 text-white/90 ring-white/10'}`}
@@ -85,7 +100,8 @@ export default function TalkButton({ stream, label, mediaRoot }: {
         onPointerCancel={onPointerEnd}
         onLostPointerCapture={onPointerEnd}
         onContextMenu={e => e.preventDefault()}
-        className={`pointer-events-auto relative flex h-16 w-16 touch-none select-none items-center justify-center rounded-full text-white shadow-[0_10px_30px_-6px_rgba(0,0,0,0.6)] transition-[transform,background-color] duration-150 [-webkit-touch-callout:none] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring active:scale-95 ${
+        title={showText ? undefined : action}
+        className={`pointer-events-auto relative flex ${size} touch-none select-none items-center justify-center rounded-full text-white shadow-[0_10px_30px_-6px_rgba(0,0,0,0.6)] transition-[transform,background-color] duration-150 [-webkit-touch-callout:none] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring active:scale-95 ${
           transmittingLive ? 'scale-105 bg-red-600 ring-4 ring-red-500/40'
             : talk.transmitting ? 'bg-red-600/70 ring-1 ring-white/20'
             : unavailable ? 'cursor-not-allowed bg-black/50 text-white/50 ring-1 ring-white/10'
@@ -94,9 +110,9 @@ export default function TalkButton({ stream, label, mediaRoot }: {
         {transmittingLive && (
           <span aria-hidden className="absolute inset-0 rounded-full bg-red-500/40 animate-ping" />
         )}
-        {busy ? <Loader2 className="relative h-7 w-7 animate-spin" />
-          : talk.phase === 'error' || unavailable ? <MicOff className="relative h-7 w-7" />
-          : <Mic className="relative h-7 w-7" />}
+        {busy ? <Loader2 className={`relative ${icon} animate-spin`} />
+          : talk.phase === 'error' || unavailable ? <MicOff className={`relative ${icon}`} />
+          : <Mic className={`relative ${icon}`} />}
       </button>
     </div>
   )

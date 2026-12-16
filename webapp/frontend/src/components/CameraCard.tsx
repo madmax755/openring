@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useRef, useState } from 'react'
-import { Battery, BatteryFull, BatteryLow, BatteryMedium, Loader2, Maximize2, Play, Square, VideoOff, Wifi, WifiLow, X } from 'lucide-react'
+import { Battery, BatteryFull, BatteryLow, BatteryMedium, Loader2, Maximize2, Play, Square, VideoOff, Volume2, VolumeX, Wifi, WifiLow, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import TalkButton from '@/components/TalkButton'
 import { useModal } from '@/hooks/useModal'
@@ -70,6 +70,7 @@ function VideoPlayer({ streamName, label, status, snapshotUrl, onPictureChange }
   const [attempt, setAttempt] = useState(0)
   const [hasPicture, setHasPicture] = useState(false)
   const [phase, setPhase] = useState<StreamPhase>('connecting')
+  const [muted, setMuted] = useState(true)
   const [startedAt, setStartedAt] = useState(() => Date.now())
   const playerRef = useRef<VideoRtcElement | null>(null)
   const statusRef = useRef(status)
@@ -138,21 +139,43 @@ function VideoPlayer({ streamName, label, status, snapshotUrl, onPictureChange }
   useEffect(() => {
     const video = playerRef.current?.querySelector('video')
     if (!video) return
+    // video-rtc turns the browser's own controls on. They covered the Talk
+    // button and offered play/pause and a seek bar that mean nothing for a
+    // live feed; sound has its own button below. Re-applied on every load in
+    // case the player resets them when it reconnects.
+    const noControls = () => { video.controls = false }
+    noControls()
+    video.playsInline = true
     const update = () => reportAspect(streamName, video.videoWidth, video.videoHeight)
     const picture = () => { if (video.videoWidth > 0) setHasPicture(true) }
+    const sound = () => setMuted(video.muted)
     update()
     picture()
+    sound()
     video.addEventListener('resize', update)
     video.addEventListener('loadedmetadata', update)
+    video.addEventListener('loadedmetadata', noControls)
     video.addEventListener('playing', picture)
     video.addEventListener('loadeddata', picture)
+    video.addEventListener('volumechange', sound)
     return () => {
       video.removeEventListener('resize', update)
       video.removeEventListener('loadedmetadata', update)
+      video.removeEventListener('loadedmetadata', noControls)
       video.removeEventListener('playing', picture)
       video.removeEventListener('loadeddata', picture)
+      video.removeEventListener('volumechange', sound)
     }
   }, [streamName, rtcReady, mode, attempt, gaveUp])
+
+  const toggleSound = () => {
+    const video = playerRef.current?.querySelector('video')
+    if (!video) return
+    video.muted = !video.muted
+    // Unmuting is a user gesture, which is what lets a muted autoplay start
+    // its sound; resume in case the browser paused it on the way.
+    if (!video.muted) video.play().catch(() => { /* still playing muted */ })
+  }
 
   const markPicture = useCallback(() => setHasPicture(true), [])
 
@@ -182,7 +205,19 @@ function VideoPlayer({ streamName, label, status, snapshotUrl, onPictureChange }
           style={{ width: '100%', height: '100%', display: 'block' }}
         />
         {waiting}
-        <TransportSwitch label="MJPEG" title="Switch to the MJPEG fallback" playing={hasPicture}
+        {hasPicture && (
+          <button
+            type="button"
+            className="absolute bottom-3 left-3 z-10 flex h-10 w-10 items-center justify-center rounded-full bg-black/55 text-white/90 ring-1 ring-white/10 transition-colors hover:bg-black/70 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            aria-label={muted ? `Turn sound on: ${label}` : `Turn sound off: ${label}`}
+            aria-pressed={!muted}
+            title={muted ? 'Sound on' : 'Sound off'}
+            onClick={toggleSound}
+          >
+            {muted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
+          </button>
+        )}
+        <TransportSwitch label="MJPEG" title="Switch to the MJPEG fallback"
           onClick={() => setMode('mjpeg')} />
       </div>
     )
@@ -203,25 +238,22 @@ function VideoPlayer({ streamName, label, status, snapshotUrl, onPictureChange }
       {/* Only offered when the user chose MJPEG; if the player script failed
           to load there is nothing to switch back to. */}
       {rtcReady && (
-        <TransportSwitch label="WebRTC" title="Switch back to WebRTC" playing={false}
+        <TransportSwitch label="WebRTC" title="Switch back to WebRTC"
           onClick={() => setMode('webrtc')} />
       )}
     </div>
   )
 }
 
-function TransportSwitch({ label, title, onClick, playing }: {
+function TransportSwitch({ label, title, onClick }: {
   label: string; title: string; onClick: () => void
-  /** Native controls are showing along the bottom edge. */
-  playing: boolean
 }) {
   return (
     <button
       type="button"
-      // top-right would collide with the card's expand button, the bottom edge
-      // with the native video controls — so it sits above those once they show,
-      // and in the corner (clear of the waiting panel) until then.
-      className={`absolute ${playing ? 'bottom-14 right-2' : 'bottom-3 right-3'} rounded-full bg-black/55 px-2.5 py-1 text-[11px] font-medium text-white/75 ring-1 ring-white/10 transition-colors hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring`}
+      // Bottom right: top right holds Stop and the expand button, bottom left
+      // the sound button, and the Talk button sits in the middle.
+      className="absolute bottom-3 right-3 z-10 rounded-full bg-black/55 px-2.5 py-1 text-[11px] font-medium text-white/75 ring-1 ring-white/10 transition-colors hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       title={title}
       aria-label={title}
       onClick={onClick}
@@ -744,9 +776,12 @@ function CameraCard({ camera, deviceState, snapshot, streamStatus, expandRequest
             )}
 
             {/* Only once the picture is up: the camera is awake then, so the
-                talk session does not start a second wake-up in parallel. */}
-            {expanded && active && hasPicture && camera.talk && (
-              <TalkButton stream={camera.stream} label={camera.name} mediaRoot={dialogRef} />
+                talk session does not start a second wake-up in parallel.
+                Rendered in the card and the large view alike — it is the same
+                element, so expanding or collapsing mid-sentence keeps talking. */}
+            {active && hasPicture && camera.talk && (
+              <TalkButton stream={camera.stream} label={camera.name} mediaRoot={dialogRef}
+                compact={!expanded} />
             )}
 
             {active && stillWatching && (
