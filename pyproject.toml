@@ -25,9 +25,9 @@ openring-recorder = { workspace = true }
 
 [dependency-groups]
 dev = [
-    "pytest>=8.0",
+    "pytest>=9.2.0",
     # starlette.testclient wants httpx2; without it every run prints a deprecation warning.
-    "httpx2>=2.18",
+    "httpx2>=2.18.1",
     "ruff==0.17.7",
     "ty==1.4.0",
 ]
