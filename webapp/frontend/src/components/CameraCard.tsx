@@ -1,3 +1,4 @@
+import { useDebugMode } from '@/lib/debugReport'
 import { memo, useCallback, useEffect, useRef, useState } from 'react'
 import { Maximize2, Play, Square, VideoOff, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
@@ -58,6 +59,7 @@ function CameraCard({
   onSetUpLive,
   onLiveFailed,
 }: Props) {
+  const debugging = useDebugMode()
   const [active, setActive] = useState(false)
   const [expanded, setExpanded] = useState(false)
   const [stillWatching, setStillWatching] = useState(false)
@@ -364,6 +366,8 @@ function CameraCard({
             >
               {active ? (
                 <VideoPlayer
+                  key={debugging ? 'debug' : 'normal'}
+                  debugging={debugging}
                   streamName={camera.stream}
                   label={camera.name}
                   snapshotUrl={snapshotUrl}

@@ -1,3 +1,4 @@
+import DebugSettings from '@/components/settings/DebugSettings'
 import { useEffect, useMemo, useState } from 'react'
 import {
   CheckCircle2,
@@ -230,6 +231,7 @@ export default function SettingsSheet({
                 />
               )}
             </LiveSettings>
+            <DebugSettings />
 
             {loading && (
               <output className="flex items-center justify-center gap-2 py-6 text-sm text-muted-foreground">

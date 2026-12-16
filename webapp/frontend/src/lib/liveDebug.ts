@@ -1,3 +1,4 @@
+import { recordDebug, recordServer } from '@/lib/debugReport'
 import { isRecord } from '@/lib/guards'
 
 function field(report: RTCStatsReport, id: string, key: string) {
@@ -63,6 +64,14 @@ export class LiveDebug {
     }, 2000)
   }
 
+  event(name: string, details?: object) {
+    recordDebug(this.id, name, details)
+  }
+
+  server(value: unknown, elapsedMs: unknown) {
+    recordServer(this.id, value, elapsedMs)
+  }
+
   publish() {
     const { pc, video, ws, stats } = this
     const track = pc.getReceivers().find(r => r.track.kind === 'video')?.track
@@ -87,6 +96,7 @@ export class LiveDebug {
       muted: Number(video.muted),
       mediaError: video.error?.code ?? 0,
     }
+    this.event('sample', sample)
     if (ws.readyState === WebSocket.OPEN) ws.send('live-debug:' + JSON.stringify(sample))
     this.display(
       [

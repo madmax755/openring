@@ -18,6 +18,7 @@ const GIVE_UP_AFTER_MS = 60_000
  * the microphone.
  */
 export default function VideoPlayer({
+  debugging,
   streamName,
   label,
   snapshotUrl,
@@ -25,6 +26,7 @@ export default function VideoPlayer({
   onTalkLink,
   onFailed,
 }: {
+  debugging: boolean
   streamName: string
   label: string
   /** Told when the first frame is on screen, and when a new attempt starts over. */
@@ -44,6 +46,7 @@ export default function VideoPlayer({
   const [reason, setReason] = useState<string | null>(null)
   const [muted, setMuted] = useState(true)
   const [startedAt, setStartedAt] = useState(() => Date.now())
+  const liveRef = useRef<RingLive | null>(null)
   const videoRef = useRef<HTMLVideoElement | null>(null)
   const onFailedRef = useLatest(onFailed)
 
@@ -90,24 +93,29 @@ export default function VideoPlayer({
     const video = videoRef.current
     if (failed || !video) return undefined
     const live = new RingLive(streamName, video, {
-      onDebug: new URLSearchParams(location.search).get('debug') === '1' ? setDebug : undefined,
+      onDebug: debugging ? setDebug : undefined,
       onStage: s => setStage(current => (s > current ? s : current)),
       onFail: fail,
     })
+    liveRef.current = live
     onTalkLink?.(live)
     return () => {
       onTalkLink?.(null)
+      liveRef.current = null
       live.close()
     }
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- a retry (attempt) mounts a new <video> and needs a new connection
-  }, [streamName, attempt, failed, fail, onTalkLink])
+  }, [streamName, attempt, failed, fail, onTalkLink, debugging])
 
   // The waiting timers only run until the first frame; a stream that is
   // playing must not be declared failed a minute in.
   useEffect((): EffectCleanup => {
     if (hasPicture || failed) return undefined
     const hint = setTimeout(() => setPhase(p => (p === 'connecting' ? 'waking' : p)), WAKING_HINT_AFTER_MS)
-    const giveUp = setTimeout(() => fail('The camera did not respond.'), GIVE_UP_AFTER_MS)
+    const giveUp = setTimeout(() => {
+      liveRef.current?.timeout()
+      fail('The camera did not respond.')
+    }, GIVE_UP_AFTER_MS)
     return () => {
       clearTimeout(hint)
       clearTimeout(giveUp)

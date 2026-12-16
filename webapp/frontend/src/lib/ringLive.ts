@@ -61,6 +61,7 @@ export class RingLive implements LiveMic {
   private readonly audio: RTCRtpTransceiver
   private readonly media = new MediaStream()
   private readonly debug?: LiveDebug
+  private readonly debugListeners?: AbortController
   private closed = false
   private answered = false
   private pending: { resolve: (sdp: string) => void; reject: (e: Error) => void } | null = null
@@ -100,13 +101,45 @@ export class RingLive implements LiveMic {
       ? crypto.getRandomValues(new Uint32Array(1))[0]?.toString(16).padStart(8, '0')
       : undefined
     const ws = (this.ws = new WebSocket(
-      `${proto}//${location.host}/ws/ring?src=${encodeURIComponent(stream)}${trace ? '&trace=' + trace : ''}`,
+      `${proto}//${location.host}/ws/ring?src=${encodeURIComponent(stream)}${trace ? '&report=1&trace=' + trace : ''}`,
     ))
     if (trace && handlers.onDebug) this.debug = new LiveDebug(trace, pc, video, ws, handlers.onDebug)
+    if (this.debug) {
+      const debug = this.debug
+      this.debugListeners = new AbortController()
+      const { signal } = this.debugListeners
+      for (const name of ['loadedmetadata', 'loadeddata', 'playing', 'waiting', 'pause', 'resize', 'error']) {
+        video.addEventListener(
+          name,
+          () =>
+            debug.event('video', {
+              name,
+              width: video.videoWidth,
+              height: video.videoHeight,
+              ready: video.readyState,
+              paused: video.paused,
+              mediaError: video.error?.code ?? 0,
+            }),
+          { signal },
+        )
+      }
+      document.addEventListener(
+        'visibilitychange',
+        () => debug.event('visibility', { hidden: document.hidden }),
+        { signal },
+      )
+      pc.addEventListener('iceconnectionstatechange', () => {
+        if (!this.closed) debug.event('ice', { state: pc.iceConnectionState })
+      })
+      pc.addEventListener('connectionstatechange', () => {
+        if (!this.closed) debug.event('peer', { state: pc.connectionState })
+      })
+    }
     const sendOffer = async () => {
       try {
         const offer = await pc.createOffer()
         await pc.setLocalDescription(offer)
+        this.debug?.event('offer')
         this.post({ type: 'webrtc/offer', value: offer.sdp })
       } catch (e) {
         this.fail(e instanceof Error ? e.message : 'Could not create the offer.')
@@ -116,8 +149,9 @@ export class RingLive implements LiveMic {
       void sendOffer()
     })
     ws.addEventListener('message', ev => this.onMessage(ev))
-    ws.addEventListener('close', () => {
+    ws.addEventListener('close', ev => {
       if (this.closed) return
+      this.debug?.event('socket closed', { code: ev.code })
       this.pending?.reject(new Error('The connection to the backend closed.'))
       this.pending = null
       // Before the answer the live view cannot start; afterwards the picture
@@ -143,6 +177,9 @@ export class RingLive implements LiveMic {
     const value = typeof msg.value === 'string' ? msg.value : undefined
     const code = typeof msg.code === 'string' ? msg.code : undefined
     switch (type) {
+      case 'ringoff/debug':
+        this.debug?.server(value, msg.elapsedMs)
+        break
       case 'ringoff/stage':
         this.handlers.onStage(1)
         break
@@ -152,6 +189,7 @@ export class RingLive implements LiveMic {
           this.pending.resolve(value)
           this.pending = null
         } else if (!this.answered) {
+          this.debug?.event('answer received')
           this.answered = true
           this.handlers.onStage(2)
           this.pc
@@ -162,8 +200,14 @@ export class RingLive implements LiveMic {
       case 'webrtc/candidate':
         if (value) {
           if (this.debug) this.debug.remote++
-          this.pc.addIceCandidate({ candidate: value, sdpMid: '0' }).catch(() => {
-            if (this.debug) this.debug.rejected++
+          this.pc.addIceCandidate({ candidate: value, sdpMid: '0' }).catch((error: unknown) => {
+            if (this.debug && !this.closed) {
+              this.debug.rejected++
+              this.debug.event('candidate rejected', {
+                name: error instanceof DOMException ? error.name : 'error',
+                beforeAnswer: !this.pc.remoteDescription,
+              })
+            }
           })
         }
         break
@@ -185,7 +229,10 @@ export class RingLive implements LiveMic {
       await this.video.play()
       if (this.debug) this.debug.play = 'playing'
     } catch (e) {
-      if (this.debug) this.debug.play = e instanceof Error ? e.name : 'error'
+      if (this.debug && !this.closed) {
+        this.debug.play = e instanceof Error ? e.name : 'error'
+        this.debug.event('play rejected', { name: this.debug.play, muted: this.video.muted })
+      }
       if (retryMuted && !this.video.muted && e instanceof DOMException && e.name === 'NotAllowedError') {
         if (this.debug) this.debug.blocked++
         this.video.muted = true
@@ -196,6 +243,7 @@ export class RingLive implements LiveMic {
 
   private fail(reason: string, code?: string) {
     if (this.closed) return
+    this.debug?.event('connection failed')
     this.debug?.publish()
     this.close()
     this.handlers.onFail(reason, code)
@@ -271,8 +319,15 @@ export class RingLive implements LiveMic {
     })
   }
 
+  timeout() {
+    this.debug?.event('first frame timeout')
+    this.debug?.publish()
+  }
+
   close() {
     if (this.closed) return
+    this.debugListeners?.abort()
+    this.debug?.event('viewer closed')
     this.debug?.stop()
     this.closed = true
     this.pending?.reject(new Error('The live view has ended.'))
