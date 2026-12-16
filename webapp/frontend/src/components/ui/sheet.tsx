@@ -1,10 +1,16 @@
 import * as React from 'react'
 import * as DialogPrimitive from '@radix-ui/react-dialog'
 import { X } from 'lucide-react'
+import { useBackToClose } from '@/hooks/useBackToClose'
 import { useReturnFocus } from '@/hooks/useModal'
 import { cn } from '@/lib/utils'
 
-const Sheet = DialogPrimitive.Root
+/** A Radix dialog whose open state is also one step of the browser history,
+ *  so the phone's Back button closes it (see useBackToClose). */
+function Sheet({ open = false, onOpenChange, ...props }: React.ComponentProps<typeof DialogPrimitive.Root>) {
+  useBackToClose(open, () => onOpenChange?.(false))
+  return <DialogPrimitive.Root open={open} onOpenChange={onOpenChange} {...props} />
+}
 const SheetTrigger = DialogPrimitive.Trigger
 const SheetClose = DialogPrimitive.Close
 
@@ -32,7 +38,9 @@ const SheetContent = React.forwardRef<
       ref={ref}
       {...returnFocus}
       className={cn(
-        'fixed inset-y-0 right-0 z-50 flex w-full flex-col bg-background shadow-pop sm:max-w-lg sm:rounded-l-2xl sm:border-l',
+        // Clear of a landscape notch on either side (only the right one once the
+        // sheet no longer spans the screen).
+        'fixed inset-y-0 right-0 z-50 flex w-full flex-col bg-background pl-[var(--safe-left)] pr-[var(--safe-right)] shadow-pop sm:max-w-lg sm:rounded-l-2xl sm:border-l sm:pl-0',
         'data-[state=open]:animate-slide-in-right data-[state=closed]:animate-slide-out-right focus:outline-none',
         className
       )}
@@ -43,7 +51,7 @@ const SheetContent = React.forwardRef<
           name for screen readers, which otherwise announced just "button". */}
       <DialogPrimitive.Close
         aria-label="Close"
-        className="absolute right-2 top-[calc(0.375rem+var(--safe-top))] flex h-11 w-11 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        className="absolute right-[calc(0.5rem+var(--safe-right))] top-[calc(0.375rem+var(--safe-top))] flex h-11 w-11 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
         <X className="h-5 w-5" />
       </DialogPrimitive.Close>

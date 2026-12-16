@@ -28,7 +28,7 @@ export default function CameraEditor({ onSaved, confirmInline = false }: Props) 
       .catch(e => {
         if (cancelled) return
         // Not the same as "no cameras": say that the list could not be read.
-        setLoadError(e instanceof Error ? e.message : 'Could not load the cameras')
+        setLoadError(`Could not load the cameras: ${e instanceof Error ? e.message : 'unknown error'}`)
         setRows([])
       })
     return () => { cancelled = true }
@@ -104,7 +104,7 @@ export default function CameraEditor({ onSaved, confirmInline = false }: Props) 
                 disabled={!on}
                 onChange={e => update(cam.device_id, { name: e.target.value })}
                 placeholder="Front door"
-                className="h-10"
+                className="h-11"
               />
               <p className="text-[10px] text-muted-foreground truncate">
                 {cam.device_id}

@@ -124,7 +124,7 @@ export function SnoozeBanner() {
       <span className="flex-1">Alerts snoozed <span className="font-medium tabular-nums">{snoozeLabel(until)}</span></span>
       <button type="button" disabled={busy}
         onClick={async () => { setBusy(true); try { await snoozeFor(0) } catch { /* the banner stays */ } finally { setBusy(false) } }}
-        className="-my-1 min-h-[40px] shrink-0 rounded-full px-3 font-medium text-warning hover:bg-warning/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+        className="-my-1.5 min-h-[44px] shrink-0 rounded-full px-3 font-medium text-warning hover:bg-warning/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
         {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Resume'}
       </button>
     </div>

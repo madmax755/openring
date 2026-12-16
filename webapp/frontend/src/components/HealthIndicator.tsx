@@ -53,7 +53,7 @@ export default function HealthIndicator({ connected, everConnected, cameraCount 
   }
 
   return (
-    <div ref={rootRef} className="relative">
+    <div ref={rootRef} className="sm:relative">
       <button
         ref={buttonRef}
         type="button"
@@ -75,7 +75,9 @@ export default function HealthIndicator({ connected, everConnected, cameraCount 
 
       {open && (
         <div role="dialog" aria-label="System status"
-          className="absolute right-0 top-full z-40 mt-2 w-[min(20rem,calc(100vw-2rem))] origin-top-right rounded-2xl border bg-elevated p-4 shadow-pop animate-pop-in">
+          // On a phone, anchored to the header row (see Dashboard) and spanning
+          // it: hung off the button it ran off the left edge of a 360 px screen.
+          className="absolute inset-x-[max(1rem,var(--safe-left))] top-full z-40 mt-2 origin-top-right sm:inset-x-auto sm:right-0 sm:w-80 rounded-2xl border bg-elevated p-4 shadow-pop animate-pop-in">
           <p className="text-sm font-semibold">System status</p>
           <dl className="mt-3 space-y-2 text-sm">
             <div className="flex items-center justify-between gap-3">
@@ -114,7 +116,7 @@ export default function HealthIndicator({ connected, everConnected, cameraCount 
               </ul>
             )}
             {checkError && <p className="mb-3 text-xs text-destructive" role="alert">{checkError}</p>}
-            <Button variant="outline" size="sm" className="h-10 w-full rounded-xl" disabled={checking} onClick={runCheck}>
+            <Button variant="outline" size="sm" className="h-11 w-full rounded-xl" disabled={checking} onClick={runCheck}>
               {checking ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
               {check ? 'Check again' : 'Check all services'}
             </Button>

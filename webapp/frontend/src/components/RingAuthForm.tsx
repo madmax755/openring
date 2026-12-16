@@ -71,7 +71,7 @@ export default function RingAuthForm({ onSuccess, target = 'ring-mqtt' }: Props)
             onChange={e => setPassword(e.target.value)} required />
         </div>
         {error && <p className="text-sm text-destructive bg-destructive/10 rounded-md px-3 py-2">{error}</p>}
-        <Button type="submit" className="w-full" disabled={loading}>
+        <Button type="submit" className="h-11 rounded-xl w-full" disabled={loading}>
           {loading && <Loader2 className="h-4 w-4 animate-spin" />}
           {loading ? 'Signing in…' : 'Sign In'}
         </Button>
@@ -94,11 +94,11 @@ export default function RingAuthForm({ onSuccess, target = 'ring-mqtt' }: Props)
           required autoFocus className="text-center text-lg tracking-widest" />
       </div>
       {error && <p className="text-sm text-destructive bg-destructive/10 rounded-md px-3 py-2">{error}</p>}
-      <Button type="submit" className="w-full" disabled={loading}>
+      <Button type="submit" className="h-11 rounded-xl w-full" disabled={loading}>
         {loading && <Loader2 className="h-4 w-4 animate-spin" />}
         {loading ? 'Verifying…' : 'Verify'}
       </Button>
-      <Button type="button" variant="ghost" className="w-full text-muted-foreground"
+      <Button type="button" variant="ghost" className="h-11 rounded-xl w-full text-muted-foreground"
         onClick={() => { setStep('login'); setError(''); setCode('') }}>
         ← Back to login
       </Button>

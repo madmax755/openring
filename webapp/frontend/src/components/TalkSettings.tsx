@@ -4,7 +4,7 @@ import { Button } from '@/components/ui/button'
 import { Badge } from '@/components/ui/badge'
 import RingAuthForm from '@/components/RingAuthForm'
 import { micAvailability, PROBLEM_TEXT } from '@/hooks/useTalk'
-import { api, errorMessage } from '@/lib/api'
+import { api, ApiError, errorMessage } from '@/lib/api'
 import type { TalkStatus } from '@/types'
 
 /**
@@ -16,11 +16,19 @@ export default function TalkSettings({ onChanged }: { onChanged?: () => void }) 
   const [signingIn, setSigningIn] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  // A backend without two-way talk answers 404: no section, rather than a
+  // bare "Not found" under a "Checking…" that never finished.
+  const [unsupported, setUnsupported] = useState(false)
+  const [loadFailed, setLoadFailed] = useState(false)
 
   const load = useCallback(() => {
     api.get<TalkStatus>('/api/talk/status')
-      .then(setStatus)
-      .catch(e => setError(errorMessage(e, 'Could not load the talk status')))
+      .then(s => { setStatus(s); setLoadFailed(false); setError('') })
+      .catch(e => {
+        if (e instanceof ApiError && e.status === 404) { setUnsupported(true); return }
+        setLoadFailed(true)
+        setError(`Could not load the talk status: ${errorMessage(e, 'unknown error')}`)
+      })
   }, [])
   useEffect(load, [load])
 
@@ -38,6 +46,7 @@ export default function TalkSettings({ onChanged }: { onChanged?: () => void }) 
   }
 
   const insecure = micAvailability()
+  if (unsupported) return null
   const needsSignIn = !status?.enabled || status.status === 'reauth'
 
   return (
@@ -56,7 +65,7 @@ export default function TalkSettings({ onChanged }: { onChanged?: () => void }) 
         <div className="flex items-center justify-between gap-3 px-4 py-3.5">
           <div className="min-w-0">
             <p className="text-[15px]">
-              {!status ? 'Checking…'
+              {!status ? loadFailed ? 'Unavailable' : 'Checking…'
                 : status.status === 'reauth' ? 'Sign in again'
                 : status.enabled ? `On for ${status.cameras.length} camera${status.cameras.length === 1 ? '' : 's'}`
                 : 'Off'}
@@ -95,13 +104,13 @@ export default function TalkSettings({ onChanged }: { onChanged?: () => void }) 
                 Client Devices.
               </p>
               <RingAuthForm target="talk" onSuccess={() => { setSigningIn(false); load(); onChanged?.() }} />
-              <Button variant="ghost" className="w-full text-muted-foreground" onClick={() => setSigningIn(false)}>
+              <Button variant="ghost" className="h-11 w-full rounded-xl text-muted-foreground" onClick={() => setSigningIn(false)}>
                 Cancel
               </Button>
             </div>
           ) : (
             <div className="flex gap-2">
-              {needsSignIn && (
+              {needsSignIn && !loadFailed && (
                 <Button variant="soft" className="h-11 flex-1 rounded-xl" onClick={() => setSigningIn(true)}>
                   {status?.status === 'reauth' ? 'Sign in again' : 'Enable talk'}
                 </Button>

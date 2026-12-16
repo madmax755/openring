@@ -23,6 +23,8 @@ Keys live in `data/webapp/vapid.json` (auto-generated). **Back them up** or ever
 | Low battery | Below threshold (default 20%) |
 | Connection lost | Device offline |
 
+Each alert is titled with the camera name. Tapping it opens that camera live, with the **Talk** button ready if two-way talk is on; **See event** opens the event in the timeline with its clip. A doorbell alert is sent at once, and a picture is added a few seconds later when the camera is awake anyway (it is never woken just for a picture).
+
 Also: **quiet hours**, **muted cameras**, and **snooze** — [Phone setup → Snooze](/guide/phone#snooze) and [Settings](/configuration/settings#notifications).
 
 ## ntfy

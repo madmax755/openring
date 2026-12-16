@@ -1,7 +1,8 @@
 import { memo, useCallback, useEffect, useRef, useState } from 'react'
-import { Battery, BatteryFull, BatteryLow, BatteryMedium, Loader2, Maximize2, Play, Square, VideoOff, Wifi, WifiLow, X } from 'lucide-react'
+import { Battery, BatteryFull, BatteryLow, BatteryMedium, Loader2, Maximize2, Play, Square, VideoOff, Volume2, VolumeX, Wifi, WifiLow, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import TalkButton from '@/components/TalkButton'
+import { useBackToClose } from '@/hooks/useBackToClose'
 import { useModal } from '@/hooks/useModal'
 import { useVideoRtc } from '@/hooks/useVideoRtc'
 import { reportAspect, useAspect } from '@/lib/aspect'
@@ -71,6 +72,7 @@ function VideoPlayer({ streamName, label, status, snapshotUrl, onPictureChange }
   const [attempt, setAttempt] = useState(0)
   const [hasPicture, setHasPicture] = useState(false)
   const [phase, setPhase] = useState<StreamPhase>('connecting')
+  const [muted, setMuted] = useState(true)
   const [startedAt, setStartedAt] = useState(() => Date.now())
   const playerRef = useRef<VideoRtcElement | null>(null)
   const statusRef = useRef(status)
@@ -139,21 +141,43 @@ function VideoPlayer({ streamName, label, status, snapshotUrl, onPictureChange }
   useEffect(() => {
     const video = playerRef.current?.querySelector('video')
     if (!video) return
+    // video-rtc turns the browser's own controls on. They covered the Talk
+    // button and offered play/pause and a seek bar that mean nothing for a
+    // live feed; sound has its own button below. Re-applied on every load in
+    // case the player resets them when it reconnects.
+    const noControls = () => { video.controls = false }
+    noControls()
+    video.playsInline = true
     const update = () => reportAspect(streamName, video.videoWidth, video.videoHeight)
     const picture = () => { if (video.videoWidth > 0) setHasPicture(true) }
+    const sound = () => setMuted(video.muted)
     update()
     picture()
+    sound()
     video.addEventListener('resize', update)
     video.addEventListener('loadedmetadata', update)
+    video.addEventListener('loadedmetadata', noControls)
     video.addEventListener('playing', picture)
     video.addEventListener('loadeddata', picture)
+    video.addEventListener('volumechange', sound)
     return () => {
       video.removeEventListener('resize', update)
       video.removeEventListener('loadedmetadata', update)
+      video.removeEventListener('loadedmetadata', noControls)
       video.removeEventListener('playing', picture)
       video.removeEventListener('loadeddata', picture)
+      video.removeEventListener('volumechange', sound)
     }
   }, [streamName, rtcReady, mode, attempt, gaveUp])
+
+  const toggleSound = () => {
+    const video = playerRef.current?.querySelector('video')
+    if (!video) return
+    video.muted = !video.muted
+    // Unmuting is a user gesture, which is what lets a muted autoplay start
+    // its sound; resume in case the browser paused it on the way.
+    if (!video.muted) video.play().catch(() => { /* still playing muted */ })
+  }
 
   const markPicture = useCallback(() => setHasPicture(true), [])
 
@@ -183,7 +207,19 @@ function VideoPlayer({ streamName, label, status, snapshotUrl, onPictureChange }
           style={{ width: '100%', height: '100%', display: 'block' }}
         />
         {waiting}
-        <TransportSwitch label="MJPEG" title="Switch to the MJPEG fallback" playing={hasPicture}
+        {hasPicture && (
+          <button
+            type="button"
+            className="absolute bottom-[var(--ctl-b,0.75rem)] left-3 z-10 flex h-11 w-11 items-center justify-center rounded-full bg-black/55 text-white/90 ring-1 ring-white/10 transition-colors hover:bg-black/70 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            aria-label={muted ? `Turn sound on: ${label}` : `Turn sound off: ${label}`}
+            aria-pressed={!muted}
+            title={muted ? 'Sound on' : 'Sound off'}
+            onClick={toggleSound}
+          >
+            {muted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
+          </button>
+        )}
+        <TransportSwitch label="MJPEG" title="Switch to the MJPEG fallback"
           onClick={() => setMode('mjpeg')} />
       </div>
     )
@@ -204,25 +240,22 @@ function VideoPlayer({ streamName, label, status, snapshotUrl, onPictureChange }
       {/* Only offered when the user chose MJPEG; if the player script failed
           to load there is nothing to switch back to. */}
       {rtcReady && (
-        <TransportSwitch label="WebRTC" title="Switch back to WebRTC" playing={false}
+        <TransportSwitch label="WebRTC" title="Switch back to WebRTC"
           onClick={() => setMode('webrtc')} />
       )}
     </div>
   )
 }
 
-function TransportSwitch({ label, title, onClick, playing }: {
+function TransportSwitch({ label, title, onClick }: {
   label: string; title: string; onClick: () => void
-  /** Native controls are showing along the bottom edge. */
-  playing: boolean
 }) {
   return (
     <button
       type="button"
-      // top-right would collide with the card's expand button, the bottom edge
-      // with the native video controls — so it sits above those once they show,
-      // and in the corner (clear of the waiting panel) until then.
-      className={`absolute ${playing ? 'bottom-14 right-2' : 'bottom-3 right-3'} rounded-full bg-black/55 px-2.5 py-1 text-[11px] font-medium text-white/75 ring-1 ring-white/10 transition-colors hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring`}
+      // Bottom right: top right holds Stop and the expand button, bottom left
+      // the sound button, and the Talk button sits in the middle.
+      className="absolute bottom-[var(--ctl-b,0.75rem)] right-3 z-10 rounded-full bg-black/55 px-2.5 py-1 text-[11px] after:absolute after:-inset-x-1 after:-inset-y-[10px] after:content-[''] font-medium text-white/75 ring-1 ring-white/10 transition-colors hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       title={title}
       aria-label={title}
       onClick={onClick}
@@ -285,7 +318,7 @@ function StreamStatus({ phase, status, startedAt, snapshotUrl, onRetry }: {
             <p className="text-sm font-medium leading-snug">
               {status === 'failed' ? 'Ring could not start the stream.' : 'The camera did not respond.'}
             </p>
-            <Button size="sm" className="pointer-events-auto h-9 rounded-full px-4" onClick={onRetry}>
+            <Button size="sm" className="pointer-events-auto h-11 rounded-full px-4" onClick={onRetry}>
               Try again
             </Button>
           </>
@@ -511,6 +544,8 @@ function CameraCard({ camera, deviceState, snapshot, streamStatus, expandRequest
   }, [stop])
 
   useModal(dialogRef, expanded, collapse)
+  // The phone's Back closes the large view rather than leaving the app.
+  useBackToClose(expanded, collapse)
 
   // The page behind the large view must not scroll under a finger.
   useEffect(() => {
@@ -640,24 +675,27 @@ function CameraCard({ camera, deviceState, snapshot, streamStatus, expandRequest
           className={expanded
             // Full screen on a phone (either orientation); a framed dialog
             // where there is room around it. --avail-h is the height the
-            // picture may use, so a portrait feed never overflows.
+            // picture may use, so a portrait feed never overflows. --ctl-b lifts
+            // the controls on the picture clear of the home indicator where the
+            // picture reaches the bottom of the screen (a phone in landscape).
             ? `relative flex h-full w-full flex-col bg-black text-white focus:outline-none
                [--avail-h:calc(100dvh_-_3.5rem_-_var(--safe-top)_-_var(--safe-bottom))]
                short:[--avail-h:100dvh]
+               short:[--ctl-b:max(0.75rem,var(--safe-bottom))]
                roomy:h-auto roomy:max-w-6xl roomy:overflow-hidden roomy:rounded-2xl roomy:shadow-pop roomy:ring-1 roomy:ring-white/10 roomy:[--avail-h:calc(100dvh_-_9rem)]`
             : undefined}
           onClick={expanded ? e => e.stopPropagation() : undefined}
         >
           {expanded && (
             // Over the picture in landscape on a phone, above it otherwise.
-            <div className="z-10 flex shrink-0 items-center gap-2 px-3 pb-2 pt-[max(0.5rem,var(--safe-top))]
+            <div className="z-10 flex shrink-0 items-center gap-2 pb-2 pl-[max(0.75rem,var(--safe-left))] pr-[max(0.75rem,var(--safe-right))] pt-[max(0.5rem,var(--safe-top))]
               short:absolute short:inset-x-0 short:top-0 short:bg-gradient-to-b short:from-black/70 short:to-transparent
               roomy:pt-2">
               <span className="min-w-0 truncate pl-1 text-[15px] font-semibold">{camera.name}</span>
               {active && hasPicture && liveBadge}
               <span className="flex-1" />
               {active && (
-                <Button size="sm" variant="glass" className="h-10 rounded-full px-4" onClick={() => stop()}>
+                <Button size="sm" variant="glass" className="h-11 rounded-full px-4" onClick={() => stop()}>
                   <Square className="h-3.5 w-3.5 fill-current" /> Stop
                 </Button>
               )}
@@ -720,7 +758,7 @@ function CameraCard({ camera, deviceState, snapshot, streamStatus, expandRequest
             {!expanded && (
               <div className="absolute right-3 top-3 flex items-center gap-2">
                 {active && (
-                  <Button size="sm" variant="glass" className="h-10 rounded-full px-3.5" onClick={() => stop()}>
+                  <Button size="sm" variant="glass" className="h-11 rounded-full px-3.5" onClick={() => stop()}>
                     <Square className="h-3 w-3 fill-current" /> Stop
                   </Button>
                 )}
@@ -730,7 +768,7 @@ function CameraCard({ camera, deviceState, snapshot, streamStatus, expandRequest
                   ref={expandButtonRef}
                   size="icon"
                   variant="glass"
-                  className="h-10 w-10 rounded-full opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100"
+                  className="h-11 w-11 rounded-full opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100"
                   aria-label={`Open large view: ${camera.name}`}
                   title="Large view"
                   onClick={expand}
@@ -745,9 +783,12 @@ function CameraCard({ camera, deviceState, snapshot, streamStatus, expandRequest
             )}
 
             {/* Only once the picture is up: the camera is awake then, so the
-                talk session does not start a second wake-up in parallel. */}
-            {expanded && active && hasPicture && camera.talk && (
-              <TalkButton stream={camera.stream} label={camera.name} mediaRoot={dialogRef} />
+                talk session does not start a second wake-up in parallel.
+                Rendered in the card and the large view alike — it is the same
+                element, so expanding or collapsing mid-sentence keeps talking. */}
+            {active && hasPicture && camera.talk && (
+              <TalkButton stream={camera.stream} label={camera.name} mediaRoot={dialogRef}
+                compact={!expanded} />
             )}
 
             {active && stillWatching && (

@@ -45,7 +45,7 @@ export default function SetupWizard({ onFinished, ringAlreadyAuthenticated }: Pr
   const stepIndex = STEPS.findIndex(s => s.key === step)
 
   return (
-    <div className="min-h-[100dvh] flex items-center justify-center px-4 py-8 sm:p-6 pt-[max(2rem,var(--safe-top))] bg-[radial-gradient(ellipse_at_50%_-20%,hsl(var(--primary)/0.14),transparent_60%)]">
+    <div className="min-h-[100dvh] flex items-center justify-center px-4 py-8 sm:p-6 pt-[max(2rem,var(--safe-top))] pb-[max(2rem,var(--safe-bottom))] bg-[radial-gradient(ellipse_at_50%_-20%,hsl(var(--primary)/0.14),transparent_60%)]">
       <div className="w-full max-w-lg space-y-6">
 
         <div className="flex flex-col items-center gap-3">
@@ -134,7 +134,7 @@ function PreflightStep({ onNext }: { onNext: () => void }) {
     return (
       <div className="space-y-4">
         <p role="alert" className="text-sm text-destructive bg-destructive/10 rounded-md px-3 py-2">{error}</p>
-        <Button variant="outline" onClick={run} disabled={checking} className="w-full">
+        <Button variant="outline" onClick={run} disabled={checking} className="h-11 rounded-xl w-full">
           {checking ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
           Try again
         </Button>
@@ -163,11 +163,11 @@ function PreflightStep({ onNext }: { onNext: () => void }) {
       </div>
       {error && <p role="alert" className="text-sm text-destructive bg-destructive/10 rounded-md px-3 py-2">{error}</p>}
       <div className="flex gap-2">
-        <Button variant="outline" onClick={run} disabled={checking} className="flex-1">
+        <Button variant="outline" onClick={run} disabled={checking} className="h-11 rounded-xl flex-1">
           {checking ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
           Re-check
         </Button>
-        <Button onClick={onNext} disabled={!result.ok} className="flex-1">Continue</Button>
+        <Button onClick={onNext} disabled={!result.ok} className="h-11 rounded-xl flex-1">Continue</Button>
       </div>
       {!result.ok && (
         <p className="text-xs text-muted-foreground text-center">
@@ -265,7 +265,7 @@ function DiscoveryStep({ onNext }: { onNext: () => void }) {
         </div>
       )}
 
-      <Button onClick={onNext} className="w-full" disabled={nothingYet}>Continue</Button>
+      <Button onClick={onNext} className="h-11 rounded-xl w-full" disabled={nothingYet}>Continue</Button>
     </div>
   )
 }
@@ -350,7 +350,7 @@ function AlertsStep({ onNext }: { onNext: () => void }) {
     return (
       <div className="space-y-4">
         <p role="alert" className="text-sm text-destructive bg-destructive/10 rounded-md px-3 py-2">{error}</p>
-        <Button variant="outline" className="w-full" onClick={() => setLoadAttempt(n => n + 1)}>Try again</Button>
+        <Button variant="outline" className="h-11 rounded-xl w-full" onClick={() => setLoadAttempt(n => n + 1)}>Try again</Button>
       </div>
     )
   }
@@ -394,13 +394,13 @@ function AlertsStep({ onNext }: { onNext: () => void }) {
       <div className="grid grid-cols-2 gap-3">
         <div className="space-y-1.5">
           <Label htmlFor="w-duration" className="text-xs">Clip length (s)</Label>
-          <Input id="w-duration" type="number" min={10} max={300} className="h-8"
+          <Input id="w-duration" type="number" min={10} max={300} className="h-11"
             value={settings.record_duration}
             onChange={e => patch({ record_duration: parseInt(e.target.value) || 60 })} />
         </div>
         <div className="space-y-1.5">
           <Label htmlFor="w-retention" className="text-xs">Keep for (days)</Label>
-          <Input id="w-retention" type="number" min={0} className="h-8"
+          <Input id="w-retention" type="number" min={0} className="h-11"
             value={settings.retention_days}
             onChange={e => patch({ retention_days: parseInt(e.target.value) || 0 })} />
         </div>
@@ -408,13 +408,13 @@ function AlertsStep({ onNext }: { onNext: () => void }) {
 
       <div className="space-y-1.5">
         <Label htmlFor="w-notify" className="text-xs">Notification URL (optional)</Label>
-        <Input id="w-notify" type="url" placeholder="https://ntfy.sh/your-topic" className="h-8"
+        <Input id="w-notify" type="url" placeholder="https://ntfy.sh/your-topic" className="h-11"
           value={settings.notify_url}
           onChange={e => { patch({ notify_url: e.target.value }); setTestResult(null) }} />
         <p className="text-[10px] text-muted-foreground">
           ntfy.sh or Gotify. Push alerts for motion, doorbell, low battery and devices going offline.
         </p>
-        <Button type="button" variant="outline" size="sm" className="w-full"
+        <Button type="button" variant="outline" size="sm" className="h-11 w-full rounded-xl"
           disabled={testing || !settings.notify_url} onClick={test}>
           {testing && <Loader2 className="h-4 w-4 animate-spin" />}
           Send a test notification
@@ -430,7 +430,7 @@ function AlertsStep({ onNext }: { onNext: () => void }) {
 
       {error && <p role="alert" className="text-sm text-destructive bg-destructive/10 rounded-md px-3 py-2">{error}</p>}
 
-      <Button onClick={save} disabled={saving} className="w-full">
+      <Button onClick={save} disabled={saving} className="h-11 rounded-xl w-full">
         {saving && <Loader2 className="h-4 w-4 animate-spin" />}
         Continue
       </Button>
@@ -484,7 +484,7 @@ function DoneStep({ onFinish }: { onFinish: (password: string) => Promise<void> 
         <form className="space-y-3" onSubmit={e => { e.preventDefault(); if (canSet) done(password) }}>
           <div className="space-y-1.5">
             <Label htmlFor="w-password" className="text-xs">Dashboard password</Label>
-            <Input id="w-password" type="password" className="h-8"
+            <Input id="w-password" type="password" className="h-11"
               placeholder={`At least ${MIN_PASSWORD_LENGTH} characters`}
               autoComplete="new-password" autoFocus
               value={password} onChange={e => setPassword(e.target.value)} />
@@ -496,7 +496,7 @@ function DoneStep({ onFinish }: { onFinish: (password: string) => Promise<void> 
           </div>
           <div className="space-y-1.5">
             <Label htmlFor="w-password-confirm" className="text-xs">Repeat password</Label>
-            <Input id="w-password-confirm" type="password" className="h-8"
+            <Input id="w-password-confirm" type="password" className="h-11"
               autoComplete="new-password"
               value={confirm} onChange={e => setConfirm(e.target.value)} />
             {mismatch && <p className="text-xs text-destructive">The passwords do not match</p>}
@@ -504,7 +504,7 @@ function DoneStep({ onFinish }: { onFinish: (password: string) => Promise<void> 
 
           {error && <p className="text-sm text-destructive bg-destructive/10 rounded-md px-3 py-2">{error}</p>}
 
-          <Button type="submit" className="w-full" disabled={saving || !canSet}>
+          <Button type="submit" className="h-11 w-full rounded-xl" disabled={saving || !canSet}>
             {saving && <Loader2 className="h-4 w-4 animate-spin" />}
             Set password and open the dashboard
           </Button>
@@ -526,11 +526,11 @@ function DoneStep({ onFinish }: { onFinish: (password: string) => Promise<void> 
 
           {error && <p className="text-sm text-destructive bg-destructive/10 rounded-md px-3 py-2">{error}</p>}
 
-          <Button variant="destructive" className="w-full" disabled={saving} onClick={() => done('')}>
+          <Button variant="destructive" className="h-11 w-full rounded-xl" disabled={saving} onClick={() => done('')}>
             {saving && <Loader2 className="h-4 w-4 animate-spin" />}
             I understand, open without a password
           </Button>
-          <Button variant="outline" className="w-full" disabled={saving} onClick={() => setSkipping(false)}>
+          <Button variant="outline" className="h-11 w-full rounded-xl" disabled={saving} onClick={() => setSkipping(false)}>
             Back to setting a password
           </Button>
         </div>
