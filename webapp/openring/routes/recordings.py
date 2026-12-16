@@ -95,10 +95,13 @@ def _update_clip(device_id: str, filename: str, bookmarked: bool | None) -> None
                 marker.touch()
             elif bookmarked is False:
                 marker.unlink(missing_ok=True)
-            elif marker.exists():
-                raise HTTPException(409, "Remove the bookmark before deleting this recording")
             else:
-                path.unlink()
+                try:
+                    marker.lstat()
+                except FileNotFoundError:
+                    path.unlink()
+                else:
+                    raise HTTPException(409, "Remove the bookmark before deleting this recording")
     except FileNotFoundError as exc:
         raise HTTPException(404, "Clip not found") from exc
 

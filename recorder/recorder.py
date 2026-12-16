@@ -233,10 +233,13 @@ def _delete_unbookmarked(path: Path) -> bool:
     # The webapp locks the same clip when changing its bookmark.
     with path.open("rb") as clip:
         fcntl.flock(clip, fcntl.LOCK_EX)
-        if path.with_suffix(".mp4.bookmark").exists():
-            return False
-        path.unlink()
-        return True
+        # Only a confirmed missing marker permits deletion, even on a flaky NAS.
+        try:
+            path.with_suffix(".mp4.bookmark").lstat()
+        except FileNotFoundError:
+            path.unlink()
+            return True
+        return False
 
 
 def _all_clips() -> Iterator[tuple[float, int, Path]]:
