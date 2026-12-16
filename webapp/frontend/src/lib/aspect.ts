@@ -32,5 +32,5 @@ function subscribe(notify: () => void) {
 }
 
 export function useAspect(key: string | null | undefined): number {
-  return useSyncExternalStore(subscribe, () => (key && ratios.get(key)) || DEFAULT_ASPECT)
+  return useSyncExternalStore(subscribe, () => (key ? ratios.get(key) : undefined) ?? DEFAULT_ASPECT)
 }

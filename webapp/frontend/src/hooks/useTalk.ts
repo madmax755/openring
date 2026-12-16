@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { isRecord } from '@/lib/guards'
 
 /**
  * Two-way talk: the browser's microphone, sent to the doorbell's speaker.
@@ -38,11 +39,16 @@ const PC_CONFIG: RTCConfiguration = {
   iceServers: [{ urls: ['stun:stun.cloudflare.com:3478', 'stun:stun.l.google.com:19302'] }],
 }
 
+/** Optional in practice, whatever lib.dom says: older browsers lack both. */
+function mediaDevices(): Partial<MediaDevices> | undefined {
+  return navigator.mediaDevices
+}
+
 export function micAvailability(): TalkProblem | null {
   if (typeof window === 'undefined') return 'unsupported'
   // Browsers only offer the microphone to secure pages (HTTPS or localhost).
   if (!window.isSecureContext) return 'insecure'
-  if (!navigator.mediaDevices?.getUserMedia || typeof RTCPeerConnection === 'undefined') {
+  if (!mediaDevices()?.getUserMedia || typeof RTCPeerConnection === 'undefined') {
     return 'unsupported'
   }
   return null
@@ -191,7 +197,7 @@ export function useTalk(stream: string) {
         // Often recovers by itself; 'failed' follows if it does not.
       }
     })
-    ws.addEventListener('open', async () => {
+    const sendOffer = async () => {
       try {
         const offer = await pc.createOffer()
         await pc.setLocalDescription(offer)
@@ -199,25 +205,30 @@ export function useTalk(stream: string) {
       } catch (e) {
         fail('failed', e instanceof Error ? e.message : undefined)
       }
+    }
+    ws.addEventListener('open', () => {
+      void sendOffer()
     })
     ws.addEventListener('message', ev => {
       if (session.current !== s || typeof ev.data !== 'string') return
-      let msg: { type?: string; value?: string }
+      let msg: unknown
       try {
         msg = JSON.parse(ev.data)
       } catch {
         return
       }
-      if (msg.type === 'webrtc/answer' && msg.value) {
-        pc.setRemoteDescription({ type: 'answer', sdp: msg.value }).catch(e =>
-          fail('failed', e instanceof Error ? e.message : undefined),
-        )
-      } else if (msg.type === 'webrtc/candidate' && msg.value) {
-        pc.addIceCandidate({ candidate: msg.value, sdpMid: '0' }).catch(() => {
+      if (!isRecord(msg)) return
+      const value = typeof msg.value === 'string' ? msg.value : undefined
+      if (msg.type === 'webrtc/answer' && value) {
+        pc.setRemoteDescription({ type: 'answer', sdp: value }).catch((e: unknown) => {
+          fail('failed', e instanceof Error ? e.message : undefined)
+        })
+      } else if (msg.type === 'webrtc/candidate' && value) {
+        pc.addIceCandidate({ candidate: value, sdpMid: '0' }).catch(() => {
           /* ignore one bad candidate */
         })
       } else if (msg.type === 'error') {
-        fail('failed', msg.value)
+        fail('failed', value)
       }
     })
     ws.addEventListener('close', () => {
@@ -232,8 +243,6 @@ export function useTalk(stream: string) {
           fail('failed', 'The doorbell did not answer in time.')
         }
       }, TALK_CONNECT_TIMEOUT_MS),
-    )
-    s.timers.push(
       setTimeout(() => {
         if (session.current === s) end('Talk ended after 4 minutes. Press again to keep talking.')
       }, TALK_MAX_SESSION_MS),
@@ -269,9 +278,11 @@ export function useTalk(stream: string) {
     if (!starting.current) {
       const pending = open()
       starting.current = pending
-      pending.then(s => {
+      const transmitOnceOpen = async () => {
+        const s = await pending
         if (s && starting.current === pending) applyTransmit()
-      })
+      }
+      void transmitOnceOpen()
     }
   }, [open, applyTransmit, scheduleIdleClose])
 
@@ -306,6 +317,8 @@ export function useTalk(stream: string) {
       mounted.current = false
       end()
     }
+    // `stream` is deliberate: switching camera ends the session (the cleanup).
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- see above
   }, [stream, end])
 
   return { phase, transmitting, problem, detail, notice, press, release, toggle, end, reset }

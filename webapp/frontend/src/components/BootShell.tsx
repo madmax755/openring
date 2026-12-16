@@ -39,7 +39,7 @@ export default function BootShell({ error, onRetry }: Props) {
           )}
         </div>
       ) : (
-        <div className="mx-auto max-w-[1600px] px-safe pt-4 lg:pt-6" role="status" aria-label="Loading">
+        <output className="block mx-auto max-w-[1600px] px-safe pt-4 lg:pt-6" aria-label="Loading">
           <div className="overflow-hidden rounded-2xl border bg-card shadow-card lg:max-w-[calc(100%-452px)]">
             <div className="aspect-video animate-pulse bg-muted" />
             <div className="space-y-2 px-4 py-4">
@@ -47,7 +47,7 @@ export default function BootShell({ error, onRetry }: Props) {
               <div className="h-3 w-48 animate-pulse rounded bg-muted" />
             </div>
           </div>
-        </div>
+        </output>
       )}
     </div>
   )

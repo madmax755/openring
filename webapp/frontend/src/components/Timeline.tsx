@@ -12,12 +12,14 @@ import {
   Video,
   X,
 } from 'lucide-react'
-import { Button, buttonVariants } from '@/components/ui/button'
+import { Button } from '@/components/ui/button'
+import { buttonVariants } from '@/components/ui/button-variants'
 import { api, ApiError, errorMessage } from '@/lib/api'
 import { cameraName } from '@/lib/cameras'
 import { formatAbsoluteTime, formatClockTime, formatDayLabel, useDocumentVisible, useNow } from '@/lib/time'
 import { buildTimeline, clipSeconds, countToday, type ActivityKind, type TimelineItem } from '@/lib/timeline'
-import { cn } from '@/lib/utils'
+import { useLatest } from '@/hooks/useLatest'
+import { cn, type EffectCleanup } from '@/lib/utils'
 import type { Camera, Clip, RingEvent } from '@/types'
 
 interface Props {
@@ -131,24 +133,37 @@ export default function Timeline({
   }, [])
 
   useEffect(() => {
-    load()
+    // oxlint-disable-next-line react/set-state-in-effect -- the first load shows the busy state as it starts, as every load does
+    void load()
   }, [load])
 
   // New clips appear by themselves: follow each event with a few re-reads.
-  useEffect(() => {
-    if (!lastEventAt) return
+  useEffect((): EffectCleanup => {
+    if (!lastEventAt) return undefined
     let cancelled = false
     let timer: ReturnType<typeof setTimeout> | undefined
     let step = 0
     let changed = false
     let previous = signature.current
+    /** When the next re-read is due, or null once they have all run. */
+    const nextDue = () => {
+      const after = FOLLOW_UP_AFTER_MS[step]
+      return after === undefined ? null : lastEventAt + after
+    }
     // Opened long after the event: the load on mount already covers the past.
-    while (step < FOLLOW_UP_AFTER_MS.length && lastEventAt + FOLLOW_UP_AFTER_MS[step] <= Date.now()) step++
+    for (let due = nextDue(); due !== null && due <= Date.now(); due = nextDue()) step++
 
     const schedule = () => {
-      if (cancelled || step >= FOLLOW_UP_AFTER_MS.length) return
-      const due = lastEventAt + FOLLOW_UP_AFTER_MS[step++]
-      timer = setTimeout(run, Math.max(due - Date.now(), 0))
+      if (cancelled) return
+      const due = nextDue()
+      if (due === null) return
+      step++
+      timer = setTimeout(
+        () => {
+          void run()
+        },
+        Math.max(due - Date.now(), 0),
+      )
     }
     const run = async () => {
       // Hidden: skip this one; becoming visible re-reads a stale list anyway.
@@ -175,7 +190,7 @@ export default function Timeline({
 
   // Back from the background with a list that may have aged meanwhile.
   useEffect(() => {
-    if (visible && loadedAt.current && Date.now() - loadedAt.current > STALE_AFTER_MS) load()
+    if (visible && loadedAt.current && Date.now() - loadedAt.current > STALE_AFTER_MS) void load()
   }, [visible, load])
 
   const deleteClip = useCallback(async (clip: Clip) => {
@@ -203,9 +218,15 @@ export default function Timeline({
     }
   }, [])
 
+  const onDeleteClip = useCallback(
+    (clip: Clip) => {
+      void deleteClip(clip)
+    },
+    [deleteClip],
+  )
+
   const items = useMemo(() => buildTimeline(events, clips ?? []), [events, clips])
-  const itemsRef = useRef(items)
-  itemsRef.current = items
+  const itemsRef = useLatest(items)
 
   // Deep link: clear the filters that could hide the event, page far enough
   // down to reach it, open it, and scroll to it once it is rendered.
@@ -213,13 +234,16 @@ export default function Timeline({
   useEffect(() => {
     if (!focusEvent) return
     const key = `e:${focusEvent.id}`
+    // A deep link arrives from outside (a notification tap): it resets the
+    // filters once, as a click on them would, rather than being derived state.
+    // oxlint-disable-next-line react/set-state-in-effect -- see above
     setKindFilter('all')
     setCameraFilter('all')
     const index = itemsRef.current.findIndex(i => i.key === key)
     if (index >= 0) setLimit(l => Math.max(l, Math.ceil((index + 1) / PAGE_SIZE) * PAGE_SIZE))
     setOpenKey(key)
     pendingScroll.current = key
-  }, [focusEvent])
+  }, [focusEvent, itemsRef])
   useEffect(() => {
     const key = pendingScroll.current
     if (!key) return
@@ -251,11 +275,14 @@ export default function Timeline({
   // Only the visible slice is grouped — and only it is ever turned into DOM.
   const days = useMemo(() => {
     const groups: { label: string; items: TimelineItem[] }[] = []
+    let last: (typeof groups)[number] | undefined
     for (const item of filtered.slice(0, limit)) {
       const label = formatDayLabel(item.time, now)
-      const last = groups[groups.length - 1]
       if (last && last.label === label) last.items.push(item)
-      else groups.push({ label, items: [item] })
+      else {
+        last = { label, items: [item] }
+        groups.push(last)
+      }
     }
     return groups
   }, [filtered, limit, now])
@@ -288,6 +315,7 @@ export default function Timeline({
 
       {/* Filters */}
       <div className="mt-4 flex flex-wrap items-center gap-2">
+        {/* oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- a <fieldset> cannot be a flex container in older mobile browsers */}
         <div role="group" aria-label="Filter by type" className="flex min-w-0 flex-1 rounded-xl bg-muted p-1">
           {KIND_FILTERS.map(f => (
             <button
@@ -316,7 +344,9 @@ export default function Timeline({
           title="Reload recordings"
           aria-label="Reload recordings"
           disabled={busy}
-          onClick={() => load()}
+          onClick={() => {
+            void load()
+          }}
         >
           <RefreshCw className={`h-4 w-4 ${busy ? 'animate-spin' : ''}`} />
         </Button>
@@ -340,7 +370,7 @@ export default function Timeline({
         )}
       </div>
 
-      {(loadError || actionError) && (
+      {(!!loadError || !!actionError) && (
         <div
           role="alert"
           className="mt-3 flex items-start justify-between gap-3 rounded-xl bg-destructive/10 px-4 py-3 text-sm text-destructive"
@@ -349,7 +379,10 @@ export default function Timeline({
           <button
             type="button"
             className="-my-3 min-h-[44px] shrink-0 px-1 font-medium underline underline-offset-2"
-            onClick={() => (actionError ? setActionError(null) : load())}
+            onClick={() => {
+              if (actionError) setActionError(null)
+              else void load()
+            }}
           >
             {actionError ? 'Dismiss' : 'Retry'}
           </button>
@@ -393,7 +426,7 @@ export default function Timeline({
                     open={openKey === item.key}
                     deleting={!!item.clip && deleting === item.clip.path}
                     onToggle={() => setOpenKey(k => (k === item.key ? null : item.key))}
-                    onDelete={deleteClip}
+                    onDelete={onDeleteClip}
                   />
                 ))}
               </ul>
@@ -411,12 +444,9 @@ export default function Timeline({
             </Button>
           )}
           {clips === null && (
-            <p
-              className="mt-3 flex items-center justify-center gap-2 text-xs text-muted-foreground"
-              role="status"
-            >
+            <output className="mt-3 flex items-center justify-center gap-2 text-xs text-muted-foreground">
               <Loader2 className="h-3.5 w-3.5 animate-spin" /> Loading recordings…
-            </p>
+            </output>
           )}
         </>
       )}
@@ -541,7 +571,7 @@ const TimelineRow = memo(function TimelineRow({
               <ImageIcon className="h-4 w-4" />
             )}
             <span className="tabular-nums">
-              {open ? 'Close' : clip ? (seconds != null ? formatDuration(seconds) : 'Play') : 'View'}
+              {open ? 'Close' : clip ? (seconds !== null ? formatDuration(seconds) : 'Play') : 'View'}
             </span>
           </Button>
         )}
@@ -551,7 +581,7 @@ const TimelineRow = memo(function TimelineRow({
         <div className="mt-3 animate-fade-in">
           {!clip ? (
             <img
-              src={thumb!}
+              src={thumb ?? undefined}
               alt={`${meta.title} at ${time}`}
               className="max-h-[70vh] w-full rounded-xl bg-black object-contain"
             />
@@ -564,6 +594,7 @@ const TimelineRow = memo(function TimelineRow({
               minute.
             </p>
           ) : (
+            // oxlint-disable-next-line jsx-a11y/media-has-caption -- camera recordings have no captions to offer
             <video
               src={clipUrl(clip)}
               poster={thumb ?? undefined}
@@ -610,7 +641,7 @@ const TimelineRow = memo(function TimelineRow({
 
 function TimelineSkeleton() {
   return (
-    <div className="mt-4 space-y-2" role="status" aria-label="Loading activity">
+    <output className="block mt-4 space-y-2" aria-label="Loading activity">
       {[0, 1, 2].map(i => (
         <div key={i} className="flex items-center gap-3 rounded-2xl border bg-card p-3">
           <div className="h-10 w-10 animate-pulse rounded-xl bg-muted" />
@@ -620,6 +651,6 @@ function TimelineSkeleton() {
           </div>
         </div>
       ))}
-    </div>
+    </output>
   )
 }

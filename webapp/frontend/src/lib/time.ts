@@ -106,11 +106,12 @@ export function formatClockTime(time: TimeInput): string {
   return date.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })
 }
 
+const startOfDay = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()
+
 /** "Today", "Yesterday", or a date — the heading for a group of recordings. */
 export function formatDayLabel(time: TimeInput, now: number = Date.now()): string {
   const date = new Date(time)
   if (Number.isNaN(date.getTime())) return 'Unknown date'
-  const startOfDay = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()
   // Rounded: a day is 23 or 25 hours long when the clocks change.
   const days = Math.round((startOfDay(new Date(now)) - startOfDay(date)) / 86_400_000)
   if (days === 0) return 'Today'

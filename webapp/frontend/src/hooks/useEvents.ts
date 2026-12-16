@@ -1,5 +1,7 @@
-import { useEffect, useRef, useState } from 'react'
-import type { DeviceStates, RingEvent, StreamStatus, StreamStatuses } from '@/types'
+import { useEffect, useState } from 'react'
+import { useLatest } from '@/hooks/useLatest'
+import { isRecord } from '@/lib/guards'
+import type { DeviceState, DeviceStates, RingEvent, StreamStatus, StreamStatuses } from '@/types'
 
 export interface EventHandlers {
   onEvent?: (event: RingEvent) => void
@@ -22,9 +24,17 @@ const RECONNECT_MAX_MS = 30_000
 const HIDDEN_CLOSE_MS = 60_000
 const MAX_EVENTS = 100
 
-const STREAM_STATUSES: readonly string[] = ['inactive', 'activating', 'active', 'failed']
+const STREAM_STATUSES: ReadonlySet<string> = new Set(['inactive', 'activating', 'active', 'failed'])
 const isStreamStatus = (value: unknown): value is StreamStatus =>
-  typeof value === 'string' && STREAM_STATUSES.includes(value)
+  typeof value === 'string' && STREAM_STATUSES.has(value)
+
+// The socket's payloads come from this app's own backend, so beyond what the
+// code below relies on (an object, an event's id) their shape is trusted.
+const isRingEvent = (value: unknown): value is RingEvent =>
+  isRecord(value) && typeof value.id === 'string' && value.id !== ''
+const isRingEventList = (value: unknown): value is RingEvent[] => Array.isArray(value)
+const isDeviceState = (value: unknown): value is DeviceState => isRecord(value)
+const isDeviceStates = (value: unknown): value is DeviceStates => isRecord(value)
 
 /**
  * When a snapshot was taken. The message carries only an opaque version, so:
@@ -48,8 +58,7 @@ export function useEvents(handlers: EventHandlers = {}) {
   const [connected, setConnected] = useState(false)
   // Read through a ref so the socket is not torn down whenever the caller
   // re-renders with new closures.
-  const handlersRef = useRef(handlers)
-  handlersRef.current = handlers
+  const handlersRef = useLatest(handlers)
 
   useEffect(() => {
     let ws: WebSocket | null = null
@@ -64,22 +73,23 @@ export function useEvents(handlers: EventHandlers = {}) {
     let closed = false
 
     function handleMessage(raw: unknown, openedAt: number) {
-      let msg: Record<string, unknown>
+      let payload: unknown
       try {
-        msg = JSON.parse(String(raw))
+        payload = JSON.parse(String(raw))
       } catch {
         return
       }
-      if (!msg || typeof msg !== 'object') return
+      if (!isRecord(payload)) return
+      const msg = payload
 
       if (msg.type === 'history') {
-        if (Array.isArray(msg.data)) {
-          setEvents(msg.data as RingEvent[])
+        if (isRingEventList(msg.data)) {
+          setEvents(msg.data)
           setHistoryLoaded(true)
         }
       } else if (msg.type === 'event') {
-        const event = msg.data as RingEvent | undefined
-        if (!event?.id) return
+        const event = msg.data
+        if (!isRingEvent(event)) return
         // De-duplicated: an event can arrive both live and in the `history`
         // of a reconnect that raced it.
         setEvents(prev => [event, ...prev.filter(e => e.id !== event.id)].slice(0, MAX_EVENTS))
@@ -88,8 +98,8 @@ export function useEvents(handlers: EventHandlers = {}) {
         // The same event, now with more to it (its thumbnail). Replaced in
         // place; an event this page never saw is not added — it is either
         // older than the list or arrives with the next history.
-        const event = msg.data as RingEvent | undefined
-        if (!event?.id) return
+        const event = msg.data
+        if (!isRingEvent(event)) return
         setEvents(prev => {
           const index = prev.findIndex(e => e.id === event.id)
           if (index === -1) return prev
@@ -98,11 +108,12 @@ export function useEvents(handlers: EventHandlers = {}) {
           return next
         })
       } else if (msg.type === 'device_states') {
-        if (msg.data && typeof msg.data === 'object') setDeviceStates(msg.data as DeviceStates)
+        if (isDeviceStates(msg.data)) setDeviceStates(msg.data)
       } else if (msg.type === 'device_state') {
-        if (typeof msg.device_id !== 'string' || !msg.data) return
+        const state = msg.data
+        if (typeof msg.device_id !== 'string' || !isDeviceState(state)) return
         const id = msg.device_id
-        setDeviceStates(prev => ({ ...prev, [id]: msg.data as DeviceStates[string] }))
+        setDeviceStates(prev => ({ ...prev, [id]: state }))
       } else if (msg.type === 'stream_statuses') {
         if (!msg.data || typeof msg.data !== 'object') return
         const next: StreamStatuses = {}
@@ -144,21 +155,26 @@ export function useEvents(handlers: EventHandlers = {}) {
       let opened = false
       let openedAt = 0
 
-      socket.onopen = () => {
+      // Every handler ignores a socket that is no longer `ws`: one dropped as
+      // stale (see onVisibility) still closes, but must not touch the state.
+      socket.addEventListener('open', () => {
+        if (ws !== socket) return
         opened = true
         openedAt = Date.now()
         retryDelay = RECONNECT_MIN_MS
         setConnected(true)
         if (everOpened) handlersRef.current.onReconnect?.()
         everOpened = true
-      }
-      socket.onmessage = e => handleMessage(e.data, openedAt)
+      })
+      socket.addEventListener('message', e => {
+        if (ws === socket) handleMessage(e.data, openedAt)
+      })
 
       const ping = setInterval(() => {
         if (socket.readyState === WebSocket.OPEN) socket.send('ping')
       }, 30000)
 
-      socket.onclose = () => {
+      socket.addEventListener('close', () => {
         clearInterval(ping)
         if (ws !== socket) return // replaced by a newer socket; nothing to do
         ws = null
@@ -177,7 +193,7 @@ export function useEvents(handlers: EventHandlers = {}) {
         // Back off: a Pi that is rebooting does not need a knock every 3 s
         // from every open tab.
         retryDelay = Math.min(retryDelay * 2, RECONNECT_MAX_MS)
-      }
+      })
     }
 
     function onVisibility() {
@@ -197,10 +213,9 @@ export function useEvents(handlers: EventHandlers = {}) {
         // Background timers are throttled or frozen, so the close above may
         // never have run — and a socket that slept through a phone's standby
         // is often dead without having noticed. Start clean.
+        // Its handlers go quiet as soon as it is no longer `ws`.
         const stale = ws
         ws = null
-        stale.onopen = null
-        stale.onmessage = null
         stale.close()
         setConnected(false)
         setStreamStatuses({})
@@ -230,7 +245,7 @@ export function useEvents(handlers: EventHandlers = {}) {
       clearTimeout(hiddenTimer)
       ws?.close()
     }
-  }, [])
+  }, [handlersRef])
 
   return { events, deviceStates, streamStatuses, connected, historyLoaded }
 }

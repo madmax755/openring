@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import type { EffectCleanup } from '@/lib/utils'
 
 let registration: Promise<boolean> | null = null
 
@@ -15,21 +16,23 @@ const VIDEO_RTC_URL = '/proxy/go2rtc/video-rtc.js'
  * injecting the script therefore left <video-rtc> permanently unregistered, so
  * every player silently fell back to MJPEG and WebRTC never ran at all.
  */
+function isElementClass(value: unknown): value is CustomElementConstructor {
+  return typeof value === 'function'
+}
+
 function registerVideoRtc(): Promise<boolean> {
-  if (!registration) {
-    registration = import(/* @vite-ignore */ VIDEO_RTC_URL)
-      .then((mod: Record<string, unknown>) => {
-        const VideoRTC = (mod.VideoRTC ?? mod.default) as CustomElementConstructor | undefined
-        if (!VideoRTC) throw new Error('video-rtc.js exported no VideoRTC class')
-        if (!customElements.get('video-rtc')) customElements.define('video-rtc', VideoRTC)
-        return true
-      })
-      .catch(err => {
-        console.error('go2rtc video-rtc.js could not be loaded:', err)
-        registration = null // allow a retry on the next mount
-        return false
-      })
-  }
+  registration ??= import(/* @vite-ignore */ VIDEO_RTC_URL)
+    .then((mod: Record<string, unknown>) => {
+      const VideoRTC = mod.VideoRTC ?? mod.default
+      if (!isElementClass(VideoRTC)) throw new Error('video-rtc.js exported no VideoRTC class')
+      if (!customElements.get('video-rtc')) customElements.define('video-rtc', VideoRTC)
+      return true
+    })
+    .catch((err: unknown) => {
+      console.error('go2rtc video-rtc.js could not be loaded:', err)
+      registration = null // allow a retry on the next mount
+      return false
+    })
   return registration
 }
 
@@ -57,12 +60,14 @@ export function useVideoRtc(): VideoRtcState {
       : 'loading',
   )
 
-  useEffect(() => {
-    if (state !== 'loading') return
+  useEffect((): EffectCleanup => {
+    if (state !== 'loading') return undefined
     let cancelled = false
-    registerVideoRtc().then(ok => {
+    const load = async () => {
+      const ok = await registerVideoRtc()
       if (!cancelled) setState(ok ? 'ready' : 'failed')
-    })
+    }
+    void load()
     return () => {
       cancelled = true
     }

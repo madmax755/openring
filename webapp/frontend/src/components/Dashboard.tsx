@@ -21,6 +21,7 @@ import { SnoozeBanner, SnoozeButton } from '@/components/SnoozeControl'
 import { ThemeToggle } from '@/components/ThemeToggle'
 import Timeline from '@/components/Timeline'
 import { useEvents } from '@/hooks/useEvents'
+import { useLatest } from '@/hooks/useLatest'
 import { preloadVideoRtc } from '@/hooks/useVideoRtc'
 import { api, errorMessage } from '@/lib/api'
 import { takeBoot } from '@/lib/boot'
@@ -28,13 +29,16 @@ import { findCamera, mergeCameras } from '@/lib/cameras'
 import { useMediaQuery } from '@/lib/time'
 import { clearRoute, parseRoute, type Route } from '@/lib/route'
 import { loadSnooze, useSnooze } from '@/lib/snooze'
-import { cn } from '@/lib/utils'
+import { cn, type EffectCleanup } from '@/lib/utils'
 import type { Camera, RingEvent, SnapshotInfo } from '@/types'
 
 // Most visits never open these, so they are not part of the first download.
 // The import functions are kept so the chunks can be warmed up ahead of a tap.
 const importSettings = () => import('@/components/SettingsSheet')
 const SettingsSheet = lazy(importSettings)
+const warmSettings = () => {
+  void importSettings().catch(() => {})
+}
 
 // Several cameras on a wide screen share the row (auto-fit); min(100%, …)
 // keeps a single column from overflowing small phones.
@@ -97,8 +101,7 @@ export default function Dashboard({ onConnectionRefused }: Props) {
   const isDesktop = useMediaQuery('(min-width: 1024px)')
 
   const toastTimers = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map())
-  const camerasRef = useRef(cameras)
-  camerasRef.current = cameras
+  const camerasRef = useLatest(cameras)
   // Arrival time of the latest snapshot message per device.
   const snapshotSeen = useRef<Record<string, number>>({})
   const resyncTimer = useRef<ReturnType<typeof setTimeout>>()
@@ -138,28 +141,37 @@ export default function Dashboard({ onConnectionRefused }: Props) {
   }, [])
 
   useEffect(() => {
-    loadCameras(true)
+    // oxlint-disable-next-line react/set-state-in-effect -- the first load shows the refreshing state as it starts, as every load does
+    void loadCameras(true)
+  }, [loadCameras])
+
+  // For the settings sheet, which only needs to know that it may start a reload.
+  const reloadCameras = useCallback(() => {
+    void loadCameras()
   }, [loadCameras])
 
   /**
    * Re-fetches thumbnails whose update may have been missed. `since`: skip the
    * cameras that announced a snapshot after that time — they are current.
    */
-  const refreshSnapshots = useCallback((since = Infinity) => {
-    const stamp = `r${Date.now()}`
-    setSnapshots(prev => {
-      const next = { ...prev }
-      let changed = false
-      for (const cam of camerasRef.current) {
-        const id = cam.device_id
-        if (!id || !(cam.has_snapshot || prev[id])) continue
-        if ((snapshotSeen.current[id] ?? 0) >= since) continue
-        next[id] = { version: stamp, takenAt: null }
-        changed = true
-      }
-      return changed ? next : prev
-    })
-  }, [])
+  const refreshSnapshots = useCallback(
+    (since = Infinity) => {
+      const stamp = `r${Date.now()}`
+      setSnapshots(prev => {
+        const next = { ...prev }
+        let changed = false
+        for (const cam of camerasRef.current) {
+          const id = cam.device_id
+          if (!id || !(cam.has_snapshot || prev[id])) continue
+          if ((snapshotSeen.current[id] ?? 0) >= since) continue
+          next[id] = { version: stamp, takenAt: null }
+          changed = true
+        }
+        return changed ? next : prev
+      })
+    },
+    [camerasRef],
+  )
 
   const { events, deviceStates, streamStatuses, connected, historyLoaded } = useEvents({
     onEvent: ev => {
@@ -183,21 +195,20 @@ export default function Dashboard({ onConnectionRefused }: Props) {
       // lets a server that re-announces snapshots on connect go first, so
       // those are not fetched twice.
       const reconnectedAt = Date.now()
-      loadCameras()
+      void loadCameras()
       clearTimeout(resyncTimer.current)
       resyncTimer.current = setTimeout(() => refreshSnapshots(reconnectedAt), 2000)
     },
     onConnectFailed: onConnectionRefused,
   })
 
-  useEffect(() => {
-    if (connected) setEverConnected(true)
-  }, [connected])
+  // Adjusted while rendering rather than in an effect: it only ever flips once.
+  if (connected && !everConnected) setEverConnected(true)
 
   useEffect(() => {
     const timers = toastTimers.current
     return () => {
-      timers.forEach(clearTimeout)
+      timers.forEach(timer => clearTimeout(timer))
       timers.clear()
       clearTimeout(resyncTimer.current)
     }
@@ -207,8 +218,8 @@ export default function Dashboard({ onConnectionRefused }: Props) {
   // the go2rtc player (otherwise requested only on "start stream", in front of
   // an already slow start).
   const hasCameras = cameras.length > 0
-  useEffect(() => {
-    if (!camsLoaded) return
+  useEffect((): EffectCleanup => {
+    if (!camsLoaded) return undefined
     return whenIdle(() => {
       if (hasCameras) preloadVideoRtc()
       // Whether alerts are snoozed — shown on the bell. After the first
@@ -216,6 +227,16 @@ export default function Dashboard({ onConnectionRefused }: Props) {
       void loadSnooze()
     })
   }, [camsLoaded, hasCameras])
+
+  // A doorbell toast tapped: the large live view of that camera, on top.
+  const watchLive = useCallback(
+    (cameraId: string, toastId: string) => {
+      setExpandRequest({ cameraId, token: Date.now() })
+      setSettingsOpen(false)
+      removeToast(toastId)
+    },
+    [removeToast],
+  )
 
   const showNotice = useCallback((text: string) => {
     const id = Date.now() + Math.random()
@@ -234,6 +255,9 @@ export default function Dashboard({ onConnectionRefused }: Props) {
     if (!route) return
     if (route.type === 'activity') {
       clearRoute()
+      // A deep link is consumed in an effect: it waits for its data, and acting
+      // on it touches history, scrolling and timers — nothing to derive in render.
+      // oxlint-disable-next-line react/set-state-in-effect -- see above
       setRoute(null)
       requestAnimationFrame(() => activityRef.current?.scrollIntoView({ block: 'start' }))
     } else if (route.type === 'live') {
@@ -264,8 +288,8 @@ export default function Dashboard({ onConnectionRefused }: Props) {
   // Bottom bar highlight: has the page been scrolled to the activity? On a
   // phone it starts half-way down the first screen, so "on screen" is not
   // enough — its heading has to have reached the top third.
-  useEffect(() => {
-    if (isDesktop) return
+  useEffect((): EffectCleanup => {
+    if (isDesktop) return undefined
     let frame = 0
     const update = () => {
       frame = 0
@@ -283,19 +307,18 @@ export default function Dashboard({ onConnectionRefused }: Props) {
       window.removeEventListener('scroll', onScroll)
       window.removeEventListener('resize', onScroll)
     }
+    // camsLoaded: the activity section moves down once the camera cards are in.
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- see above
   }, [isDesktop, camsLoaded])
 
   const refresh = () => {
-    loadCameras()
+    void loadCameras()
     refreshSnapshots()
   }
 
   const openSettings = () => {
     setSettingsUsed(true)
     setSettingsOpen(true)
-  }
-  const warmSettings = () => {
-    void importSettings().catch(() => {})
   }
 
   const chimes = useMemo(() => Object.values(deviceStates).filter(d => d.type === 'chime'), [deviceStates])
@@ -401,7 +424,7 @@ export default function Dashboard({ onConnectionRefused }: Props) {
                 variant="outline"
                 className="h-11 shrink-0 rounded-full px-4"
                 disabled={refreshing}
-                onClick={() => loadCameras()}
+                onClick={reloadCameras}
               >
                 Retry
               </Button>
@@ -425,7 +448,7 @@ export default function Dashboard({ onConnectionRefused }: Props) {
                   variant="outline"
                   className="mt-1 h-11 rounded-full px-5"
                   disabled={refreshing}
-                  onClick={() => loadCameras()}
+                  onClick={reloadCameras}
                 >
                   {refreshing && <Loader2 className="h-4 w-4 animate-spin" />}
                   Check again
@@ -501,10 +524,9 @@ export default function Dashboard({ onConnectionRefused }: Props) {
       )}
 
       {/* Toasts: above the bottom bar on a phone, bottom-right on a desktop */}
-      <div
+      <output
         className="pointer-events-none fixed bottom-[calc(5rem+var(--safe-bottom))] left-[max(0.75rem,var(--safe-left))] right-[max(0.75rem,var(--safe-right))] z-40 flex flex-col items-stretch gap-2
         lg:inset-x-auto lg:bottom-6 lg:right-6 lg:w-[380px]"
-        role="status"
         aria-live="polite"
       >
         {notices.map(notice => (
@@ -516,78 +538,23 @@ export default function Dashboard({ onConnectionRefused }: Props) {
             <span className="flex-1">{notice.text}</span>
           </div>
         ))}
-        {toasts.map(event => {
-          const isPerson = event.kind === 'motion' && event.person_detected
-          const camera = findCamera(cameras, event.device_id)
-          const tint =
-            event.kind === 'ding'
-              ? 'bg-primary/10 text-primary'
-              : isPerson
-                ? 'bg-person/10 text-person'
-                : 'bg-motion/10 text-motion'
-          const Icon = event.kind === 'ding' ? Bell : isPerson ? PersonStanding : Footprints
-          // Someone is at the door: one tap to the large live view. The stream
-          // is usually already running for the recording, so it starts fast.
-          // Only ever on a tap — nothing here wakes a camera by itself.
-          const watch =
-            event.kind === 'ding' && camera
-              ? () => {
-                  setExpandRequest({ cameraId: camera.id, token: Date.now() })
-                  setSettingsOpen(false)
-                  removeToast(event.id)
-                }
-              : null
-          return (
-            <div
-              key={event.id}
-              className={cn(
-                'pointer-events-auto flex items-stretch rounded-2xl border bg-elevated shadow-pop animate-rise-in',
-                event.kind === 'ding' && 'border-primary/40',
-              )}
-            >
-              <button
-                type="button"
-                className="flex min-w-0 flex-1 items-center gap-3 rounded-l-2xl py-3 pl-3 pr-2 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-                title={watch ? 'Watch live' : 'Dismiss'}
-                onClick={watch ?? (() => removeToast(event.id))}
-              >
-                <span className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${tint}`}>
-                  <Icon className="h-[18px] w-[18px]" />
-                </span>
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate text-[15px] font-semibold">
-                    {event.kind === 'motion'
-                      ? isPerson
-                        ? 'Person detected'
-                        : 'Motion detected'
-                      : 'Doorbell rang'}
-                  </span>
-                  <span className="block truncate text-[13px] text-muted-foreground">
-                    {camera?.name ?? event.device_id}
-                    {watch && <span className="font-medium text-primary"> · Tap to watch live</span>}
-                  </span>
-                </span>
-              </button>
-              <button
-                type="button"
-                aria-label="Dismiss notification"
-                title="Dismiss"
-                className="flex w-12 shrink-0 items-center justify-center rounded-r-2xl text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-                onClick={() => removeToast(event.id)}
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-          )
-        })}
-      </div>
+        {toasts.map(event => (
+          <EventToast
+            key={event.id}
+            event={event}
+            camera={findCamera(cameras, event.device_id)}
+            onWatch={watchLive}
+            onDismiss={removeToast}
+          />
+        ))}
+      </output>
 
       {settingsUsed && (
         <Suspense fallback={null}>
           <SettingsSheet
             open={settingsOpen}
             onOpenChange={setSettingsOpen}
-            onCamerasChanged={loadCameras}
+            onCamerasChanged={reloadCameras}
             cameras={cameras}
           />
         </Suspense>
@@ -600,16 +567,15 @@ function SectionHeading({ title, count }: { title: string; count?: number }) {
   return (
     <div className="mb-3 flex items-baseline justify-between">
       <h2 className="text-lg font-semibold tracking-tight">{title}</h2>
-      {count != null && <span className="text-sm text-muted-foreground tabular-nums">{count}</span>}
+      {count !== undefined && <span className="text-sm text-muted-foreground tabular-nums">{count}</span>}
     </div>
   )
 }
 
 function CameraSkeleton() {
   return (
-    <div
-      className="overflow-hidden rounded-2xl border bg-card shadow-card"
-      role="status"
+    <output
+      className="block overflow-hidden rounded-2xl border bg-card shadow-card"
       aria-label="Loading cameras"
     >
       <div className="aspect-video animate-pulse bg-muted" />
@@ -617,7 +583,7 @@ function CameraSkeleton() {
         <div className="h-4 w-32 animate-pulse rounded bg-muted" />
         <div className="h-3 w-48 animate-pulse rounded bg-muted" />
       </div>
-    </div>
+    </output>
   )
 }
 
@@ -648,5 +614,68 @@ function NavButton({
       <Icon className="h-[22px] w-[22px]" strokeWidth={active ? 2.25 : 1.75} />
       {label}
     </button>
+  )
+}
+
+/** A ring or motion toast; a ring offers the camera's large live view. */
+function EventToast({
+  event,
+  camera,
+  onWatch,
+  onDismiss,
+}: {
+  event: RingEvent
+  camera: Camera | undefined
+  onWatch: (cameraId: string, toastId: string) => void
+  onDismiss: (toastId: string) => void
+}) {
+  const isPerson = event.kind === 'motion' && event.person_detected
+  const tint =
+    event.kind === 'ding'
+      ? 'bg-primary/10 text-primary'
+      : isPerson
+        ? 'bg-person/10 text-person'
+        : 'bg-motion/10 text-motion'
+  const Icon = event.kind === 'ding' ? Bell : isPerson ? PersonStanding : Footprints
+  // Someone is at the door: one tap to the large live view. The stream
+  // is usually already running for the recording, so it starts fast.
+  // Only ever on a tap — nothing here wakes a camera by itself.
+  const watch = event.kind === 'ding' && camera ? () => onWatch(camera.id, event.id) : null
+  return (
+    <div
+      className={cn(
+        'pointer-events-auto flex items-stretch rounded-2xl border bg-elevated shadow-pop animate-rise-in',
+        event.kind === 'ding' && 'border-primary/40',
+      )}
+    >
+      <button
+        type="button"
+        className="flex min-w-0 flex-1 items-center gap-3 rounded-l-2xl py-3 pl-3 pr-2 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+        title={watch ? 'Watch live' : 'Dismiss'}
+        onClick={watch ?? (() => onDismiss(event.id))}
+      >
+        <span className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${tint}`}>
+          <Icon className="h-[18px] w-[18px]" />
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-[15px] font-semibold">
+            {event.kind === 'motion' ? (isPerson ? 'Person detected' : 'Motion detected') : 'Doorbell rang'}
+          </span>
+          <span className="block truncate text-[13px] text-muted-foreground">
+            {camera?.name ?? event.device_id}
+            {watch && <span className="font-medium text-primary"> · Tap to watch live</span>}
+          </span>
+        </span>
+      </button>
+      <button
+        type="button"
+        aria-label="Dismiss notification"
+        title="Dismiss"
+        className="flex w-12 shrink-0 items-center justify-center rounded-r-2xl text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+        onClick={() => onDismiss(event.id)}
+      >
+        <X className="h-4 w-4" />
+      </button>
+    </div>
   )
 }

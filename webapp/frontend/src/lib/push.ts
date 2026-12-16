@@ -44,8 +44,10 @@ function remember(id: string | null) {
 }
 
 export function base64UrlToBytes(value: string): Uint8Array<ArrayBuffer> {
-  const base64 = (value + '='.repeat((4 - (value.length % 4)) % 4)).replace(/-/g, '+').replace(/_/g, '/')
-  return Uint8Array.from(atob(base64), c => c.charCodeAt(0))
+  // split/join rather than replaceAll, which is newer than the ES2020 this targets.
+  const base64 = (value + '='.repeat((4 - (value.length % 4)) % 4)).split('-').join('+').split('_').join('/')
+  // atob yields one character per byte, so the code point is the byte.
+  return Uint8Array.from(atob(base64), c => c.codePointAt(0) ?? 0)
 }
 
 function sameKey(a: ArrayBuffer | null | undefined, b: Uint8Array<ArrayBuffer>): boolean {
@@ -57,29 +59,29 @@ function sameKey(a: ArrayBuffer | null | undefined, b: Uint8Array<ArrayBuffer>):
 /** "Pixel 8", "iPhone", "Chrome on Linux" — editable before enabling. */
 export function guessDeviceName(): string {
   const ua = navigator.userAgent
-  if (/iPhone/.test(ua)) return 'iPhone'
-  if (/iPad/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1)) return 'iPad'
-  if (/Android/.test(ua)) {
+  if (ua.includes('iPhone')) return 'iPhone'
+  if (ua.includes('iPad') || (ua.includes('Macintosh') && navigator.maxTouchPoints > 1)) return 'iPad'
+  if (ua.includes('Android')) {
     // Chrome now reports the model as "K"; older browsers give the real one.
-    const model = /Android [\d.]+; ([^;)]+)\)/.exec(ua)?.[1]?.trim()
+    const model = /Android [\d.]+; ([^;)]+)\)/u.exec(ua)?.[1]?.trim()
     return model && model !== 'K' ? model : 'Android phone'
   }
-  const browser = /Edg\//.test(ua)
+  const browser = ua.includes('Edg/')
     ? 'Edge'
-    : /Firefox\//.test(ua)
+    : ua.includes('Firefox/')
       ? 'Firefox'
-      : /Chrome\//.test(ua)
+      : ua.includes('Chrome/')
         ? 'Chrome'
-        : /Safari\//.test(ua)
+        : ua.includes('Safari/')
           ? 'Safari'
           : 'Browser'
-  const os = /Windows/.test(ua)
+  const os = ua.includes('Windows')
     ? 'Windows'
-    : /Mac OS X/.test(ua)
+    : ua.includes('Mac OS X')
       ? 'Mac'
-      : /CrOS/.test(ua)
+      : ua.includes('CrOS')
         ? 'ChromeOS'
-        : /Linux/.test(ua)
+        : ua.includes('Linux')
           ? 'Linux'
           : ''
   return os ? `${browser} on ${os}` : browser

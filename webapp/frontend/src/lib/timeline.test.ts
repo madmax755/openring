@@ -46,7 +46,7 @@ describe('buildTimeline', () => {
       [clip('late.mp4', '2026-01-01T10:00:08Z', '2026-01-01T10:00:40Z')],
     )
     expect(items).toHaveLength(1)
-    expect(items[0].clip?.filename).toBe('late.mp4')
+    expect(items[0]?.clip?.filename).toBe('late.mp4')
   })
 
   it('does not give one clip to two events', () => {
@@ -56,7 +56,7 @@ describe('buildTimeline', () => {
     )
     const withClip = items.filter(i => i.clip)
     expect(withClip).toHaveLength(1)
-    expect(withClip[0].event?.id).toBe('e2') // the closer one wins
+    expect(withClip[0]?.event?.id).toBe('e2') // the closer one wins
   })
 
   it('keeps clips nobody claimed, and ignores other cameras', () => {

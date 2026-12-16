@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from 'react'
 import { Check, Loader2, RefreshCw, TriangleAlert, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { api, errorMessage } from '@/lib/api'
-import { cn } from '@/lib/utils'
+import { isNode } from '@/lib/guards'
+import { cn, type EffectCleanup } from '@/lib/utils'
 import type { Preflight } from '@/types'
 
 interface Props {
@@ -28,10 +29,10 @@ export default function HealthIndicator({ connected, everConnected, cameraCount 
   const state = connected ? 'ok' : everConnected ? 'reconnecting' : 'connecting'
   const label = state === 'ok' ? 'Live' : state === 'reconnecting' ? 'Reconnecting' : 'Connecting'
 
-  useEffect(() => {
-    if (!open) return
+  useEffect((): EffectCleanup => {
+    if (!open) return undefined
     const onPointer = (e: PointerEvent) => {
-      if (!rootRef.current?.contains(e.target as Node)) setOpen(false)
+      if (!isNode(e.target) || !rootRef.current?.contains(e.target)) setOpen(false)
     }
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
@@ -84,6 +85,7 @@ export default function HealthIndicator({ connected, everConnected, cameraCount 
 
       {open && (
         <div
+          // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- a non-modal popover; <dialog> brings its own positioning, colours and display:none that this layout does not want
           role="dialog"
           aria-label="System status"
           // On a phone, anchored to the header row (see Dashboard) and spanning
@@ -152,7 +154,9 @@ export default function HealthIndicator({ connected, everConnected, cameraCount 
               size="sm"
               className="h-11 w-full rounded-xl"
               disabled={checking}
-              onClick={runCheck}
+              onClick={() => {
+                void runCheck()
+              }}
             >
               {checking ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
               {check ? 'Check again' : 'Check all services'}

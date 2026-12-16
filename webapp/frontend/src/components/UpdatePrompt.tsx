@@ -13,10 +13,7 @@ export default function UpdatePrompt() {
   const [dismissed, setDismissed] = useState<ServiceWorker | null>(null)
   if (!updateWaiting || dismissed === updateWaiting) return null
   return (
-    <div
-      role="status"
-      className="fixed inset-x-3 top-[calc(4rem+var(--safe-top))] z-50 mx-auto flex max-w-md items-center gap-3 rounded-2xl border bg-elevated py-2 pl-4 pr-2 shadow-pop animate-pop-in"
-    >
+    <output className="fixed inset-x-3 top-[calc(4rem+var(--safe-top))] z-50 mx-auto flex max-w-md items-center gap-3 rounded-2xl border bg-elevated py-2 pl-4 pr-2 shadow-pop animate-pop-in">
       <RefreshCw className="h-4 w-4 shrink-0 text-primary" aria-hidden />
       <p className="flex-1 text-sm font-medium">Update available</p>
       <Button size="sm" className="h-11 rounded-full px-4" onClick={applyUpdate}>
@@ -32,6 +29,6 @@ export default function UpdatePrompt() {
       >
         <X className="h-4 w-4" />
       </Button>
-    </div>
+    </output>
   )
 }

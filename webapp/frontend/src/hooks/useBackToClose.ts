@@ -1,4 +1,7 @@
-import { useEffect, useRef } from 'react'
+import { useEffect } from 'react'
+import { isRecord } from '@/lib/guards'
+import type { EffectCleanup } from '@/lib/utils'
+import { useLatest } from '@/hooks/useLatest'
 
 /**
  * The phone's Back button or gesture closes the topmost overlay (a sheet, the
@@ -31,7 +34,7 @@ let waiting: Entry[] = []
 let installed = false
 
 const depthOf = (state: unknown) => {
-  const value = (state as Record<string, unknown> | null)?.[KEY]
+  const value = isRecord(state) ? state[KEY] : undefined
   return typeof value === 'number' ? value : 0
 }
 
@@ -39,13 +42,13 @@ function push(entry: Entry) {
   const depth = depthOf(history.state) + 1
   entry.depth = depth
   // Keep whatever else is in the state (another library's, a future router's).
-  history.pushState({ ...(history.state ?? {}), [KEY]: depth }, '')
+  history.pushState({ ...history.state, [KEY]: depth }, '')
 }
 
 function flush() {
   const ready = waiting
   waiting = []
-  ready.forEach(push)
+  for (const entry of ready) push(entry)
 }
 
 function install() {
@@ -65,7 +68,7 @@ function install() {
     const depth = depthOf(event.state)
     for (let i = stack.length - 1; i >= 0; i--) {
       const entry = stack[i]
-      if (entry.depth > depth) {
+      if (entry && entry.depth > depth) {
         stack.splice(i, 1)
         entry.close()
       }
@@ -106,11 +109,10 @@ function release(entry: Entry) {
 
 /** While `open`, Back calls `onClose` instead of leaving the page. */
 export function useBackToClose(open_: boolean, onClose: () => void) {
-  const closeRef = useRef(onClose)
-  closeRef.current = onClose
-  useEffect(() => {
-    if (!open_) return
+  const closeRef = useLatest(onClose)
+  useEffect((): EffectCleanup => {
+    if (!open_) return undefined
     const entry = open(() => closeRef.current())
     return () => release(entry)
-  }, [open_])
+  }, [open_, closeRef])
 }

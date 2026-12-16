@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type RefObject } from 'react'
 import { Loader2, Mic, MicOff } from 'lucide-react'
 import { PROBLEM_TEXT, useTalk } from '@/hooks/useTalk'
+import type { EffectCleanup } from '@/lib/utils'
 
 /**
  * Hold (phones) or click (desktop) to speak through the doorbell.
@@ -33,17 +34,16 @@ export default function TalkButton({
   const pointerActive = useRef(false)
 
   // Half duplex: mute the live audio while the microphone is open.
-  useEffect(() => {
+  useEffect((): EffectCleanup => {
     const videos = Array.from(mediaRoot.current?.querySelectorAll('video') ?? [])
-    if (talk.transmitting) {
+    if (!talk.transmitting) return undefined
+    videos.forEach(v => {
+      v.muted = true
+    })
+    return () => {
       videos.forEach(v => {
-        v.muted = true
+        v.muted = false
       })
-      return () => {
-        videos.forEach(v => {
-          v.muted = false
-        })
-      }
     }
   }, [talk.transmitting, mediaRoot])
 
@@ -79,7 +79,7 @@ export default function TalkButton({
     if (talk.phase === 'error') {
       talk.reset()
     }
-    e.currentTarget.setPointerCapture?.(e.pointerId)
+    if ('setPointerCapture' in e.currentTarget) e.currentTarget.setPointerCapture(e.pointerId)
     talk.press()
   }
   const onPointerEnd = () => {
@@ -102,10 +102,9 @@ export default function TalkButton({
       }`}
     >
       {/* Always in the tree so screen readers hear changes; hidden when idle in the card. */}
-      <p
-        role="status"
+      <output
         aria-live="polite"
-        className={`max-w-xs rounded-full px-3 py-1 text-center text-xs font-medium ring-1 animate-fade-in ${
+        className={`block max-w-xs rounded-full px-3 py-1 text-center text-xs font-medium ring-1 animate-fade-in ${
           showText ? '' : 'sr-only'
         } ${
           talk.phase === 'error' || unavailable
@@ -117,7 +116,7 @@ export default function TalkButton({
         title={talk.detail ?? undefined}
       >
         {text}
-      </p>
+      </output>
       <button
         type="button"
         aria-label={`${transmittingLive ? 'Stop talking' : 'Talk'} through ${label}`}
@@ -159,12 +158,14 @@ export default function TalkButton({
 function useHoldMode(): boolean {
   const query = '(pointer: coarse)'
   const [coarse, setCoarse] = useState(() => typeof matchMedia !== 'undefined' && matchMedia(query).matches)
-  useEffect(() => {
-    if (typeof matchMedia === 'undefined') return
+  useEffect((): EffectCleanup => {
+    if (typeof matchMedia === 'undefined') return undefined
     const mql = matchMedia(query)
     const update = () => setCoarse(mql.matches)
-    mql.addEventListener?.('change', update)
-    return () => mql.removeEventListener?.('change', update)
+    // Safari before 14 has only addListener: no live updates there.
+    if (!('addEventListener' in mql)) return undefined
+    mql.addEventListener('change', update)
+    return () => mql.removeEventListener('change', update)
   }, [])
   return coarse
 }

@@ -62,7 +62,12 @@ export default function RingAuthForm({ onSuccess, target = 'ring-mqtt' }: Props)
 
   if (step === 'login') {
     return (
-      <form onSubmit={handleLogin} className="space-y-4">
+      <form
+        onSubmit={e => {
+          void handleLogin(e)
+        }}
+        className="space-y-4"
+      >
         <div className="space-y-2">
           <Label htmlFor="email">Email</Label>
           <Input
@@ -72,6 +77,7 @@ export default function RingAuthForm({ onSuccess, target = 'ring-mqtt' }: Props)
             value={email}
             onChange={e => setEmail(e.target.value)}
             required
+            // oxlint-disable-next-line jsx-a11y/no-autofocus -- the form is opened by a press of "Sign in"; the email comes first
             autoFocus
           />
         </div>
@@ -99,7 +105,12 @@ export default function RingAuthForm({ onSuccess, target = 'ring-mqtt' }: Props)
   }
 
   return (
-    <form onSubmit={handleVerify} className="space-y-4">
+    <form
+      onSubmit={e => {
+        void handleVerify(e)
+      }}
+      className="space-y-4"
+    >
       <p className="text-sm text-muted-foreground text-center">
         Check your phone or authenticator app for the verification code
       </p>
@@ -114,6 +125,7 @@ export default function RingAuthForm({ onSuccess, target = 'ring-mqtt' }: Props)
           value={code}
           onChange={e => setCode(e.target.value)}
           required
+          // oxlint-disable-next-line jsx-a11y/no-autofocus -- this step appears after sign-in and asks for nothing but the code
           autoFocus
           className="text-center text-lg tracking-widest"
         />

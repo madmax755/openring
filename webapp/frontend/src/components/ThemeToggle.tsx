@@ -40,6 +40,7 @@ export function ThemeSegmented() {
           <button
             key={option}
             type="button"
+            // oxlint-disable-next-line jsx-a11y/prefer-tag-over-role -- a segmented control styled as buttons; <input type="radio"> would need a label/input restructure for the same look
             role="radio"
             aria-checked={pref === option}
             onClick={() => setThemePreference(option)}
@@ -51,7 +52,7 @@ export function ThemeSegmented() {
             )}
           >
             <Icon className="h-4 w-4" />
-            {option[0].toUpperCase() + option.slice(1)}
+            {option.charAt(0).toUpperCase() + option.slice(1)}
           </button>
         )
       })}

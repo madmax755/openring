@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import {
   CheckCircle2,
   ChevronLeft,
@@ -21,9 +21,11 @@ import NotificationSettings, { IosInstallGuide } from '@/components/Notification
 import { Field, NumberField, Row, Section, ToggleRow } from '@/components/SettingsParts'
 import TalkSettings from '@/components/TalkSettings'
 import { ThemeSegmented } from '@/components/ThemeToggle'
+import { useLatest } from '@/hooks/useLatest'
 import { api, errorMessage } from '@/lib/api'
 import { isIos, isStandalone, promptInstall, usePwa } from '@/lib/pwa'
 import { seedSnooze } from '@/lib/snooze'
+import { parseLeadingInt, type EffectCleanup } from '@/lib/utils'
 import { APP_AUTHOR, APP_NAME, APP_REPO, APP_VERSION, APP_YEAR } from '@/version'
 import type { Camera, Settings } from '@/types'
 
@@ -76,7 +78,10 @@ function payload(settings: Settings) {
   }
 }
 
-export default function SettingsSheet({ open, onOpenChange, onCamerasChanged, cameras = [] }: Props) {
+// A stable default: a fresh [] per render would be a new prop value every time.
+const NO_CAMERAS: Camera[] = []
+
+export default function SettingsSheet({ open, onOpenChange, onCamerasChanged, cameras = NO_CAMERAS }: Props) {
   const [settings, setSettings] = useState<Settings | null>(null)
   const [baseline, setBaseline] = useState('')
   const [newPassword, setNewPassword] = useState('')
@@ -88,36 +93,35 @@ export default function SettingsSheet({ open, onOpenChange, onCamerasChanged, ca
   const [pwSaving, setPwSaving] = useState(false)
   const [pwSaved, setPwSaved] = useState(false)
 
-  // Closing (Back, X, Escape) keeps unsaved edits for the next opening
-  // instead of throwing them away unasked; the bar still says they are unsaved.
-  const dirtyRef = useRef(false)
-
-  useEffect(() => {
-    if (!open || dirtyRef.current) return
-    let cancelled = false
-    setError('')
-    api
-      .get<Settings>('/api/settings')
-      .then(s => {
-        if (cancelled) return
-        setSettings(s)
-        setBaseline(JSON.stringify(payload(s)))
-        seedSnooze(s)
-      })
-      // Without the settings, "Save" silently did nothing; say why.
-      .catch(e => {
-        if (!cancelled) setError(`Could not load the settings: ${errorMessage(e, 'unknown error')}`)
-      })
-    return () => {
-      cancelled = true
-    }
-  }, [open])
-
   const dirty = useMemo(
     () => !!settings && JSON.stringify(payload(settings)) !== baseline,
     [settings, baseline],
   )
-  dirtyRef.current = dirty
+  // Closing (Back, X, Escape) keeps unsaved edits for the next opening
+  // instead of throwing them away unasked; the bar still says they are unsaved.
+  const dirtyRef = useLatest(dirty)
+
+  useEffect((): EffectCleanup => {
+    if (!open || dirtyRef.current) return undefined
+    let cancelled = false
+    setError('')
+    const load = async () => {
+      try {
+        const s = await api.get<Settings>('/api/settings')
+        if (cancelled) return
+        setSettings(s)
+        setBaseline(JSON.stringify(payload(s)))
+        seedSnooze(s)
+      } catch (e) {
+        // Without the settings, "Save" silently did nothing; say why.
+        if (!cancelled) setError(`Could not load the settings: ${errorMessage(e, 'unknown error')}`)
+      }
+    }
+    void load()
+    return () => {
+      cancelled = true
+    }
+  }, [open, dirtyRef])
 
   async function save() {
     if (!settings) return
@@ -174,7 +178,7 @@ export default function SettingsSheet({ open, onOpenChange, onCamerasChanged, ca
   const number =
     (key: 'record_duration' | 'retention_days' | 'low_battery_threshold', fallback: number) =>
     (e: React.ChangeEvent<HTMLInputElement>) => {
-      const value = parseInt(e.target.value)
+      const value = parseLeadingInt(e.target.value)
       setSettings(s => (s ? { ...s, [key]: Number.isNaN(value) ? fallback : value } : s))
     }
 
@@ -206,12 +210,9 @@ export default function SettingsSheet({ open, onOpenChange, onCamerasChanged, ca
             </Section>
 
             {loading && (
-              <div
-                className="flex items-center justify-center gap-2 py-6 text-sm text-muted-foreground"
-                role="status"
-              >
+              <output className="flex items-center justify-center gap-2 py-6 text-sm text-muted-foreground">
                 <Loader2 className="h-4 w-4 animate-spin" /> Loading settings…
-              </div>
+              </output>
             )}
 
             {settings && (
@@ -315,7 +316,9 @@ export default function SettingsSheet({ open, onOpenChange, onCamerasChanged, ca
                     <Button
                       variant="outline"
                       className="h-11 w-full rounded-xl"
-                      onClick={savePassword}
+                      onClick={() => {
+                        void savePassword()
+                      }}
                       disabled={
                         pwSaving ||
                         (settings.app_password_set && !currentPassword) ||
@@ -348,7 +351,13 @@ export default function SettingsSheet({ open, onOpenChange, onCamerasChanged, ca
                 <Badge variant="success">Active</Badge>
               </div>
               <div className="p-3">
-                <Button variant="outline" className="h-11 w-full rounded-xl" onClick={rerunSetup}>
+                <Button
+                  variant="outline"
+                  className="h-11 w-full rounded-xl"
+                  onClick={() => {
+                    void rerunSetup()
+                  }}
+                >
                   Run setup again
                 </Button>
                 <p className="mt-2 px-1 text-xs text-muted-foreground">
@@ -395,7 +404,7 @@ export default function SettingsSheet({ open, onOpenChange, onCamerasChanged, ca
                 <ChevronLeft className="-ml-1 h-4 w-4" /> Back
               </Button>
             </SheetClose>
-            <p className="min-w-0 flex-1 text-[13px] leading-snug text-muted-foreground" role="status">
+            <output className="block min-w-0 flex-1 text-[13px] leading-snug text-muted-foreground">
               {!settings
                 ? ''
                 : saved
@@ -403,12 +412,14 @@ export default function SettingsSheet({ open, onOpenChange, onCamerasChanged, ca
                   : dirty
                     ? 'Unsaved changes.'
                     : 'Cameras and password save on their own.'}
-            </p>
+            </output>
             {settings && (
               <Button
                 className="h-11 shrink-0 rounded-xl px-6"
                 variant={dirty || saving ? 'default' : 'secondary'}
-                onClick={save}
+                onClick={() => {
+                  void save()
+                }}
                 disabled={saving || !dirty}
               >
                 {saving && <Loader2 className="h-4 w-4 animate-spin" />}

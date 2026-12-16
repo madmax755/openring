@@ -8,7 +8,7 @@
 export type Route = { type: 'live'; id: string } | { type: 'event'; id: string } | { type: 'activity' }
 
 export function parseRoute(hash: string): Route | null {
-  const match = /^#\/(live|event|activity)(?:\/([^/?#]+))?\/?$/.exec(hash)
+  const match = /^#\/(live|event|activity)(?:\/([^/?#]+))?\/?$/u.exec(hash)
   if (!match) return null
   const [, type, raw] = match
   if (type === 'activity') return { type }

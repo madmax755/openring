@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react'
+import { isRecord } from '@/lib/guards'
 
 /**
  * Service worker registration, "update available", and the install prompt —
@@ -12,6 +13,10 @@ import { useSyncExternalStore } from 'react'
 interface BeforeInstallPromptEvent extends Event {
   prompt: () => Promise<void>
   userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>
+}
+
+function isInstallPrompt(event: Event): event is BeforeInstallPromptEvent {
+  return 'prompt' in event && typeof event.prompt === 'function'
 }
 
 interface State {
@@ -52,7 +57,7 @@ export function isStandalone(): boolean {
 /** iPhone/iPad — including iPadOS, which reports itself as a Mac. */
 export function isIos(): boolean {
   const ua = navigator.userAgent
-  return /iPhone|iPad|iPod/.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1)
+  return /iPhone|iPad|iPod/u.test(ua) || (ua.includes('Macintosh') && navigator.maxTouchPoints > 1)
 }
 
 let registration: Promise<ServiceWorkerRegistration | null> | null = null
@@ -66,8 +71,9 @@ export function initPwa() {
   if (typeof window === 'undefined') return
 
   window.addEventListener('beforeinstallprompt', event => {
+    if (!isInstallPrompt(event)) return
     event.preventDefault() // offered from Settings instead of the browser's own mini-bar
-    set({ installPrompt: event as BeforeInstallPromptEvent })
+    set({ installPrompt: event })
   })
   window.addEventListener('appinstalled', () => set({ installPrompt: null, installed: true }))
 
@@ -112,8 +118,8 @@ export function initPwa() {
 
   // A notification tap on a page the worker does not control yet.
   navigator.serviceWorker.addEventListener('message', event => {
-    const data = event.data as { type?: string; url?: string } | null
-    if (data?.type !== 'navigate' || !data.url) return
+    const data: unknown = event.data
+    if (!isRecord(data) || data.type !== 'navigate' || typeof data.url !== 'string' || !data.url) return
     try {
       const target = new URL(data.url, location.origin)
       if (target.origin === location.origin) location.hash = target.hash
@@ -125,6 +131,7 @@ export function initPwa() {
 
 export function applyUpdate() {
   const worker = state.updateWaiting
+  // oxlint-disable-next-line unicorn/require-post-message-target-origin -- ServiceWorker.postMessage has no targetOrigin (that is Window.postMessage)
   if (worker) worker.postMessage({ type: 'SKIP_WAITING' })
   else location.reload()
 }

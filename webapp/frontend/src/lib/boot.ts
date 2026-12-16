@@ -1,3 +1,5 @@
+import type { AppStatus, Camera, SetupState } from '@/types'
+
 /**
  * The first requests of a page load are started by an inline script in
  * index.html, before this bundle has even been downloaded — on a Pi Zero the
@@ -8,18 +10,29 @@
  * cached index.html, 401, network error) the normal request runs instead, with
  * the normal error handling.
  */
-type BootKey = 'status' | 'setup' | 'cameras'
+/** What index.html requests, by key: the same endpoints the app would call. */
+interface BootResponses {
+  status: AppStatus
+  setup: SetupState
+  cameras: Camera[]
+}
+
+type BootKey = keyof BootResponses
 
 declare global {
   interface Window {
-    __boot?: Partial<Record<BootKey, Promise<unknown>>>
+    __boot?: { [K in BootKey]?: Promise<BootResponses[K]> }
   }
 }
 
-export function takeBoot<T>(key: BootKey, fallback: () => Promise<T>): Promise<T> {
-  const early = window.__boot?.[key] as Promise<T> | undefined
-  if (!early) return fallback()
-  delete window.__boot![key]
+export function takeBoot<K extends BootKey>(
+  key: K,
+  fallback: () => Promise<BootResponses[K]>,
+): Promise<BootResponses[K]> {
+  const boot = window.__boot
+  const early = boot?.[key]
+  if (!boot || !early) return fallback()
+  delete boot[key]
   return early.catch(fallback)
 }
 

@@ -42,7 +42,12 @@ export default function AppLogin({ onSuccess }: Props) {
         </div>
 
         {/* Form */}
-        <form onSubmit={submit} className="space-y-4 rounded-2xl border bg-card p-5 shadow-pop">
+        <form
+          onSubmit={e => {
+            void submit(e)
+          }}
+          className="space-y-4 rounded-2xl border bg-card p-5 shadow-pop"
+        >
           <div className="space-y-2">
             <Label htmlFor="password">Password</Label>
             <Input
@@ -53,6 +58,7 @@ export default function AppLogin({ onSuccess }: Props) {
               onChange={e => setPassword(e.target.value)}
               placeholder="••••••••"
               className="h-11"
+              // oxlint-disable-next-line jsx-a11y/no-autofocus -- the password is the only thing this screen asks for
               autoFocus
               required
             />

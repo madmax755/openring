@@ -23,17 +23,18 @@ export default function CameraEditor({ onSaved, confirmInline = false }: Props) 
 
   useEffect(() => {
     let cancelled = false
-    api
-      .get<DiscoveredDevice[]>('/api/cameras/config')
-      .then(list => {
+    const load = async () => {
+      try {
+        const list = await api.get<DiscoveredDevice[]>('/api/cameras/config')
         if (!cancelled) setRows(Array.isArray(list) ? list : [])
-      })
-      .catch(e => {
+      } catch (e) {
         if (cancelled) return
         // Not the same as "no cameras": say that the list could not be read.
         setLoadError(`Could not load the cameras: ${e instanceof Error ? e.message : 'unknown error'}`)
         setRows([])
-      })
+      }
+    }
+    void load()
     return () => {
       cancelled = true
     }
@@ -126,7 +127,9 @@ export default function CameraEditor({ onSaved, confirmInline = false }: Props) 
               />
               <p className="text-[10px] text-muted-foreground truncate">
                 {cam.device_id}
-                {cam.battery_level != null && ` · ${cam.battery_level}% battery`}
+                {cam.battery_level !== null &&
+                  cam.battery_level !== undefined &&
+                  ` · ${cam.battery_level}% battery`}
               </p>
             </div>
             <Switch
@@ -141,7 +144,9 @@ export default function CameraEditor({ onSaved, confirmInline = false }: Props) 
       {error && <p className="text-sm text-destructive bg-destructive/10 rounded-md px-3 py-2">{error}</p>}
 
       <Button
-        onClick={save}
+        onClick={() => {
+          void save()
+        }}
         disabled={saving}
         className="h-11 w-full rounded-xl"
         variant={confirmInline ? 'outline' : 'default'}

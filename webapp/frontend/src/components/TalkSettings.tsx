@@ -22,21 +22,22 @@ export default function TalkSettings({ onChanged }: { onChanged?: () => void }) 
   const [loadFailed, setLoadFailed] = useState(false)
 
   const load = useCallback(() => {
-    api
-      .get<TalkStatus>('/api/talk/status')
-      .then(s => {
+    const run = async () => {
+      try {
+        const s = await api.get<TalkStatus>('/api/talk/status')
         setStatus(s)
         setLoadFailed(false)
         setError('')
-      })
-      .catch(e => {
+      } catch (e) {
         if (e instanceof ApiError && e.status === 404) {
           setUnsupported(true)
           return
         }
         setLoadFailed(true)
         setError(`Could not load the talk status: ${errorMessage(e, 'unknown error')}`)
-      })
+      }
+    }
+    void run()
   }, [])
   useEffect(load, [load])
 
@@ -145,7 +146,9 @@ export default function TalkSettings({ onChanged }: { onChanged?: () => void }) 
                 <Button
                   variant="outline"
                   className="h-11 flex-1 rounded-xl"
-                  onClick={disable}
+                  onClick={() => {
+                    void disable()
+                  }}
                   disabled={busy}
                 >
                   {busy && <Loader2 className="h-4 w-4 animate-spin" />}

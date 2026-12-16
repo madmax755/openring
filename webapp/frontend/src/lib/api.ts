@@ -1,3 +1,5 @@
+import { isRecord } from '@/lib/guards'
+
 /** An HTTP or transport failure. `status` is 0 when no response arrived at all. */
 export class ApiError extends Error {
   constructor(
@@ -15,7 +17,7 @@ export class ApiError extends Error {
 const DEFAULT_TIMEOUT_MS = 30_000
 
 // A 401 from these means "wrong password", not "your session is gone".
-const PASSWORD_ENDPOINTS = ['/api/app/login', '/api/app/set-password']
+const PASSWORD_ENDPOINTS = new Set(['/api/app/login', '/api/app/set-password'])
 
 let unauthorizedHandler: (() => void) | null = null
 
@@ -29,12 +31,14 @@ export function setUnauthorizedHandler(handler: (() => void) | null) {
 }
 
 function failureMessage(status: number, data: unknown): string {
-  const detail = (data as { detail?: unknown } | null)?.detail
+  const detail = isRecord(data) ? data.detail : undefined
   if (typeof detail === 'string' && detail) return detail
   // FastAPI validation errors: [{ loc, msg, type }, …]
   if (Array.isArray(detail)) {
-    const msgs = detail.map(d => (d as { msg?: unknown })?.msg).filter(m => typeof m === 'string')
-    if (msgs.length) return msgs.join('; ')
+    const msgs = detail
+      .map((d: unknown) => (isRecord(d) ? d.msg : undefined))
+      .filter(m => typeof m === 'string')
+    if (msgs.length > 0) return msgs.join('; ')
   }
   // No usable body — typically a reverse proxy answering for a backend that is down.
   if (status === 502 || status === 503 || status === 504) {
@@ -86,10 +90,13 @@ async function request<T>(
     }
 
     if (!res.ok) {
-      if (res.status === 401 && !PASSWORD_ENDPOINTS.includes(path)) unauthorizedHandler?.()
+      if (res.status === 401 && !PASSWORD_ENDPOINTS.has(path)) unauthorizedHandler?.()
       throw new ApiError(failureMessage(res.status, data), res.status)
     }
     if (!parsed) throw new ApiError('openring sent an unexpected response.', res.status)
+    // The response shapes are declared by the callers (api.get<Camera[]>…):
+    // the backend ships in the same image as this UI, so they cannot drift.
+    // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the one place JSON becomes a typed response; see above
     return data as T
   } finally {
     clearTimeout(timer)

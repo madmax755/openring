@@ -7,7 +7,14 @@ import { existsSync, readFileSync, writeFileSync } from 'fs'
 // package.json is the single source of the version. The Docker build copies the
 // same value into the backend image, so the UI, the CHANGELOG and the Ring
 // User-Agent cannot drift apart.
-const { version } = JSON.parse(readFileSync(path.resolve(__dirname, 'package.json'), 'utf-8'))
+function packageVersion(): string {
+  const pkg: unknown = JSON.parse(readFileSync(path.resolve(__dirname, 'package.json'), 'utf-8'))
+  if (typeof pkg === 'object' && pkg !== null && 'version' in pkg && typeof pkg.version === 'string') {
+    return pkg.version
+  }
+  throw new Error('package.json has no version')
+}
+const version = packageVersion()
 
 // Code that the first paint does not need is split off — but into two files,
 // not one per component. Left to itself Rollup produced nine chunks, four of
@@ -20,7 +27,7 @@ const { version } = JSON.parse(readFileSync(path.resolve(__dirname, 'package.jso
 // is decided from the module graph, so it cannot silently drag a lazy chunk
 // into the first load. (It has to be named explicitly: Rollup otherwise moves
 // a manual chunk's dependencies — React included — into that chunk with it.)
-const ADMIN_ROOTS = /\/components\/(SettingsSheet|SetupWizard)\.tsx$/
+const ADMIN_ROOTS = /\/components\/(SettingsSheet|SetupWizard)\.tsx$/u
 
 type ModuleInfo = { isEntry: boolean; importers: readonly string[]; dynamicImporters: readonly string[] }
 
@@ -28,14 +35,13 @@ function chunkFor(id: string, getModuleInfo: (id: string) => ModuleInfo | null):
   const roots = new Set<string>()
   const seen = new Set<string>()
   const queue = [id]
-  while (queue.length) {
-    const current = queue.pop()!
+  for (let current = queue.pop(); current !== undefined; current = queue.pop()) {
     if (seen.has(current)) continue
     seen.add(current)
     const info = getModuleInfo(current)
     if (!info) continue
     if (info.isEntry) return 'index' // part of the first load
-    if (info.dynamicImporters.length) roots.add(current) // a lazy() target
+    if (info.dynamicImporters.length > 0) roots.add(current) // a lazy() target
     queue.push(...info.importers)
   }
   if (roots.size === 0) return 'index'
@@ -62,11 +68,15 @@ function serviceWorkerBuild(): Plugin {
     },
     generateBundle(_options, bundle) {
       assets = Object.keys(bundle)
-        .filter(name => /\.(js|css)$/.test(name))
+        .filter(name => /\.(js|css)$/u.test(name))
         .map(name => `/${name}`)
-        .sort()
-      const html = bundle['index.html']
-      const htmlSource = html && html.type === 'asset' ? String(html.source) : ''
+      assets.sort()
+      // Bundle keys are file names; a loop rather than bundle['index.html'] so
+      // that a build without one is handled the same in every type checker.
+      let htmlSource = ''
+      for (const file of Object.values(bundle)) {
+        if (file.type === 'asset' && file.fileName === 'index.html') htmlSource = String(file.source)
+      }
       digest = createHash('sha256').update(assets.join('\n')).update(htmlSource).digest('hex').slice(0, 12)
     },
     closeBundle() {
@@ -83,7 +93,7 @@ function serviceWorkerBuild(): Plugin {
       const buildId = createHash('sha256').update(digest).update(template).digest('hex').slice(0, 12)
       const source = template
         .replace("'__BUILD_ID__'", JSON.stringify(buildId))
-        .replace(/typeof __PRECACHE__ !== 'undefined' \? __PRECACHE__ : \[\]/, JSON.stringify(precache))
+        .replace(/typeof __PRECACHE__ !== 'undefined' \? __PRECACHE__ : \[\]/u, JSON.stringify(precache))
       writeFileSync(file, source)
     },
   }

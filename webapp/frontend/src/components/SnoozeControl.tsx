@@ -1,22 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
 import { BellOff, BellRing, Loader2, Moon, Timer } from 'lucide-react'
 import { errorMessage } from '@/lib/api'
-import { isSnoozed, minutesUntilMorning, snoozeFor, useSnooze } from '@/lib/snooze'
+import { isNode } from '@/lib/guards'
+import { MORNING_HOUR, isSnoozed, minutesUntilMorning, snoozeFor, snoozeLabel, useSnooze } from '@/lib/snooze'
 import { formatClockTime, useNow } from '@/lib/time'
-import { cn } from '@/lib/utils'
-
-/** "Until 07:00", or a weekday when it is further away than tomorrow. */
-export function snoozeLabel(until: number): string {
-  const date = new Date(until * 1000)
-  const now = new Date()
-  const days = Math.round(
-    (new Date(date).setHours(0, 0, 0, 0) - new Date(now).setHours(0, 0, 0, 0)) / 86_400_000,
-  )
-  const time = formatClockTime(until * 1000)
-  if (days <= 0) return `until ${time}`
-  if (days === 1) return `until tomorrow ${time}`
-  return `until ${date.toLocaleDateString(undefined, { weekday: 'short' })} ${time}`
-}
+import { cn, type EffectCleanup } from '@/lib/utils'
 
 /** The three choices, shared by the bottom-bar menu and Settings. */
 export function SnoozeOptions({ onDone, className }: { onDone?: () => void; className?: string }) {
@@ -26,6 +14,8 @@ export function SnoozeOptions({ onDone, className }: { onDone?: () => void; clas
   const [error, setError] = useState<string | null>(null)
   const active = isSnoozed(until, now)
   const morning = minutesUntilMorning()
+  // Only the time of day is shown, and that is always the same: any date will do.
+  const morningHint = formatClockTime(new Date(2000, 0, 1, MORNING_HOUR).getTime())
 
   async function choose(minutes: number) {
     setBusy(minutes)
@@ -44,7 +34,9 @@ export function SnoozeOptions({ onDone, className }: { onDone?: () => void; clas
     <button
       type="button"
       disabled={busy !== null}
-      onClick={() => choose(minutes)}
+      onClick={() => {
+        void choose(minutes)
+      }}
       className="flex min-h-[48px] w-full items-center gap-3 rounded-xl px-3 text-left text-[15px] transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60"
     >
       {busy === minutes ? (
@@ -60,7 +52,7 @@ export function SnoozeOptions({ onDone, className }: { onDone?: () => void; clas
   return (
     <div className={className}>
       {option(60, Timer, 'Snooze for 1 hour')}
-      {option(morning, Moon, 'Until tomorrow morning', formatClockTime(Date.now() + morning * 60000))}
+      {option(morning, Moon, 'Until tomorrow morning', morningHint)}
       {active && option(0, BellRing, 'Resume alerts now')}
       {error && (
         <p role="alert" className="px-3 pt-1 text-xs text-destructive">
@@ -83,10 +75,10 @@ export function SnoozeButton({ variant }: { variant: 'nav' | 'header' }) {
   const rootRef = useRef<HTMLDivElement | null>(null)
   const active = isSnoozed(until, now)
 
-  useEffect(() => {
-    if (!open) return
+  useEffect((): EffectCleanup => {
+    if (!open) return undefined
     const onPointer = (e: PointerEvent) => {
-      if (!rootRef.current?.contains(e.target as Node)) setOpen(false)
+      if (!isNode(e.target) || !rootRef.current?.contains(e.target)) setOpen(false)
     }
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') setOpen(false)
@@ -162,11 +154,18 @@ export function SnoozeBanner() {
   const now = useNow()
   const [busy, setBusy] = useState(false)
   if (!isSnoozed(until, now)) return null
+  const resume = async () => {
+    setBusy(true)
+    try {
+      await snoozeFor(0)
+    } catch {
+      /* the banner stays */
+    } finally {
+      setBusy(false)
+    }
+  }
   return (
-    <div
-      role="status"
-      className="mb-4 flex items-center gap-3 rounded-2xl border border-warning/30 bg-warning/10 px-4 py-2.5 text-sm"
-    >
+    <output className="mb-4 flex items-center gap-3 rounded-2xl border border-warning/30 bg-warning/10 px-4 py-2.5 text-sm">
       <BellOff className="h-4 w-4 shrink-0 text-warning" aria-hidden />
       <span className="flex-1">
         Alerts snoozed <span className="font-medium tabular-nums">{snoozeLabel(until)}</span>
@@ -174,20 +173,13 @@ export function SnoozeBanner() {
       <button
         type="button"
         disabled={busy}
-        onClick={async () => {
-          setBusy(true)
-          try {
-            await snoozeFor(0)
-          } catch {
-            /* the banner stays */
-          } finally {
-            setBusy(false)
-          }
+        onClick={() => {
+          void resume()
         }}
         className="-my-1.5 min-h-[44px] shrink-0 rounded-full px-3 font-medium text-warning hover:bg-warning/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
         {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Resume'}
       </button>
-    </div>
+    </output>
   )
 }

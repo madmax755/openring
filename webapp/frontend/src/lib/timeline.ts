@@ -104,7 +104,8 @@ export function buildTimeline(events: RingEvent[], clips: Clip[]): TimelineItem[
       clip,
     })
   }
-  return items.sort((a, b) => b.time - a.time)
+  items.sort((a, b) => b.time - a.time)
+  return items
 }
 
 export interface DayCounts {

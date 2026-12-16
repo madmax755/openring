@@ -1,6 +1,7 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
 import { api, errorMessage, setUnauthorizedHandler } from '@/lib/api'
 import { dropBoot, takeBoot } from '@/lib/boot'
+import type { EffectCleanup } from '@/lib/utils'
 import type { AppStatus, SetupState } from '@/types'
 import AppLogin from '@/components/AppLogin'
 import BootShell from '@/components/BootShell'
@@ -23,29 +24,33 @@ export default function App() {
   // is even sent from here: index.html fires them while this bundle loads.)
   useEffect(() => {
     let cancelled = false
-    Promise.all([
-      takeBoot('status', () => api.get<AppStatus>('/api/app/status')),
-      takeBoot('setup', () => api.get<SetupState>('/api/setup/state')),
-    ])
-      .then(([status, setupState]) => {
+    const boot = async () => {
+      try {
+        const [status, setupState] = await Promise.all([
+          takeBoot('status', () => api.get<AppStatus>('/api/app/status')),
+          takeBoot('setup', () => api.get<SetupState>('/api/setup/state')),
+        ])
         if (cancelled) return
         setAppStatus(status)
         setSetup(setupState)
         setBootError(null)
-      })
-      .catch(err => {
+      } catch (err) {
         // A failed status check used to be read as "no password needed", which
         // then died silently on the next request and left a blank page.
         if (!cancelled) setBootError(errorMessage(err, 'Cannot reach openring.'))
-      })
+      }
+    }
+    void boot()
     return () => {
       cancelled = true
     }
+    // bootAttempt is the retry trigger: each change asks both questions again.
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- see above
   }, [bootAttempt])
 
   // The Pi may simply still be booting: keep trying while someone is looking.
-  useEffect(() => {
-    if (!bootError) return
+  useEffect((): EffectCleanup => {
+    if (!bootError) return undefined
     const timer = setInterval(() => {
       if (!document.hidden) setBootAttempt(n => n + 1)
     }, BOOT_RETRY_MS)
@@ -58,17 +63,17 @@ export default function App() {
   const recheck = useRef<Promise<void> | null>(null)
   const recheckAuth = useCallback(() => {
     if (recheck.current) return
-    recheck.current = api
-      .get<AppStatus>('/api/app/status')
-      .then(status => {
+    const check = async () => {
+      try {
+        const status = await api.get<AppStatus>('/api/app/status')
         if (status.auth_required && !status.authenticated) setAppStatus(status)
-      })
-      .catch(() => {
+      } catch {
         /* unreachable: nothing to conclude, the next failure asks again */
-      })
-      .finally(() => {
+      } finally {
         recheck.current = null
-      })
+      }
+    }
+    recheck.current = check()
   }, [])
 
   useEffect(() => {
