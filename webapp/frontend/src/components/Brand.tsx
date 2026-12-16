@@ -1,21 +1,18 @@
 import { cn } from '@/lib/utils'
 import { APP_NAME } from '@/version'
 
-/** The mark: a doorbell button seen head-on. Drawn inline — no image request. */
+/** The mark: the app icon, a blue video doorbell. */
 export function LogoMark({ className }: { className?: string }) {
   return (
-    <span
-      className={cn(
-        'flex h-8 w-8 shrink-0 items-center justify-center rounded-[10px] bg-primary text-primary-foreground shadow-[inset_0_1px_0_rgb(255_255_255/0.25)]',
-        className,
-      )}
+    <img
+      src="/icons/icon-192.png"
+      alt=""
+      width={32}
+      height={32}
+      draggable={false}
+      className={cn('h-8 w-8 shrink-0 select-none', className)}
       aria-hidden
-    >
-      <svg viewBox="0 0 24 24" className="h-[60%] w-[60%]" fill="none">
-        <circle cx="12" cy="12" r="7.5" stroke="currentColor" strokeWidth="2.25" />
-        <circle cx="12" cy="12" r="2.75" fill="currentColor" />
-      </svg>
-    </span>
+    />
   )
 }
 

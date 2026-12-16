@@ -92,7 +92,7 @@ export default defineConfig({
   srcExclude: ['README.md'],
 
   head: [
-    ['link', { rel: 'icon', type: 'image/svg+xml', href: '/ring-off/docs/logo.svg' }],
+    ['link', { rel: 'icon', type: 'image/png', href: '/ring-off/docs/logo.png' }],
     ['meta', { name: 'theme-color', content: '#6366f1' }],
     ['meta', { property: 'og:image', content: SITE + 'webinterface.png' }],
   ],
@@ -101,7 +101,7 @@ export default defineConfig({
   appearance: true,
 
   themeConfig: {
-    logo: '/logo.svg',
+    logo: '/logo.png',
     socialLinks: [{ icon: 'github', link: REPO }],
     search: {
       provider: 'local',
