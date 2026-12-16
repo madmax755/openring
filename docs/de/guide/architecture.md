@@ -39,8 +39,8 @@ openring ist ein kleiner Stack aus Containern. Nur die Weboberfläche und der We
 
 | Dienst | Image | Aufgabe |
 |---|---|---|
-| **webapp** | `ghcr.io/madmax755/ring-off-webapp` | FastAPI-Backend und React-Oberfläche: Dashboard, Einrichtungsassistent, Einstellungen, Ereignisliste, MJPEG-Fallback, Benachrichtigungen |
-| **recorder** | `ghcr.io/madmax755/ring-off-recorder` | Hört auf Bewegung und Klingeln über MQTT und nimmt Clips mit ffmpeg auf |
+| **webapp** | `ghcr.io/madmax755/ring-off-webapp` (CI); Compose listet noch Upstream bis Follow-up — bevorzugt `:local` bauen | FastAPI-Backend und React-Oberfläche: Dashboard, Einrichtungsassistent, Einstellungen, Ereignisliste, MJPEG-Fallback, Benachrichtigungen |
+| **recorder** | `ghcr.io/madmax755/ring-off-recorder` (CI); wie webapp | Hört auf Bewegung und Klingeln über MQTT und nimmt Clips mit ffmpeg auf |
 | **ring-mqtt** | `tsightler/ring-mqtt` | Spricht mit der Ring-Cloud, meldet den Gerätestatus über MQTT und stellt die Kamerabilder per RTSP bereit |
 | **go2rtc** | `alexxit/go2rtc` | Leitet die RTSP-Streams als WebRTC oder MSE an den Browser weiter |
 | **mosquitto** | `eclipse-mosquitto` | MQTT-Broker, der alles verbindet |
