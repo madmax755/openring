@@ -96,13 +96,28 @@ Streams not working? See [No live stream / black screen](/troubleshooting#no-liv
 
 ## Diagnose one phone
 
-Open the dashboard with `?debug=1` before any `#` fragment, for example
-`http://192.168.1.20:8080/?debug=1`. Start the same camera on the affected
-phone and a working device. Each attempt shows a new eight-character ID.
-Screenshot the card after 10–15 seconds and again if it fails, before tapping
-**Try again**. Remove the query parameter and reload to turn diagnostics off.
+1. In **Settings → Diagnostics**, turn on **Debug mode**. This immediately
+   restarts any active live views. Close Settings and reproduce the problem.
+2. Return to **Diagnostics** after the timeout. Use **Share** to open the
+   phone’s share sheet, or **Save file** to download a text file. If the
+   browser opens the file, choose **Share → Save to Files**. File sharing
+   may be unavailable on plain HTTP.
+3. Turn off debug mode when finished. This stops capture and keeps the report
+   available. **Clear** discards the events in this tab. Reloading or closing
+   the page also discards them, so export first.
 
-On the server, replace `abcd1234` with the ID shown after the `#` on the card.
+The file combines browser and app version details, playback events, WebRTC
+statistics and server timings for this tab’s attempts. It keeps the latest
+500 events and reports how many older events were dropped. Each attempt has
+its own eight-character ID. Server timings come over the live signalling
+connection, so a failure before it opens may leave only browser events.
+The report excludes camera names, media, raw signalling and credentials.
+Review it before sharing. A second file from a working phone on the same
+camera can help isolate the problem.
+
+The `?debug=1` URL shortcut also enables capture. Remove it before reloading
+to leave diagnostics off. For additional server logs, replace `abcd1234` with
+the ID from the card or report.
 
 ```sh
 docker compose logs --since 15m webapp | grep 'live-debug abcd1234'
