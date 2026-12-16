@@ -1,8 +1,8 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import {
-  CheckCircle2, Download, Film, Home, Info, KeyRound, Loader2, Palette, RotateCcw, Smartphone, Video,
+  CheckCircle2, ChevronLeft, Download, Film, Home, Info, KeyRound, Loader2, Palette, RotateCcw, Smartphone, Video,
 } from 'lucide-react'
-import { Sheet, SheetContent, SheetTitle } from '@/components/ui/sheet'
+import { Sheet, SheetClose, SheetContent, SheetTitle } from '@/components/ui/sheet'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Badge } from '@/components/ui/badge'
@@ -69,8 +69,12 @@ export default function SettingsSheet({ open, onOpenChange, onCamerasChanged, ca
   const [pwSaving, setPwSaving] = useState(false)
   const [pwSaved, setPwSaved] = useState(false)
 
+  // Closing (Back, X, Escape) keeps unsaved edits for the next opening
+  // instead of throwing them away unasked; the bar still says they are unsaved.
+  const dirtyRef = useRef(false)
+
   useEffect(() => {
-    if (!open) return
+    if (!open || dirtyRef.current) return
     let cancelled = false
     setError('')
     api.get<Settings>('/api/settings')
@@ -92,6 +96,7 @@ export default function SettingsSheet({ open, onOpenChange, onCamerasChanged, ca
   const dirty = useMemo(
     () => !!settings && JSON.stringify(payload(settings, haUrl, haToken)) !== baseline,
     [settings, haUrl, haToken, baseline])
+  dirtyRef.current = dirty
 
   async function save() {
     if (!settings) return
@@ -290,29 +295,33 @@ export default function SettingsSheet({ open, onOpenChange, onCamerasChanged, ca
           </div>
         </div>
 
-        {/* Save bar: the settings above share one save. Always in reach of a
-            thumb, and it says when there is something to save. */}
-        {settings && (
-          <div className="shrink-0 border-t bg-background/95 px-4 pb-[calc(0.75rem+var(--safe-bottom))] pt-3 sm:px-5">
-            {error && (
-              <p role="alert" className="mb-2 rounded-lg bg-destructive/10 px-3 py-2 text-sm text-destructive">{error}</p>
-            )}
-            <div className="flex items-center gap-3">
-              <p className="flex-1 text-[13px] text-muted-foreground" role="status">
-                {saved ? 'All changes saved.' : dirty ? 'You have unsaved changes.' : 'Cameras and password save on their own.'}
-              </p>
-              <Button className="h-11 rounded-xl px-6" variant={dirty || saving ? 'default' : 'secondary'}
+        {/* Bottom bar: the way out and the shared Save, both where a thumb
+            is. On a phone the sheet covers the whole screen, bottom bar
+            included, and the X in the top corner was the only way back — out
+            of reach one-handed, and easy to miss. */}
+        <div className="shrink-0 border-t bg-background/95 px-4 pb-[calc(0.75rem+var(--safe-bottom))] pt-3 sm:px-5">
+          {error && (
+            <p role="alert" className="mb-2 rounded-lg bg-destructive/10 px-3 py-2 text-sm text-destructive">{error}</p>
+          )}
+          <div className="flex items-center gap-3">
+            <SheetClose asChild>
+              <Button variant="outline" className="h-11 shrink-0 rounded-xl px-4">
+                <ChevronLeft className="-ml-1 h-4 w-4" /> Back
+              </Button>
+            </SheetClose>
+            <p className="min-w-0 flex-1 text-[13px] leading-snug text-muted-foreground" role="status">
+              {!settings ? '' : saved ? 'All changes saved.' : dirty ? 'Unsaved changes.' : 'Cameras and password save on their own.'}
+            </p>
+            {settings && (
+              <Button className="h-11 shrink-0 rounded-xl px-6" variant={dirty || saving ? 'default' : 'secondary'}
                 onClick={save} disabled={saving || !dirty}>
                 {saving && <Loader2 className="h-4 w-4 animate-spin" />}
                 {saved && <CheckCircle2 className="h-4 w-4" />}
                 {saved ? 'Saved' : saving ? 'Saving…' : 'Save'}
               </Button>
-            </div>
+            )}
           </div>
-        )}
-        {!settings && error && (
-          <p role="alert" className="m-4 rounded-lg bg-destructive/10 px-3 py-2 text-sm text-destructive">{error}</p>
-        )}
+        </div>
       </SheetContent>
     </Sheet>
   )
