@@ -1,0 +1,101 @@
+name: Deploy main to Ring LXC
+
+# Deploys main to Proxmox CT 112 "ring" (/opt/ring-off) using the self-hosted
+# runner "ring" that runs inside that container. See UPDATE.md.
+#
+# The repo is public, so this only runs for pushes to main and manual runs on
+# main. It never runs on pull_request / pull_request_target, so code from forks
+# can never execute on the runner.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ring-lxc-deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Deploy to CT 112
+    if: github.repository == 'madmax755/ring-off' && github.ref == 'refs/heads/main'
+    runs-on: [self-hosted, ring-lxc]
+    timeout-minutes: 30
+    steps:
+      - name: Deploy /opt/ring-off from origin/main
+        shell: bash
+        run: |
+          set -uo pipefail
+          APP=/opt/ring-off
+          STATE=/var/lib/ring-deploy
+          cd "$APP"
+          export GIT_TERMINAL_PROMPT=0
+
+          running_ok() {
+            for c in ring-webapp ring-recorder ring-mqtt ring-go2rtc ring-mosquitto; do
+              [ "$(docker inspect -f '{{.State.Running}}' "$c" 2>/dev/null)" = true ] || { echo "$c is not running"; return 1; }
+            done
+            for c in ring-mosquitto ring-go2rtc; do
+              [ "$(docker inspect -f '{{.State.Health.Status}}' "$c" 2>/dev/null)" = healthy ] || { echo "$c is not healthy"; return 1; }
+            done
+          }
+
+          health_check() {
+            local code=000
+            for i in $(seq 1 30); do
+              code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 http://127.0.0.1:8080/ || true)
+              if { [ "$code" = 200 ] || [ "$code" = 401 ]; } && running_ok; then
+                echo "health check OK (HTTP $code on :8080, all five containers up)"
+                return 0
+              fi
+              sleep 4
+            done
+            echo "health check FAILED (last HTTP $code)"
+            docker ps -a --format '{{.Names}} {{.Status}}'
+            return 1
+          }
+
+          # 1. Pre-deploy backup: record the commit and tag the current images.
+          PREV=$(git rev-parse HEAD)
+          TS=$(date +%Y%m%d-%H%M%S)
+          mkdir -p "$STATE"
+          echo "$PREV" > "$STATE/commit-before-$TS"
+          cp -a docker-compose.override.yml "$STATE/docker-compose.override.yml.$TS" 2>/dev/null || true
+          docker tag ring-off-webapp:local ring-off-webapp:prev
+          docker tag ring-off-recorder:local ring-off-recorder:prev
+          echo "Previous commit: $PREV"
+
+          rollback() {
+            echo "::error::Deploy failed, rolling back to $PREV"
+            git reset --hard "$PREV"
+            docker tag ring-off-webapp:prev ring-off-webapp:local
+            docker tag ring-off-recorder:prev ring-off-recorder:local
+            docker compose up -d
+            if health_check; then echo "Rolled back to $PREV and healthy."; else echo "::error::Rollback to $PREV is NOT healthy; check the CT."; fi
+            exit 1
+          }
+
+          # 2. Update the checkout. Ignored/untracked files (docker-compose.override.yml,
+          #    config/, data/, .env, UPDATE.md) are left alone by reset --hard.
+          git fetch origin main || { echo "::error::git fetch failed; nothing changed"; exit 1; }
+          git checkout -q main || rollback
+          git reset --hard origin/main || rollback
+          NEW=$(git rev-parse HEAD)
+          echo "Deploying commit: $NEW"
+          git status --short
+
+          # 3. Rebuild and restart.
+          docker build -t ring-off-webapp:local ./webapp || rollback
+          docker build -t ring-off-recorder:local ./recorder || rollback
+          docker compose up -d || rollback
+
+          # 4. Health check, with automatic rollback.
+          health_check || rollback
+
+          docker image prune -f >/dev/null || true
+          echo "$NEW" > "$STATE/last-deployed"
+          echo "Deployed $NEW successfully."
