@@ -31,18 +31,20 @@ openring is a small stack of containers. Only the web UI and the WebRTC media po
                                                            Ring cloud ☁
 ```
 
-- **a** — WebRTC signalling and the player script, proxied by the webapp
+- **a** — WebRTC signalling for the live view (`/ws/ring`), relayed by the webapp, and the Ring streams it registers while someone watches
 - **b** — events and device state (MQTT subscribe)
-- **c** — RTSP for the MJPEG fallback, transcoded by the webapp's ffmpeg
+- **c** — a reachability check during setup only
+
+The live view does not use ring-mqtt: go2rtc's own Ring source connects to the Ring cloud over WebRTC with a separate Ring sign-in, carrying video, the doorbell's sound and the microphone on one session. go2rtc's RTSP streams of ring-mqtt are what the recorder records and what event pictures are taken from.
 
 ## The services
 
 | Service | Image | Role |
 |---|---|---|
-| **webapp** | `ghcr.io/madmax755/ring-off-webapp` (CI); compose still lists upstream until follow-up — prefer `:local` builds | FastAPI backend and React UI: dashboard, setup wizard, settings, event feed, MJPEG fallback, notifications |
+| **webapp** | `ghcr.io/madmax755/ring-off-webapp` (CI); compose still lists upstream until follow-up — prefer `:local` builds | FastAPI backend and React UI: dashboard, setup wizard, settings, event feed, live view signalling, notifications |
 | **recorder** | `ghcr.io/madmax755/ring-off-recorder` (CI); same as webapp | Listens for motion and ding events on MQTT and records clips with ffmpeg |
 | **ring-mqtt** | `tsightler/ring-mqtt` | Talks to the Ring cloud, publishes device state on MQTT and serves camera streams over RTSP |
-| **go2rtc** | `alexxit/go2rtc` | Relays the RTSP streams to the browser as WebRTC or MSE |
+| **go2rtc** | `alexxit/go2rtc` | The live view and talk through its own Ring connection (WebRTC); re-streams ring-mqtt's RTSP for the recorder |
 | **mosquitto** | `eclipse-mosquitto` | MQTT broker that connects everything |
 
 `go2rtc` and `recorder` are optional — see [Optional services](/guide/installation#optional-services).

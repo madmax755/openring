@@ -6,7 +6,7 @@ openring ist ein selbst gehostetes Dashboard für Ring-Türklingeln und -Kameras
 
 ## Was du bekommst
 
-- **Live-Bild** – WebRTC, MSE oder MJPEG, je nachdem, was Browser und Netz hergeben. Akku-Kameras werden vorher geweckt.
+- **Live-Bild** – startet beim Öffnen von selbst; Bild, Ton und Gegensprechen über go2rtcs eigene WebRTC-Verbindung zu Ring.
 - **Aufnahmen bei Bewegung und Klingeln** – Clips werden lokal gespeichert, Ereignistyp und Dauer sind einstellbar, alte Clips werden automatisch gelöscht.
 - **Personenerkennung** – Bewegungen mit erkannter Person bekommen ein eigenes Abzeichen.
 - **Push-Benachrichtigungen** – über ntfy.sh oder Gotify, für jeden Ereignistyp einzeln schaltbar.

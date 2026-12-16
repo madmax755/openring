@@ -40,10 +40,10 @@ On plain HTTP, the Notifications screen shows an **Open the secure address** but
 
 ## Two-way talk (microphone)
 
-1. Turn on **Settings → Two-way talk**. It asks for one more Ring sign-in, because talk uses go2rtc’s own Ring connection.  
-2. Open a camera’s live view (the card or the large view) and use the talk button: **Hold to talk** on a touch screen (let go to listen), **Click to talk** with a mouse.  
+1. Talk uses the live view’s own connection (go2rtc’s Ring connection), so it works wherever the live view plays. If the card says **Set up live view**, do that first (one more Ring sign-in).  
+2. On a playing live view (the card or the large view), use the talk button: **Hold to talk** on a touch screen (let go to listen), **Click to talk** with a mouse.  
 3. Allow **microphone** access when the browser asks.  
-4. Limits: the mic is released after 1 minute of speaking, and a session ends after 4 minutes. Press again to carry on.
+4. Limits: the mic is released after 1 minute of speaking, and a microphone session ends after 4 minutes. Press again to carry on. While you speak, the doorbell’s sound is muted (no echo).
 
 A message about needing a secure connection means the page is on plain HTTP (`window.isSecureContext` is false). Switch to HTTPS; the app has no workaround.
 

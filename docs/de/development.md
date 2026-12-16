@@ -44,9 +44,6 @@ pip install -r requirements.txt
 
 Jede Variable lässt sich vorher exportieren, z. B. `PORT=8081 ./dev.sh`. Die vollständige Liste steht unter [Umgebungsvariablen](/de/configuration/environment).
 
-::: tip ffmpeg
-Der MJPEG-Fallback wird mit ffmpeg umgewandelt. Das Docker-Image bringt es mit; startest du das Backend direkt, installiere ffmpeg, sonst liefert `/stream/<name>` eine leere Antwort.
-:::
 
 ## Frontend mit Hot-Reload {#frontend-hot-reload}
 
@@ -82,12 +79,12 @@ Englische Seiten liegen in `docs/`, deutsche Übersetzungen in `docs/de/` mit de
 | Projekt | Lizenz | Zweck |
 |---|---|---|
 | [ring-mqtt](https://github.com/tsightler/ring-mqtt) | MIT | Ring → MQTT-Brücke + RTSP-Server |
-| [go2rtc](https://github.com/AlexxIT/go2rtc) | MIT | RTSP-Relay, WebRTC/MSE-Streaming |
+| [go2rtc](https://github.com/AlexxIT/go2rtc) | MIT | Live-Bild über die Ring-Quelle (WebRTC), RTSP-Relay für Aufnahmen |
 | [Eclipse Mosquitto](https://mosquitto.org) | EPL-2.0 | MQTT-Broker |
 | [FastAPI](https://fastapi.tiangolo.com), [uvicorn](https://www.uvicorn.org) | MIT, BSD | Backend |
 | [python-ring-doorbell](https://github.com/python-ring-doorbell/python-ring-doorbell) | LGPL-3.0 | Ring-API-Client & OAuth |
 | [paho-mqtt](https://eclipse.dev/paho/), [httpx](https://www.python-httpx.org) | EPL-2.0, BSD | MQTT- und HTTP-Clients |
-| [ffmpeg](https://ffmpeg.org) | LGPL/GPL | Umwandlung und Aufnahme |
+| [ffmpeg](https://ffmpeg.org) | LGPL/GPL | Aufnahme (Recorder-Image) |
 | [React](https://react.dev), [Vite](https://vitejs.dev), [Tailwind CSS](https://tailwindcss.com), [Radix UI](https://www.radix-ui.com) | MIT | Frontend |
 
 Die vollständige Liste steht im [README](https://github.com/madmax755/ring-off#credits--open-source-libraries).

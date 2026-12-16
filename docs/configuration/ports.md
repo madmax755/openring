@@ -8,9 +8,9 @@ Only two ports are published. Everything else talks over the Docker network.
 |---|---|---|---|
 | webapp | **8080** | yes | Web UI + API |
 | go2rtc | **8555** tcp+udp | yes | WebRTC media — the browser connects here directly for live video |
-| go2rtc | 1984 | no | go2rtc UI and API; the webapp proxies what it needs |
+| go2rtc | 1984 | no | go2rtc UI and API, used by the webapp; never publish it (it can show the live view's Ring token) |
 | mosquitto | 1883 | no | MQTT broker |
-| ring-mqtt | 8554 | no | RTSP streams |
+| ring-mqtt | 8554 | no | RTSP streams (recorder and event pictures, via go2rtc) |
 | ring-mqtt | 55123 | no | ring-mqtt's own token setup UI — the setup wizard replaces it |
 
 ::: warning 8555 needs both protocols

@@ -11,9 +11,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Pull the updated `docker-compose.yml`: the recorder now mounts `./config` read-only and gets `GO2RTC_URL`/`GO2RTC_CONFIG`, so it can record through go2rtc. Without them it still works, using ffmpeg as before. Logins now persist in `data/webapp/sessions.json`; everyone is signed out once more by this update, and never again by later ones.
 
-If you open the dashboard by a name the webapp container cannot resolve (for example a Tailscale MagicDNS name such as `http://pi:8080`), set `WEBRTC_CANDIDATE_HOST` to the host's IP — or several, comma-separated. Without it, WebRTC never connects and the player falls back to the much heavier MSE/MJPEG paths. The setup preflight now reports this.
+**The live view needs one more Ring sign-in.** It now plays only through go2rtc's own Ring connection (go2rtc 1.10.0, as in `docker-compose.yml`), which signs in to Ring separately from ring-mqtt. New installs do both in the setup wizard. On an existing install each camera card shows **Set up live view** until you sign in once (same Ring account; Ring may send a 2FA code). Events, snapshots, recordings and notifications keep working without it. The MJPEG fallback and the `MJPEG_*` variables are gone, and the webapp image no longer contains ffmpeg; remove `MJPEG_*` from `docker-compose.override.yml` if you set them (they are ignored).
 
-The installable app, push notifications and two-way talk need the dashboard on **HTTPS** — see *HTTPS, the installable app and two-way talk* in the README (Tailscale Serve is enough). New files in `data/webapp/`: `vapid.json`, `push_subscriptions.json`, `secret.key`, `thumbnails/` and, if talk is enabled, `talk-auth.json`. The webapp image gains `pywebpush` and `tzdata`.
+If you open the dashboard by a name the webapp container cannot resolve (for example a Tailscale MagicDNS name such as `http://pi:8080`), set `WEBRTC_CANDIDATE_HOST` to the host's IP — or several, comma-separated. Without it, the live view cannot connect. The setup preflight now reports this.
+
+The installable app, push notifications and two-way talk need the dashboard on **HTTPS** — see *HTTPS, the installable app and two-way talk* in the README (Tailscale Serve is enough). New files in `data/webapp/`: `vapid.json`, `push_subscriptions.json`, `secret.key`, `thumbnails/` and `talk-auth.json` (go2rtc's Ring sign-in for the live view). The webapp image gains `pywebpush` and `tzdata`.
 
 ### Added
 - **Installable app (PWA)** — install Ring Off to the home screen on Android, iOS and desktop; it opens full-screen, keeps a small offline shell and offers *Update available — Reload* after an upgrade.
@@ -21,18 +23,19 @@ The installable app, push notifications and two-way talk need the dashboard on *
 - **Notifications you can act on** — titled with the camera name; *View live* and *Play clip* buttons and taps open the camera's live view or the event in the timeline; a picture taken when the camera wakes is added to a doorbell alert in place a few seconds later; ntfy gets the picture and the same actions, Gotify a click link and image.
 - **Alert rules** — doorbell, people and other motion separately, per-camera motion cooldown and mute, quiet hours in your own time zone (optionally letting the doorbell through), and *Snooze* for an hour or until morning from the bottom bar.
 - **Event pictures in the timeline**, captured only while a camera is already awake.
-- **Two-way talk** — after one extra Ring sign-in under Settings → Two-way talk, the large live view gets a *Talk* button (hold on phones, toggle on desktop), using go2rtc's own Ring connection while live video stays on ring-mqtt. Untested against a real Ring account so far; see `docs/development/two-way-talk.md` for the test plan.
-- **Live view and talk on one Ring session** — with two-way talk enabled, a camera's live view plays through go2rtc's own Ring connection (video and the doorbell's audio, no ring-mqtt transcode), and *Talk* adds the microphone to that same connection, so a press no longer waits for a second one. If that live view fails, it falls back to ring-mqtt by itself, with Talk on its own connection as before. Settings → Two-way talk → *Live view source* (*Automatic* / *ring-mqtt only*). Needs go2rtc 1.10.0. Not yet tested against a real Ring account; see `docs/development/two-way-talk.md`.
+- **Live view through go2rtc's own Ring connection** — video, the doorbell's audio and, with *Talk*, your microphone on one WebRTC connection and one Ring session (go2rtc 1.10.0 renegotiation), with no ring-mqtt transcode in between. It needs a second Ring sign-in for go2rtc: part of the setup wizard (same email and password, Ring's second code if it sends one), or **Set up live view** on a camera card. ring-mqtt keeps delivering events, snapshots, device status and the recorder's stream. Tested by the maintainer with a real doorbell; see `docs/development/two-way-talk.md`.
+- **Two-way talk** — a *Talk* button on the card's live view and in the large view (hold on phones, toggle on desktop), half-duplex, at most 60 s per press and 4 minutes per microphone session.
+- **The live view starts by itself** — when the dashboard is open and visible, one camera starts without a tap: the one a link or notification named, otherwise the first. A background tab still stops it after 30 s, and it starts again when you come back. Settings → Live view & talk → *Start live view automatically* (default on; `live_autostart` in `settings.json`).
 - **Redesigned dashboard** — camera-first layout with a large live/snapshot hero, battery and Wi-Fi chips and last-activity time; light and dark themes (following the system, with a toggle); a connection-health indicator with an on-demand service check; reorganised settings with a sticky save bar and a test-notification button.
 - **One activity timeline** — doorbell, motion and person events are listed together with the clip each one triggered, playable in place, grouped by day, filterable, with today's counts at a glance. `/api/recordings` gains `started`, the clip's start time.
-- **Real stream progress** — the player shows *Contacting Ring…*, *Camera waking up…* and *Connecting video…* over the last snapshot, driven by ring-mqtt's stream status (new `stream_status` / `stream_statuses` WebSocket messages). The play button says *Live now* when a stream is already running, and the doorbell toast opens the live view.
-- **Streams linger** — a camera's stream stays up for `STREAM_LINGER_SECONDS` (20 s) after the last viewer, and all viewers of a camera share one wake-up, so reopening, expanding or reloading no longer costs another full wake.
+- **Real stream progress** — the player shows *Contacting Ring…*, *Camera waking up…* and *Connecting video…* over the last snapshot, and the doorbell toast opens the live view.
+- **Live sessions linger** — a camera's Ring live session stays up for `STREAM_LINGER_SECONDS` (20 s) after the last viewer, and all viewers of a camera share one session, so reopening, expanding or reloading no longer costs another full wake.
 - **Snapshots refresh live** — new snapshots are pushed over the WebSocket and served with ETags.
 - **One event per doorbell visit** — the motion of someone walking up and their ring seconds later are one event (`EVENT_MERGE_WINDOW`, 60 s from its start), labelled by the most important part (ring > person > motion) and listing what happened (`kinds`, `parts`). A ring after motion still alerts, replacing the motion notification; further motion in the visit does not. The recorder adds no second clip for a ring its running clip already showed for 30 s, and the timeline shows a visit as one row with all its clips — older duplicate ring/motion pairs included.
 
 ### Fixed
 - **Doorbell clips missed the visitor** — the recorder started ffmpeg first and only then woke the camera; on a Raspberry Pi Zero ffmpeg alone took up to 10 s to start, so a clip began 14 s after the press. The recorder now wakes the camera the moment the event arrives and records through the already-running go2rtc, falling back to ffmpeg. Clips are written under a temporary name and renamed when complete, and are rewritten in the background for smooth seeking.
-- **Reconnecting too soon failed** — ring-mqtt answers 404 while a previous stream is still shutting down; the wake-up now retries within `STREAM_WAKE_TIMEOUT`.
+- **Recording right after another stream failed** — ring-mqtt answers 404 while a previous stream is still shutting down; the recorder's wake-up now retries within `STREAM_WAKE_TIMEOUT`.
 - **The dashboard waited on go2rtc** — `/api/cameras` answers from `go2rtc.yaml` immediately; blocking disk, bcrypt and Docker work no longer stalls the server.
 - **Hidden cameras were still recorded**, the retention sweep first ran an hour after start, a full disk stopped recording instead of dropping the oldest clips, the recorder crashed if the broker was not up yet, and ffmpeg errors logged the RTSP password.
 - **A forgotten tab kept a battery doorbell streaming** — streams stop after 30 s in a hidden tab (not in Picture-in-Picture), and battery cameras ask *Still watching?* after 5 minutes.
@@ -40,7 +43,14 @@ The installable app, push notifications and two-way talk need the dashboard on *
 - **Every update signed everyone out** — sessions are persisted (hashed, 0600), and discarded if the password is changed by hand.
 
 ### Changed
-- **Lighter on small hosts** — gzip for the UI and API; the MJPEG fallback transcodes at 5 fps and 480p by default (`MJPEG_*`) with a cap on concurrent transcodes; the frontend loads its admin and panel code lazily and preloads the player script; container health checks run every 30 s instead of 10.
+- **Lighter on small hosts** — gzip for the UI and API; no transcoding in the webapp at all; the frontend loads its admin and panel code lazily; container health checks run every 30 s instead of 10.
+- **Settings → Two-way talk is now Settings → Live view & talk**, showing the state of go2rtc's Ring sign-in and the auto-start switch.
+
+### Removed
+- **The ring-mqtt live view** — `/ws/video`, go2rtc's `video-rtc.js` player and its `/proxy/go2rtc/` script proxy, and the webapp's RTSP wake-up session for viewers (added in 1.4.2; the recorder keeps its own). ring-mqtt's stream is now used only for recordings and event pictures.
+- **The MJPEG fallback** — `/stream/<name>`, the WebRTC/MJPEG switch and `MJPEG_FPS`, `MJPEG_HEIGHT`, `MJPEG_QUALITY`, `MJPEG_MAX_PER_STREAM`, `MJPEG_MAX_TOTAL`. ffmpeg leaves the webapp image.
+- From the unreleased talk feature: the separate talk connection (`/ws/talk`, `TALK_MAX_SECONDS`), the *Live view source* setting (`live_view_source`, dropped from `settings.json` on start) and the automatic fallback to ring-mqtt.
+- The unused `aiofiles` requirement and ring-doorbell's `[listen]` extra.
 
 ## [1.4.2] - 2026-11-16
 
