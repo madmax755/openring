@@ -18,7 +18,9 @@ half-written or broken file.
 import base64
 import heapq
 import http.client
+import io
 import json
+import logging
 import math
 import os
 import queue
@@ -30,16 +32,25 @@ import subprocess
 import sys
 import threading
 import time
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import suppress
+from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
+from types import FrameType
+from typing import IO, Literal, Self, TypedDict
 from urllib.parse import quote, unquote, urlencode, urlsplit
 
 import paho.mqtt.client as mqtt
+from paho.mqtt.properties import Properties
+from paho.mqtt.reasoncodes import ReasonCode
+
+log = logging.getLogger("openring.recorder")
 
 MQTT_HOST = os.getenv("MQTT_HOST", "mosquitto")
-MQTT_PORT = int(os.getenv("MQTT_PORT", 1883))
+MQTT_PORT = int(os.getenv("MQTT_PORT", "1883"))
 RTSP_HOST = os.getenv("RTSP_HOST", "ring-mqtt")
-RTSP_PORT = int(os.getenv("RTSP_PORT", 8554))
+RTSP_PORT = int(os.getenv("RTSP_PORT", "8554"))
 RTSP_USER_ENV = os.getenv("RTSP_USER", "")
 RTSP_PASS_ENV = os.getenv("RTSP_PASS", "")
 RING_MQTT_CONFIG = Path(os.getenv("RING_MQTT_CONFIG", "/ring-mqtt-data/config.json"))
@@ -58,17 +69,37 @@ def rtsp_credentials() -> tuple[str, str]:
     if RING_MQTT_CONFIG.exists():
         try:
             cfg = json.loads(RING_MQTT_CONFIG.read_text())
+        except (OSError, ValueError):  # unreadable, or not JSON / not UTF-8
+            cfg = None
+        if isinstance(cfg, dict):
             user = cfg.get("livestream_user", "")
             passwd = cfg.get("livestream_pass", "")
-            if user and passwd:
+            if user and passwd and isinstance(user, str) and isinstance(passwd, str):
                 return user, passwd
-        except Exception:
-            pass
     return RTSP_USER_ENV, RTSP_PASS_ENV
 
 
+@dataclass
+class _State:
+    """What the recorder learns while it runs, in one place rather than in
+    module globals rebound from functions."""
+
+    # Set once a reservation turned out too small; from then on clips use
+    # +faststart, which cannot overflow. See _mux_args.
+    reserve_overflowed: bool = False
+    # (mtime_ns, size, inode) of go2rtc.yaml and the device_id → stream it gave.
+    streams_cache: tuple[tuple[int, int, int], dict[str, str]] | None = None
+    remux_started: bool = False
+    # The broker was unreachable: say so once per outage, not once per retry.
+    connect_failed: bool = False
+    # Number of the signal that asked us to stop, 0 while none has.
+    shutdown_signal: int = 0
+
+
+_state = _State()
+
 # Running ffmpeg per device — what a shutdown has to stop.
-_active: dict[str, subprocess.Popen] = {}
+_active: dict[str, subprocess.Popen[bytes]] = {}
 # Devices with a recording job in flight, from the moment it is accepted until
 # its last retry ends. _active alone left gaps — before the worker thread had
 # started ffmpeg, and during the sleep between retries — in which a second
@@ -84,9 +115,20 @@ _lock = threading.Lock()
 # finalised.
 _stopping = threading.Event()
 # Indirection so tests can move time without patching the time module.
-_clock = time.monotonic
+_clock: Callable[[], float] = time.monotonic
 
-SETTINGS_DEFAULTS = {
+
+class Settings(TypedDict):
+    """The settings the recorder reads from the webapp's settings file."""
+
+    record_motion: bool
+    record_ding: bool
+    record_duration: int
+    retention_days: int
+    disabled_cameras: list[str]
+
+
+SETTINGS_DEFAULTS: Settings = {
     "record_motion": True,
     "record_ding": True,
     "record_duration": 60,
@@ -95,22 +137,34 @@ SETTINGS_DEFAULTS = {
 }
 
 
-def load_settings() -> dict:
+def load_settings() -> dict[str, object]:
+    """The defaults, overlaid with the settings file.
+
+    The file is JSON the user can edit by hand, so the values are whatever it
+    holds; readers check what they use (see _int_setting).
+    """
     try:
-        if SETTINGS_FILE.exists():
-            return {**SETTINGS_DEFAULTS, **json.loads(SETTINGS_FILE.read_text())}
-    except Exception:
-        pass
-    return dict(SETTINGS_DEFAULTS)
+        stored = json.loads(SETTINGS_FILE.read_text()) if SETTINGS_FILE.exists() else {}
+    except (OSError, ValueError):  # unreadable, or not JSON / not UTF-8
+        stored = {}
+    if not isinstance(stored, dict):
+        stored = {}
+    return {**SETTINGS_DEFAULTS, **stored}
 
 
-def _int_setting(settings: dict, key: str, lo: int, hi: int) -> int:
+def _int_setting(
+    settings: Mapping[str, object],
+    key: Literal["record_duration", "retention_days"],
+    lo: int,
+    hi: int,
+) -> int:
     """A numeric setting, clamped. A hand-edited "60s" or null used to raise
     out of record() and stop every recording until the file was fixed."""
-    try:
-        value = int(settings.get(key))
-    except (TypeError, ValueError):
-        value = SETTINGS_DEFAULTS[key]
+    raw = settings.get(key)
+    value = SETTINGS_DEFAULTS[key]
+    if isinstance(raw, (str, int, float)):
+        with suppress(ValueError, OverflowError):  # "1 min", NaN, Infinity
+            value = int(raw)
     return max(lo, min(hi, value))
 
 
@@ -146,9 +200,6 @@ STOP_GRACE = 6  # seconds for ffmpeg to finalise on shutdown;
 # jittered). The unused remainder stays in the file as padding.
 MOOV_RESERVE_BASE = 32 * 1024
 MOOV_RESERVE_PER_SEC = 4 * 1024
-# Set once a reservation turned out too small; from then on clips use
-# +faststart, which cannot overflow.
-_reserve_overflowed = False
 
 _DEVICE_ID = re.compile(r"[A-Za-z0-9_-]+")
 _USERINFO = re.compile(r"(rtsp://)[^/@\s]+@")
@@ -163,7 +214,7 @@ def free_bytes(path: Path) -> int:
         return -1
 
 
-def _all_clips():
+def _all_clips() -> Iterator[tuple[float, int, Path]]:
     """Yield (mtime, size, path) for every finished clip."""
     try:
         device_dirs = [d for d in os.scandir(VIDEO_PATH) if d.is_dir()]
@@ -210,10 +261,13 @@ def make_room(device_id: str) -> bool:
             if reclaim >= needed:
                 break
         if reclaim < needed:
-            print(
-                f"[{device_id}] only {free // 1024 // 1024} MB free and the "
-                f"{len(plan)} oldest clips would free just {reclaim // 1024 // 1024} MB"
-                " — not recording"
+            log.error(
+                "[%s] only %s MB free and the %s oldest clips would free just %s MB"
+                " — not recording",
+                device_id,
+                free // 1024 // 1024,
+                len(plan),
+                reclaim // 1024 // 1024,
             )
             return False
         deleted = 0
@@ -222,15 +276,19 @@ def make_room(device_id: str) -> bool:
                 path.unlink()
                 deleted += 1
             except OSError as exc:
-                print(f"[{device_id}] could not delete {path.name}: {exc}")
-        print(
-            f"[{device_id}] only {free // 1024 // 1024} MB free — deleted the "
-            f"{deleted} oldest clips ({reclaim // 1024 // 1024} MB), "
-            f"oldest was {plan[0].parent.name}/{plan[0].name}"
+                log.warning("[%s] could not delete %s: %s", device_id, path.name, exc)
+        log.warning(
+            "[%s] only %s MB free — deleted the %s oldest clips (%s MB), oldest was %s/%s",
+            device_id,
+            free // 1024 // 1024,
+            deleted,
+            reclaim // 1024 // 1024,
+            plan[0].parent.name,
+            plan[0].name,
         )
         free = free_bytes(VIDEO_PATH)
         if 0 <= free < MIN_FREE_BYTES:
-            print(f"[{device_id}] still only {free // 1024 // 1024} MB free — not recording")
+            log.error("[%s] still only %s MB free — not recording", device_id, free // 1024 // 1024)
             return False
         return True
 
@@ -250,7 +308,7 @@ def _has_front_index(path: Path) -> bool:
     killed ffmpeg leaves the reserved space empty, which fails this check.
     """
     try:
-        with open(path, "rb") as f:
+        with path.open("rb") as f:
             size_on_disk = os.fstat(f.fileno()).st_size
             pos = 0
             for _ in range(8):  # ftyp, moov, … — never many
@@ -281,7 +339,7 @@ def _mux_args(duration: int) -> list[str]:
     space up front gives the same layout (ftyp, moov, padding, mdat) in a
     single pass.
     """
-    if _reserve_overflowed:
+    if _state.reserve_overflowed:
         return ["-movflags", "+faststart"]
     return ["-moov_size", str(MOOV_RESERVE_BASE + duration * MOOV_RESERVE_PER_SEC)]
 
@@ -300,36 +358,45 @@ def _input_args(device_id: str) -> list[str]:
     ]
 
 
-def _drain(stream, tail: bytearray) -> None:
+def _drain(stream: IO[bytes] | None, tail: bytearray) -> None:
     """Read ffmpeg's stderr to EOF, keeping only the last STDERR_TAIL bytes.
 
     communicate() buffered all of it: a stream with broken timestamps logs a
     warning per packet, megabytes over a long clip, on a host with 463 MB.
     """
-    try:
+    if stream is None:
+        return
+    # read1 returns what has arrived instead of waiting for a full chunk.
+    read = stream.read1 if isinstance(stream, io.BufferedIOBase) else stream.read
+    with suppress(OSError, ValueError):
         while True:
-            chunk = stream.read1(4096)
+            chunk = read(4096)
             if not chunk:
                 return
             tail += chunk
             if len(tail) > STDERR_TAIL:
                 del tail[:-STDERR_TAIL]
-    except (OSError, ValueError):
-        pass
+
+
+def _start_drain(proc: subprocess.Popen[bytes]) -> tuple[threading.Thread, bytearray]:
+    """Drain the process's stderr on a thread; the bytearray gets its tail."""
+    tail = bytearray()
+    drain = threading.Thread(target=_drain, args=(proc.stderr, tail), daemon=True)
+    drain.start()
+    return drain, tail
 
 
 def _discard(path: Path) -> None:
-    try:
+    with suppress(OSError):
         path.unlink(missing_ok=True)
-    except OSError:
-        pass
 
 
 def _note_overflow(stderr: str, device_id: str) -> None:
-    global _reserve_overflowed
-    if "reserved_moov_size is too small" in stderr and not _reserve_overflowed:
-        _reserve_overflowed = True
-        print(f"[{device_id}] index did not fit the reserved space — switching to +faststart")
+    if "reserved_moov_size is too small" in stderr and not _state.reserve_overflowed:
+        _state.reserve_overflowed = True
+        log.warning(
+            "[%s] index did not fit the reserved space — switching to +faststart", device_id
+        )
 
 
 def _fsync(path: Path) -> None:
@@ -358,7 +425,7 @@ def _finish(part: Path, out: Path) -> tuple[bool, str]:
         # Flush before the rename: after a power cut a renamed but unflushed
         # file can come back empty under its final name.
         _fsync(part)
-        os.replace(part, out)
+        part.replace(out)
     except OSError as exc:
         _discard(part)
         return False, f"could not save clip: {exc}"
@@ -368,6 +435,32 @@ def _finish(part: Path, out: Path) -> tuple[bool, str]:
 # device_id → monotonic time the running ffmpeg's file first had data, for the
 # latency log. A side channel so run_ffmpeg keeps its signature.
 _first_byte: dict[str, float] = {}
+
+
+def _wait_for_ffmpeg(
+    proc: subprocess.Popen[bytes], device_id: str, part: Path, deadline: float
+) -> bool:
+    """Wait for ffmpeg to exit; False if it is still running at the deadline."""
+    while True:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            return False
+        if device_id in _first_byte:
+            try:
+                proc.wait(timeout=remaining)
+            except subprocess.TimeoutExpired:
+                return False
+            return True
+        # Until data arrives, look at the file twice a second — that moment
+        # is what the latency log reports.
+        try:
+            proc.wait(timeout=min(0.5, remaining))
+        except subprocess.TimeoutExpired:
+            with suppress(OSError):
+                if part.stat().st_size > 0:
+                    _first_byte[device_id] = time.monotonic()
+        else:
+            return True
 
 
 def run_ffmpeg(device_id: str, out: Path, duration: int) -> tuple[bool, str]:
@@ -395,12 +488,10 @@ def run_ffmpeg(device_id: str, out: Path, duration: int) -> tuple[bool, str]:
         proc = subprocess.Popen(
             cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE
         )
-    except Exception as exc:
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
         return False, f"could not start ffmpeg: {exc}"
 
-    tail = bytearray()
-    drain = threading.Thread(target=_drain, args=(proc.stderr, tail), daemon=True)
-    drain.start()
+    drain, tail = _start_drain(proc)
     with _lock:
         _active[device_id] = proc
         # A shutdown that began before this was registered has not seen it.
@@ -410,28 +501,10 @@ def run_ffmpeg(device_id: str, out: Path, duration: int) -> tuple[bool, str]:
     # Wall-clock bound: -t alone does not save us if the input never opens.
     deadline = time.monotonic() + duration + WAKE_TIMEOUT + 15
     try:
-        while True:
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                raise subprocess.TimeoutExpired("ffmpeg", duration)
-            if device_id in _first_byte:
-                proc.wait(timeout=remaining)
-                break
-            # Until data arrives, look at the file twice a second — that moment
-            # is what the latency log reports.
-            try:
-                proc.wait(timeout=min(0.5, remaining))
-                break
-            except subprocess.TimeoutExpired:
-                try:
-                    if part.stat().st_size > 0:
-                        _first_byte[device_id] = time.monotonic()
-                except OSError:
-                    pass
-    except subprocess.TimeoutExpired:
-        timed_out = True
-        proc.kill()
-        proc.wait()
+        if not _wait_for_ffmpeg(proc, device_id, part, deadline):
+            timed_out = True
+            proc.kill()
+            proc.wait()
     finally:
         with _lock:
             _active.pop(device_id, None)
@@ -456,8 +529,6 @@ def run_ffmpeg(device_id: str, out: Path, duration: int) -> tuple[bool, str]:
 
 # ── go2rtc ────────────────────────────────────────────────────────────────────
 
-# (mtime_ns, size, inode) of go2rtc.yaml and the device_id → stream it gave.
-_streams_cache: tuple[tuple, dict[str, str]] | None = None
 _STREAM_KEY = re.compile(r"""^(\s+)(?:"([^"]+)"|'([^']+)'|([^\s#:'"][^\s#:]*))\s*:(.*)$""")
 _RING_SOURCE = re.compile(r"/([A-Za-z0-9_-]+)_live\b")
 
@@ -470,13 +541,12 @@ def go2rtc_streams() -> dict[str, str]:
     webapp writes (plus a source given as a list) is all it needs. Cached until
     the file changes, as this is consulted on every event.
     """
-    global _streams_cache
     try:
         st = GO2RTC_CONFIG.stat()
     except OSError:
         return {}
     key = (st.st_mtime_ns, st.st_size, st.st_ino)
-    cached = _streams_cache
+    cached = _state.streams_cache
     if cached is not None and cached[0] == key:
         return cached[1]
     try:
@@ -508,7 +578,7 @@ def go2rtc_streams() -> dict[str, str]:
         src = _RING_SOURCE.search(value.split(" #")[0])
         if name and src and src.group(1) not in found:
             found[src.group(1)] = name
-    _streams_cache = (key, found)
+    _state.streams_cache = (key, found)
     return found
 
 
@@ -529,7 +599,7 @@ class RtspHold:
     RETRY_BACKOFF = 1.0
     RETRY_BACKOFF_MAX = 5.0
 
-    def __init__(self, device_id: str):
+    def __init__(self, device_id: str) -> None:
         self.device_id = device_id
         self.up_at: float | None = None  # time.monotonic() of the 200 answer
         self.problem = ""
@@ -539,7 +609,7 @@ class RtspHold:
         self._ended = threading.Event()  # the connection is gone
         self._sock_lock = threading.Lock()
 
-    def start(self) -> "RtspHold":
+    def start(self) -> Self:
         with _lock:
             _holds.add(self)
         threading.Thread(target=self._run, daemon=True).start()
@@ -548,6 +618,11 @@ class RtspHold:
     @property
     def is_open(self) -> bool:
         return self.up_at is not None and not self._ended.is_set()
+
+    @property
+    def ended(self) -> bool:
+        """The connection is gone (or never came up)."""
+        return self._ended.is_set()
 
     @property
     def failed(self) -> bool:
@@ -568,10 +643,8 @@ class RtspHold:
             self._closed = True
             sock, self._sock = self._sock, None
         if sock is not None:
-            try:
+            with suppress(OSError):
                 sock.shutdown(socket.SHUT_RDWR)  # wakes the thread's recv
-            except OSError:
-                pass
             sock.close()
         self._settled.set()
         with _lock:
@@ -587,7 +660,10 @@ class RtspHold:
     def _run(self) -> None:
         try:
             self._hold()
+        except OSError as exc:  # the connection broke, or close() pulled it away
+            self.problem = f"{exc!r}"
         except Exception as exc:  # never kill the thread silently
+            log.exception("[%s] stream hold failed", self.device_id)
             self.problem = f"{exc!r}"
         finally:
             self._ended.set()
@@ -638,7 +714,7 @@ class RtspHold:
                 if not sock.recv(65536):
                     self.problem = "ring-mqtt closed the stream"
                     return
-            except socket.timeout:
+            except TimeoutError:
                 pass
             if time.monotonic() - last_sent >= self.KEEPALIVE_INTERVAL:
                 sock.sendall(self._request("OPTIONS", url, cseq, auth))
@@ -662,15 +738,8 @@ class RtspHold:
                 return "closed", False
             self._sock = sock
         try:
-            sock.sendall(self._request("DESCRIBE", url, 1, auth))
-            status = b""
-            while b"\n" not in status:
-                sock.settimeout(max(0.1, deadline - time.monotonic()))
-                chunk = sock.recv(1024)
-                if not chunk:
-                    break
-                status += chunk
-        except socket.timeout:
+            status = self._status_line(sock, url, auth, deadline)
+        except TimeoutError:
             return f"no answer within {WAKE_TIMEOUT}s", False
         except OSError as exc:
             return f"connection lost: {exc}", True
@@ -679,6 +748,23 @@ class RtspHold:
         with self._sock_lock:
             self._sock = None
         sock.close()
+        return self._refusal(status)
+
+    def _status_line(self, sock: socket.socket, url: str, auth: str, deadline: float) -> bytes:
+        """Send DESCRIBE; what has arrived once the status line is complete."""
+        sock.sendall(self._request("DESCRIBE", url, 1, auth))
+        status = b""
+        while b"\n" not in status:
+            sock.settimeout(max(0.1, deadline - time.monotonic()))
+            chunk = sock.recv(1024)
+            if not chunk:
+                break
+            status += chunk
+        return status
+
+    @staticmethod
+    def _refusal(status: bytes) -> tuple[str, bool]:
+        """(what went wrong, whether trying again could help) for a non-200."""
         if not status:
             return "connection closed without an answer", True
         text = status.split(b"\r\n")[0].decode(errors="replace").strip()
@@ -692,6 +778,24 @@ _downloads: dict[str, socket.socket] = {}
 GO2RTC_CHUNK = 256 * 1024  # few, large writes: kinder to an SD card
 
 
+@dataclass
+class Timing:
+    """How one recording attempt went, for the latency log."""
+
+    via: str = "?"  # "go2rtc" or "ffmpeg"
+    first_byte: float | None = None  # time.monotonic() of the clip's first data
+    fragmented: bool = False  # go2rtc's fragmented MP4, worth a remux
+
+
+@dataclass
+class Job:
+    """One recording job: a clip and its follow-ups, sharing a hold."""
+
+    hold: RtspHold
+    event_at: float  # time.monotonic() of the event the current clip is for
+    timing: Timing = field(default_factory=Timing)  # of the latest attempt
+
+
 def _trim_to_complete_boxes(path: Path) -> None:
     """Cut a fragmented MP4 after its last complete top-level box.
 
@@ -699,34 +803,28 @@ def _trim_to_complete_boxes(path: Path) -> None:
     stops mid-fragment. Players mostly cope, but a clean end is cheap: only
     the box headers are read.
     """
-    try:
-        with open(path, "r+b") as f:
-            size = os.fstat(f.fileno()).st_size
-            pos = 0
-            while pos + 8 <= size:
-                f.seek(pos)
-                header = f.read(16)
-                box = int.from_bytes(header[:4], "big")
-                if box == 1 and len(header) == 16:
-                    box = int.from_bytes(header[8:16], "big")
-                if box < 8 or pos + box > size:
-                    break
-                pos += box
-            if pos < size:
-                f.truncate(pos)
-    except OSError:
-        pass
+    with suppress(OSError), path.open("r+b") as f:
+        size = os.fstat(f.fileno()).st_size
+        pos = 0
+        while pos + 8 <= size:
+            f.seek(pos)
+            header = f.read(16)
+            box = int.from_bytes(header[:4], "big")
+            if box == 1 and len(header) == 16:
+                box = int.from_bytes(header[8:16], "big")
+            if box < 8 or pos + box > size:
+                break
+            pos += box
+        if pos < size:
+            f.truncate(pos)
 
 
-def run_go2rtc(
-    device_id: str, stream: str, out: Path, duration: int, timing: dict
-) -> tuple[bool, str] | None:
-    """Record one clip from go2rtc's MP4 endpoint.
+def _go2rtc_request(
+    device_id: str, stream: str, duration: int
+) -> tuple[http.client.HTTPConnection, http.client.HTTPResponse] | None:
+    """Ask go2rtc for the clip; None (logged) if go2rtc cannot be reached.
 
-    Returns (ok, reason) like run_ffmpeg, or None when go2rtc cannot serve the
-    stream at all (not running, unknown stream, error status) so the caller
-    falls back to ffmpeg. http.client rather than urllib.request: shutdown
-    needs the socket, to end a download that is blocked in recv.
+    The socket is registered in _downloads, for the caller to remove.
     """
     target = urlsplit(GO2RTC_URL)
     conn_cls = (
@@ -753,38 +851,59 @@ def run_go2rtc(
         conn.close()
         with _lock:
             _downloads.pop(device_id, None)
-        print(f"[{device_id}] go2rtc not available ({exc}) — using ffmpeg")
+        log.warning("[%s] go2rtc not available (%s) — using ffmpeg", device_id, exc)
         return None
+    return conn, resp
+
+
+def _download(resp: http.client.HTTPResponse, part: Path, duration: int, timing: Timing) -> str:
+    """Write the response body to `part`. Returns why it ended early, or ""."""
+    deadline = time.monotonic() + duration + WAKE_TIMEOUT + 15
+    with part.open("wb", buffering=GO2RTC_CHUNK) as f:
+        while True:
+            if time.monotonic() > deadline:
+                return "cut at the time limit"
+            try:
+                chunk = resp.read1(GO2RTC_CHUNK)
+            except TimeoutError:
+                return "go2rtc stalled"
+            except (OSError, ValueError, http.client.HTTPException) as exc:
+                return "stopped" if _stopping.is_set() else f"connection lost: {exc}"
+            if not chunk:
+                return ""
+            if timing.first_byte is None:
+                timing.first_byte = time.monotonic()
+            f.write(chunk)
+
+
+def run_go2rtc(
+    device_id: str, stream: str, out: Path, duration: int, timing: Timing
+) -> tuple[bool, str] | None:
+    """Record one clip from go2rtc's MP4 endpoint.
+
+    Returns (ok, reason) like run_ffmpeg, or None when go2rtc cannot serve the
+    stream at all (not running, unknown stream, error status) so the caller
+    falls back to ffmpeg. http.client rather than urllib.request: shutdown
+    needs the socket, to end a download that is blocked in recv.
+    """
+    opened = _go2rtc_request(device_id, stream, duration)
+    if opened is None:
+        return None
+    conn, resp = opened
 
     part = _part_path(out)
-    note = ""
     try:
         if resp.status != 200:
             body = resp.read(200).decode(errors="replace").strip()
-            print(
-                f"[{device_id}] go2rtc answered {resp.status} for '{stream}'"
-                f" ({body}) — using ffmpeg"
+            log.warning(
+                "[%s] go2rtc answered %s for '%s' (%s) — using ffmpeg",
+                device_id,
+                resp.status,
+                stream,
+                body,
             )
             return None
-        deadline = time.monotonic() + duration + WAKE_TIMEOUT + 15
-        with open(part, "wb", buffering=GO2RTC_CHUNK) as f:
-            while True:
-                if time.monotonic() > deadline:
-                    note = "cut at the time limit"
-                    break
-                try:
-                    chunk = resp.read1(GO2RTC_CHUNK)
-                except socket.timeout:
-                    note = "go2rtc stalled"
-                    break
-                except (OSError, ValueError, http.client.HTTPException) as exc:
-                    note = "stopped" if _stopping.is_set() else f"connection lost: {exc}"
-                    break
-                if not chunk:
-                    break
-                if "first_byte" not in timing:
-                    timing["first_byte"] = time.monotonic()
-                f.write(chunk)
+        note = _download(resp, part, duration, timing)
     except OSError as exc:
         _discard(part)
         return False, f"could not write clip: {exc}"
@@ -794,33 +913,35 @@ def run_go2rtc(
         conn.close()
 
     if note:
-        print(f"[{device_id}] go2rtc download ended early: {note}")
+        log.warning("[%s] go2rtc download ended early: %s", device_id, note)
         _trim_to_complete_boxes(part)
     ok, reason = _finish(part, out)
     if ok:
-        timing["fragmented"] = True
+        timing.fragmented = True
     return ok, (f"{reason} ({note})" if note and reason else reason)
 
 
-def capture(device_id: str, out: Path, duration: int, job: dict) -> tuple[bool, str]:
+def capture(device_id: str, out: Path, duration: int, job: Job) -> tuple[bool, str]:
     """One recording attempt: go2rtc once the camera is awake, else ffmpeg."""
-    timing = job["timing"] = {}
-    hold: RtspHold = job["hold"]
-    if hold.failed or hold._ended.is_set():
+    timing = job.timing = Timing()
+    hold = job.hold
+    if hold.failed or hold.ended:
         # The stream went away (or never came up): wake it again for this attempt.
         hold.close()
-        hold = job["hold"] = RtspHold(device_id).start()
+        hold = job.hold = RtspHold(device_id).start()
 
     stream = go2rtc_streams().get(device_id)
     if stream:
         if hold.wait(WAKE_TIMEOUT):
             result = run_go2rtc(device_id, stream, out, duration, timing)
             if result is not None:
-                timing["via"] = "go2rtc"
+                timing.via = "go2rtc"
                 return result
         elif not _stopping.is_set():
-            print(
-                f"[{device_id}] camera did not wake ({hold.problem or 'timeout'}) — trying ffmpeg"
+            log.warning(
+                "[%s] camera did not wake (%s) — trying ffmpeg",
+                device_id,
+                hold.problem or "timeout",
             )
     if _stopping.is_set():
         return False, "shutting down"
@@ -828,32 +949,31 @@ def capture(device_id: str, out: Path, duration: int, job: dict) -> tuple[bool, 
     # start-up overlaps the wake-up the hold is already driving.
     _first_byte.pop(device_id, None)
     ok, reason = run_ffmpeg(device_id, out, duration)
-    timing["via"] = "ffmpeg"
+    timing.via = "ffmpeg"
     if device_id in _first_byte:
-        timing["first_byte"] = _first_byte.pop(device_id)
+        timing.first_byte = _first_byte.pop(device_id)
     return ok, reason
 
 
-def _log_latency(device_id: str, job: dict) -> None:
+def _log_latency(device_id: str, job: Job) -> None:
     """event → stream up → first byte, so a clip's head start can be judged."""
-    event_at, hold, timing = job["event_at"], job["hold"], job.get("timing", {})
-    up = hold.up_at
+    event_at, timing = job.event_at, job.timing
+    up = job.hold.up_at
     if up is None:
         up_text = "stream up: no"
     elif up < event_at:
         up_text = "stream already up"
     else:
         up_text = f"stream up +{up - event_at:.1f}s"
-    first = timing.get("first_byte")
-    first_text = f"first byte +{first - event_at:.1f}s" if first else "first byte: unknown"
-    print(f"[{device_id}] latency from event: {up_text}, {first_text} ({timing.get('via', '?')})")
+    first = timing.first_byte
+    first_text = "first byte: unknown" if first is None else f"first byte +{first - event_at:.1f}s"
+    log.info("[%s] latency from event: %s, %s (%s)", device_id, up_text, first_text, timing.via)
 
 
 # ── Remux of go2rtc clips ─────────────────────────────────────────────────────
 
-_remux_queue: "queue.Queue[tuple[Path, int]]" = queue.Queue()
-_remux_started = False
-_remuxing: set[subprocess.Popen] = set()
+_remux_queue: queue.Queue[tuple[Path, int]] = queue.Queue()
+_remuxing: set[subprocess.Popen[bytes]] = set()
 REMUX_TIMEOUT = 600
 
 
@@ -878,6 +998,23 @@ def remux(out: Path, duration: int) -> bool:
     except OSError:
         return False  # deleted meanwhile
     tmp = out.with_name(f".{out.name}.remux{PART_SUFFIX}")
+    result = _run_remux(out, tmp, duration)
+    if result is None:
+        return False
+    problem = _remux_problem(out, tmp, before.st_size, *result)
+    if not problem:
+        problem = _swap_in(tmp, out, before)
+        if not problem:
+            return True
+    _discard(tmp)
+    if not _stopping.is_set():
+        log.warning("remux of %s skipped, keeping the fragmented clip: %s", out.name, problem)
+    return False
+
+
+def _run_remux(out: Path, tmp: Path, duration: int) -> tuple[int, str] | None:
+    """Run ffmpeg's rewrite of `out` into `tmp`: (exit code, stderr tail), or
+    None (logged) if ffmpeg could not be started."""
     cmd = [
         *_low_priority(),
         "ffmpeg",
@@ -897,12 +1034,10 @@ def remux(out: Path, duration: int) -> bool:
         proc = subprocess.Popen(
             cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE
         )
-    except Exception as exc:
-        print(f"remux of {out.name} not possible: {exc}")
-        return False
-    tail = bytearray()
-    drain = threading.Thread(target=_drain, args=(proc.stderr, tail), daemon=True)
-    drain.start()
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        log.warning("remux of %s not possible: %s", out.name, exc)
+        return None
+    drain, tail = _start_drain(proc)
     with _lock:
         _remuxing.add(proc)
         if _stopping.is_set():
@@ -916,43 +1051,44 @@ def remux(out: Path, duration: int) -> bool:
         with _lock:
             _remuxing.discard(proc)
     drain.join(timeout=5)
+    return proc.returncode, bytes(tail).decode(errors="replace")
 
-    problem = ""
-    if proc.returncode != 0:
-        stderr = bytes(tail).decode(errors="replace")
+
+def _remux_problem(out: Path, tmp: Path, original_size: int, returncode: int, stderr: str) -> str:
+    """What is wrong with the rewritten clip, or "" if it is sound."""
+    if returncode != 0:
         _note_overflow(stderr, out.parent.name)
-        problem = (stderr.strip().splitlines() or [f"exit code {proc.returncode}"])[-1]
-    else:
-        try:
-            size = tmp.stat().st_size
-        except OSError:
-            size = 0
-        # Same packets, one index instead of one per fragment: a much smaller
-        # result means something was dropped.
-        if size < before.st_size * 0.9:
-            problem = f"result too small ({size} of {before.st_size} bytes)"
-        elif not _has_front_index(tmp):
-            problem = "result has no front index"
-    if not problem:
-        try:
-            now = out.stat()
-            if (now.st_ino, now.st_size, now.st_mtime_ns) != (
-                before.st_ino,
-                before.st_size,
-                before.st_mtime_ns,
-            ):
-                problem = "clip changed meanwhile"
-            else:
-                os.utime(tmp, ns=(before.st_atime_ns, before.st_mtime_ns))
-                _fsync(tmp)
-                os.replace(tmp, out)
-                return True
-        except OSError as exc:
-            problem = f"clip gone or not replaceable ({exc})"
-    _discard(tmp)
-    if not _stopping.is_set():
-        print(f"remux of {out.name} skipped, keeping the fragmented clip: {problem}")
-    return False
+        return (stderr.strip().splitlines() or [f"exit code {returncode}"])[-1]
+    try:
+        size = tmp.stat().st_size
+    except OSError:
+        size = 0
+    # Same packets, one index instead of one per fragment: a much smaller
+    # result means something was dropped.
+    if size < original_size * 0.9:
+        return f"result too small ({size} of {original_size} bytes)"
+    if not _has_front_index(tmp):
+        return "result has no front index"
+    return ""
+
+
+def _swap_in(tmp: Path, out: Path, before: os.stat_result) -> str:
+    """Replace `out` by `tmp`, keeping its timestamp, unless `out` changed
+    since `before`. Returns what stopped it, or "" once done."""
+    try:
+        now = out.stat()
+        if (now.st_ino, now.st_size, now.st_mtime_ns) != (
+            before.st_ino,
+            before.st_size,
+            before.st_mtime_ns,
+        ):
+            return "clip changed meanwhile"
+        os.utime(tmp, ns=(before.st_atime_ns, before.st_mtime_ns))
+        _fsync(tmp)
+        tmp.replace(out)
+    except OSError as exc:
+        return f"clip gone or not replaceable ({exc})"
+    return ""
 
 
 def _remux_worker() -> None:
@@ -971,17 +1107,16 @@ def _remux_worker() -> None:
         if not _stopping.is_set():
             try:
                 remux(out, duration)
-            except Exception as exc:
-                print(f"remux of {out.name} failed: {exc}")
+            except Exception:  # one bad clip must not end the worker
+                log.exception("remux of %s failed", out.name)
 
 
 def schedule_remux(out: Path, duration: int) -> None:
-    global _remux_started
     _remux_queue.put((out, duration))
     with _lock:
-        if _remux_started:
+        if _state.remux_started:
             return
-        _remux_started = True
+        _state.remux_started = True
     threading.Thread(target=_remux_worker, daemon=True).start()
 
 
@@ -991,7 +1126,7 @@ def _release(device_id: str) -> None:
         _pending.pop(device_id, None)
 
 
-def _record_with_retries(device_id: str, out: Path, duration: int, job: dict) -> bool:
+def _record_with_retries(device_id: str, out: Path, duration: int, job: Job) -> bool:
     for attempt in range(1, RECORD_ATTEMPTS + 1):
         ok, reason = capture(device_id, out, duration, job)
         if ok:
@@ -999,20 +1134,20 @@ def _record_with_retries(device_id: str, out: Path, duration: int, job: dict) ->
             # removed it already, and this runs on a daemon thread where an
             # exception would vanish.
             size = out.stat().st_size // 1024 if out.exists() else 0
-            print(f"[{device_id}] saved {out.name} ({size} KB)")
+            log.info("[%s] saved %s (%s KB)", device_id, out.name, size)
             _log_latency(device_id, job)
-            if job["timing"].get("fragmented") and not _stopping.is_set():
+            if job.timing.fragmented and not _stopping.is_set():
                 schedule_remux(out, duration)
             return True
         if _stopping.is_set():
-            print(f"[{device_id}] shutting down, {out.name} not saved ({reason})")
+            log.warning("[%s] shutting down, %s not saved (%s)", device_id, out.name, reason)
             return False
         if attempt < RECORD_ATTEMPTS:
-            print(f"[{device_id}] attempt {attempt} failed ({reason}) — retrying")
+            log.warning("[%s] attempt %s failed (%s) — retrying", device_id, attempt, reason)
             if _stopping.wait(RETRY_DELAY):
                 return False
         else:
-            print(f"[{device_id}] giving up after {RECORD_ATTEMPTS} attempts: {reason}")
+            log.error("[%s] giving up after %s attempts: %s", device_id, RECORD_ATTEMPTS, reason)
     return False
 
 
@@ -1045,7 +1180,7 @@ def _record_job(device_id: str, kind: str, duration: int, hold: RtspHold, event_
     that has to spin up would stall the network loop for seconds. The camera
     is already waking meanwhile: record() opened the hold.
     """
-    job = {"hold": hold, "event_at": event_at}
+    job = Job(hold=hold, event_at=event_at)
     length, follow_ups = duration, 0
     # _follow_up releases the device itself; releasing again afterwards could
     # clear the claim of a job that a new event has started in the meantime.
@@ -1056,16 +1191,16 @@ def _record_job(device_id: str, kind: str, duration: int, hold: RtspHold, event_
             try:
                 cam_dir.mkdir(parents=True, exist_ok=True)
             except OSError as exc:
-                print(f"[{device_id}] cannot create {cam_dir}: {exc}")
+                log.error("[%s] cannot create %s: %s", device_id, cam_dir, exc)  # noqa: TRY400  expected I/O failure, the message says it all
                 return
             if not make_room(device_id):
                 return
 
             # Local time, so filenames line up with what the dashboard shows.
             # Set TZ on the container; without it a container clock is UTC.
-            ts = datetime.now().strftime("%Y%m%d_%H%M%S")
+            ts = datetime.now().astimezone().strftime("%Y%m%d_%H%M%S")
             out = cam_dir / f"{ts}_{kind}.mp4"
-            print(f"[{device_id}] {kind} → recording {out.name} ({length}s)")
+            log.info("[%s] %s → recording %s (%ss)", device_id, kind, out.name, length)
             saved = _record_with_retries(device_id, out, length, job)
 
             nxt = _follow_up(device_id, duration, saved, follow_ups)
@@ -1073,11 +1208,11 @@ def _record_job(device_id: str, kind: str, duration: int, hold: RtspHold, event_
                 released = True
                 return
             length, kind = nxt
-            job["event_at"] = time.monotonic()
+            job.event_at = time.monotonic()
             follow_ups += 1
     finally:
         # Closed before the release, so a new event never finds an old hold.
-        job["hold"].close()
+        job.hold.close()
         if not released:
             _release(device_id)
 
@@ -1094,16 +1229,16 @@ def record(device_id: str, kind: str) -> None:
     settings = load_settings()
 
     if kind == "motion" and not settings.get("record_motion", True):
-        print(f"[{device_id}] motion recording disabled, skipping")
+        log.info("[%s] motion recording disabled, skipping", device_id)
         return
     if kind == "ding" and not settings.get("record_ding", True):
-        print(f"[{device_id}] ding recording disabled, skipping")
+        log.info("[%s] ding recording disabled, skipping", device_id)
         return
     # Cameras the user removed from the dashboard: their clips would pile up
     # (and a battery camera be woken) for something nobody looks at.
     disabled = settings.get("disabled_cameras")
     if isinstance(disabled, list) and device_id in disabled:
-        print(f"[{device_id}] camera is disabled, skipping")
+        log.info("[%s] camera is disabled, skipping", device_id)
         return
 
     duration = _int_setting(settings, "record_duration", 1, 3600)
@@ -1116,7 +1251,7 @@ def record(device_id: str, kind: str) -> None:
             if previous and previous[1] == "ding":
                 kind = "ding"
             _pending[device_id] = (_clock(), kind)
-            print(f"[{device_id}] already recording, {kind} noted")
+            log.info("[%s] already recording, %s noted", device_id, kind)
             return
         _busy.add(device_id)
 
@@ -1165,17 +1300,17 @@ def sweep_once() -> tuple[int, int]:
                     stat = entry.stat()
                     if is_part or stat.st_size < MIN_CLIP_BYTES:
                         if idle and stat.st_mtime < stale:
-                            os.unlink(entry.path)
+                            Path(entry.path).unlink()
                             leftovers += 1
                     elif cutoff is not None and stat.st_mtime < cutoff:
-                        os.unlink(entry.path)
+                        Path(entry.path).unlink()
                         expired += 1
                 except OSError:
                     continue
     if expired:
-        print(f"Retention cleanup: deleted {expired} clips older than {retention_days} days")
+        log.info("Retention cleanup: deleted %s clips older than %s days", expired, retention_days)
     if leftovers:
-        print(f"Retention cleanup: removed {leftovers} empty or unfinished files")
+        log.info("Retention cleanup: removed %s empty or unfinished files", leftovers)
     return expired, leftovers
 
 
@@ -1188,8 +1323,8 @@ def cleanup_old_recordings() -> None:
     while True:
         try:
             sweep_once()
-        except Exception as e:
-            print(f"Retention cleanup error: {e}")
+        except Exception:  # keep sweeping: the next pass may well succeed
+            log.exception("Retention cleanup error")
         if _stopping.wait(SWEEP_INTERVAL):
             return
 
@@ -1207,17 +1342,13 @@ def stop_recordings(grace: float = STOP_GRACE) -> None:
         downloads = list(_downloads.values())
         holds = list(_holds)
     for proc in procs:
-        try:
+        with suppress(OSError):
             proc.terminate()
-        except OSError:
-            pass
     # Ends a go2rtc download as if the stream were over; what has arrived is
     # complete fragments and is kept.
     for sock in downloads:
-        try:
+        with suppress(OSError):
             sock.shutdown(socket.SHUT_RDWR)
-        except OSError:
-            pass
     for hold in holds:
         hold.close()
 
@@ -1235,41 +1366,46 @@ def stop_recordings(grace: float = STOP_GRACE) -> None:
     with _lock:
         procs = list(_active.values()) + list(_remuxing)
     for proc in procs:
-        try:
+        with suppress(OSError):
             proc.kill()
-        except OSError:
-            pass
     wait_idle(2)
 
 
-_connect_failed = False
-
-
-def on_connect(client: mqtt.Client, userdata, flags, reason_code, properties=None) -> None:
-    global _connect_failed
-    _connect_failed = False
+def on_connect(
+    client: mqtt.Client,
+    _userdata: object,
+    _flags: mqtt.ConnectFlags,
+    reason_code: ReasonCode,
+    _properties: Properties | None = None,
+) -> None:
+    _state.connect_failed = False
     if getattr(reason_code, "is_failure", False):
-        print(f"MQTT connection refused ({reason_code})")
+        log.error("MQTT connection refused (%s)", reason_code)
         return
-    print(f"MQTT connected (rc={reason_code})")
+    log.info("MQTT connected (rc=%s)", reason_code)
     # Subscribing here, not once at start: a reconnect starts a new session.
     client.subscribe("ring/+/camera/+/motion/state")
     client.subscribe("ring/+/camera/+/ding/state")
 
 
-def on_connect_fail(client: mqtt.Client, userdata) -> None:
-    global _connect_failed
-    if not _connect_failed:  # once per outage, not once per retry
-        print(f"MQTT broker {MQTT_HOST}:{MQTT_PORT} not reachable — retrying")
-    _connect_failed = True
+def on_connect_fail(_client: mqtt.Client, _userdata: object) -> None:
+    if not _state.connect_failed:  # once per outage, not once per retry
+        log.warning("MQTT broker %s:%s not reachable — retrying", MQTT_HOST, MQTT_PORT)
+    _state.connect_failed = True
 
 
-def on_disconnect(client: mqtt.Client, userdata, flags, reason_code, properties=None) -> None:
+def on_disconnect(
+    _client: mqtt.Client,
+    _userdata: object,
+    _flags: mqtt.DisconnectFlags,
+    reason_code: ReasonCode,
+    _properties: Properties | None = None,
+) -> None:
     if not _stopping.is_set():
-        print(f"MQTT disconnected ({reason_code}) — reconnecting")
+        log.warning("MQTT disconnected (%s) — reconnecting", reason_code)
 
 
-def on_message(client: mqtt.Client, userdata, msg: mqtt.MQTTMessage) -> None:
+def on_message(_client: mqtt.Client, _userdata: object, msg: mqtt.MQTTMessage) -> None:
     # A retained "ON" is the broker replaying old state on (re)subscribe, not
     # an event happening now.
     if getattr(msg, "retain", False):
@@ -1284,8 +1420,8 @@ def on_message(client: mqtt.Client, userdata, msg: mqtt.MQTTMessage) -> None:
         return
     try:
         record(device_id=parts[3], kind=parts[4])
-    except Exception as exc:
-        print(f"[{parts[3]}] could not start recording: {exc}")
+    except Exception:  # raised out of the callback, it would end the network loop
+        log.exception("[%s] could not start recording", parts[3])
 
 
 def build_client() -> mqtt.Client:
@@ -1303,25 +1439,25 @@ def build_client() -> mqtt.Client:
     return client
 
 
-_shutdown_signal = 0
-
-
-def _on_signal(signum, frame) -> None:
+def _on_signal(signum: int, _frame: FrameType | None) -> None:
     # Only a flag: the handler interrupts the main thread at an arbitrary
     # point, where taking a lock could deadlock.
-    global _shutdown_signal
-    _shutdown_signal = signum
+    _state.shutdown_signal = signum
 
 
 def main() -> None:
+    logging.basicConfig(
+        level=os.getenv("LOG_LEVEL", "INFO"),
+        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
+    )
     try:
         VIDEO_PATH.mkdir(parents=True, exist_ok=True)
     except OSError as exc:
         # Keep running: the disk may be mounted later, and every recording
         # creates its folder again.
-        print(f"Cannot create {VIDEO_PATH}: {exc}")
-    print(f"Recorder starting — saving to {VIDEO_PATH}")
-    print(f"RTSP: {RTSP_HOST}:{RTSP_PORT}  |  settings: {SETTINGS_FILE}")
+        log.warning("Cannot create %s: %s", VIDEO_PATH, exc)
+    log.info("Recorder starting — saving to %s", VIDEO_PATH)
+    log.info("RTSP: %s:%s  |  settings: %s", RTSP_HOST, RTSP_PORT, SETTINGS_FILE)
 
     # As PID 1 in the container the recorder gets no default SIGTERM action:
     # without a handler "docker stop" waited 10 s and then SIGKILLed ffmpeg
@@ -1339,20 +1475,19 @@ def main() -> None:
     )
     loop.start()
 
-    while not _shutdown_signal and loop.is_alive():
+    while not _state.shutdown_signal and loop.is_alive():
         time.sleep(0.5)
 
-    crashed = not _shutdown_signal
-    print(
-        "MQTT loop died — exiting so the container restarts"
-        if crashed
-        else f"Signal {_shutdown_signal} — stopping"
-    )
+    crashed = not _state.shutdown_signal
+    if crashed:
+        log.error("MQTT loop died — exiting so the container restarts")
+    else:
+        log.info("Signal %s — stopping", _state.shutdown_signal)
     stop_recordings()
     try:
         client.disconnect()
-    except Exception:
-        pass
+    except Exception:  # exiting either way; the exit code must not depend on it
+        log.exception("MQTT disconnect failed")
     loop.join(timeout=2)
     sys.exit(1 if crashed else 0)
 

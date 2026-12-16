@@ -2,6 +2,7 @@
 
 import io
 import json
+import logging
 import os
 import shutil
 import signal
@@ -11,6 +12,7 @@ import sys
 import threading
 import time
 from pathlib import Path
+from typing import ClassVar
 
 import pytest
 
@@ -19,21 +21,23 @@ needs_ffmpeg = pytest.mark.skipif(FFMPEG is None, reason="ffmpeg not installed")
 
 
 @pytest.fixture
-def rec(tmp_path, monkeypatch):
+def rec(tmp_path, monkeypatch, caplog):
     import recorder
+
+    caplog.set_level(logging.INFO, logger="openring.recorder")
 
     monkeypatch.setattr(recorder, "RING_MQTT_CONFIG", tmp_path / "config.json")
     monkeypatch.setattr(recorder, "SETTINGS_FILE", tmp_path / "settings.json")
     monkeypatch.setattr(recorder, "VIDEO_PATH", tmp_path / "videos")
     monkeypatch.setattr(recorder, "RTSP_USER_ENV", "")
     monkeypatch.setattr(recorder, "RTSP_PASS_ENV", "")
-    monkeypatch.setattr(recorder, "_reserve_overflowed", False)
-    monkeypatch.setattr(recorder, "_connect_failed", False)
+    # Fresh run-time state: no overflowed reservation, no cached streams, no
+    # remux worker, no broker outage.
+    monkeypatch.setattr(recorder, "_state", recorder._State())
     # No go2rtc and an instantly awake camera unless a test sets them up: the
     # real hold would try to reach a host called ring-mqtt.
     monkeypatch.setattr(recorder, "GO2RTC_CONFIG", tmp_path / "go2rtc.yaml")
     monkeypatch.setattr(recorder, "GO2RTC_URL", "http://127.0.0.1:9")
-    monkeypatch.setattr(recorder, "_streams_cache", None)
     FakeHold.real = recorder.RtspHold
     monkeypatch.setattr(recorder, "RtspHold", FakeHold)
     FakeHold.opened.clear()
@@ -51,7 +55,8 @@ def rec(tmp_path, monkeypatch):
 class FakeHold:
     """Stands in for RtspHold: a camera that is awake at once."""
 
-    opened: list = []
+    opened: ClassVar[list["FakeHold"]] = []
+    real: ClassVar[type | None] = None  # the RtspHold this one replaces
 
     def __init__(self, device_id):
         self.device_id, self.problem = device_id, ""
@@ -68,6 +73,10 @@ class FakeHold:
     @property
     def is_open(self):
         return not self.closed
+
+    @property
+    def ended(self):
+        return self._ended.is_set()
 
     def wait(self, timeout):
         return not self.closed
@@ -232,7 +241,8 @@ def test_an_empty_clip_is_a_failure(rec, monkeypatch, tmp_path):
 def test_a_missing_file_is_a_failure(rec, monkeypatch, tmp_path):
     fake_ffmpeg(monkeypatch, rec)
     ok, reason = rec.run_ffmpeg("cam", tmp_path / "clip.mp4", 5)
-    assert ok is False and "no file" in reason
+    assert ok is False
+    assert "no file" in reason
 
 
 def test_a_real_clip_succeeds(rec, monkeypatch, tmp_path):
@@ -247,7 +257,8 @@ def test_a_clip_without_an_index_is_a_failure(rec, monkeypatch, tmp_path):
     out = tmp_path / "clip.mp4"
     fake_ffmpeg(monkeypatch, rec, writes=mp4_bytes(0)[:16] + bytes(rec.MIN_CLIP_BYTES))
     ok, reason = rec.run_ffmpeg("cam", out, 5)
-    assert ok is False and "index" in reason
+    assert ok is False
+    assert "index" in reason
     assert list(tmp_path.iterdir()) == []
 
 
@@ -266,12 +277,15 @@ def test_a_clip_is_invisible_to_the_recordings_browser_until_finished(rec, monke
     assert rec.run_ffmpeg("cam", out, 5) == (True, "")
 
     target = Path(seen["cmd"][-1])
-    assert target.name.startswith(".") and target.suffix != ".mp4"
+    assert target.name.startswith(".")
+    assert target.suffix != ".mp4"
     assert listed == []
-    assert out.exists() and not target.exists()
+    assert out.exists()
+    assert not target.exists()
     # The temporary name carries no usable extension, so the format is explicit.
     cmd = seen["cmd"]
-    assert cmd[cmd.index("-f") + 1] == "mp4" and cmd.index("-f") > cmd.index("-i")
+    assert cmd[cmd.index("-f") + 1] == "mp4"
+    assert cmd.index("-f") > cmd.index("-i")
 
 
 def test_a_hung_ffmpeg_is_killed(rec, monkeypatch, tmp_path):
@@ -291,7 +305,8 @@ def test_a_hung_ffmpeg_is_killed(rec, monkeypatch, tmp_path):
     monkeypatch.setattr(rec.subprocess, "Popen", popen)
     monkeypatch.setattr(rec, "WAKE_TIMEOUT", -15)  # a 1 s limit in all
     ok, reason = rec.run_ffmpeg("cam", out, 1)
-    assert ok is False and "time limit" in reason
+    assert ok is False
+    assert "time limit" in reason
     assert procs[0].signals == ["KILL"]
     assert list(tmp_path.iterdir()) == [], "the partial clip must not survive"
 
@@ -324,7 +339,8 @@ def test_the_stream_password_is_not_logged(rec, monkeypatch, tmp_path):
     )
     ok, reason = rec.run_ffmpeg("cam", tmp_path / "clip.mp4", 5)
     assert ok is False
-    assert "hunter2" not in reason and "example.com" not in reason
+    assert "hunter2" not in reason
+    assert "example.com" not in reason
     assert "ring-mqtt:8554/cam_live" in reason
 
 
@@ -381,7 +397,8 @@ def test_a_second_event_during_retries_does_not_start_a_second_recording(
 
     assert started == ["cam"]
     # Released afterwards, so the next event records again.
-    assert "cam" not in rec._busy and "cam" not in rec._pending
+    assert "cam" not in rec._busy
+    assert "cam" not in rec._pending
 
 
 def test_a_non_utf8_payload_does_not_crash_the_recorder(rec):
@@ -435,7 +452,7 @@ def test_a_malformed_disabled_list_does_not_stop_recording(rec, monkeypatch, tmp
 
 
 @pytest.mark.parametrize(
-    "value, expected", [("90", 90), ("1 min", 60), (None, 60), (0, 1), (10**9, 3600)]
+    ("value", "expected"), [("90", 90), ("1 min", 60), (None, 60), (0, 1), (10**9, 3600)]
 )
 def test_a_bad_duration_setting_does_not_stop_recording(
     rec, monkeypatch, tmp_path, value, expected
@@ -459,7 +476,8 @@ def test_a_hostile_device_id_is_ignored(rec, monkeypatch, tmp_path, device_id):
 
     rec.on_message(None, None, Msg())
     wait_idle(rec)
-    assert calls == [] and not rec._busy
+    assert calls == []
+    assert not rec._busy
 
 
 def test_a_retained_message_is_not_an_event(rec, monkeypatch, tmp_path):
@@ -577,7 +595,7 @@ def fake_disk(rec, monkeypatch, tmp_path, other_data: int, capacity: int):
     monkeypatch.setattr(rec, "free_bytes", free)
 
 
-def test_a_full_disk_drops_the_oldest_clips_to_keep_recording(rec, monkeypatch, tmp_path, capsys):
+def test_a_full_disk_drops_the_oldest_clips_to_keep_recording(rec, monkeypatch, tmp_path, caplog):
     monkeypatch.setattr(rec, "MIN_FREE_BYTES", 5000)
     oldest = make_clip(tmp_path / "a", "1_motion.mp4", 2000, age_days=9)
     older = make_clip(tmp_path / "b", "2_ding.mp4", 2000, age_days=8)
@@ -590,12 +608,13 @@ def test_a_full_disk_drops_the_oldest_clips_to_keep_recording(rec, monkeypatch, 
     wait_idle(rec)
 
     assert len(started) == 1
-    assert not oldest.exists() and not older.exists()
+    assert not oldest.exists()
+    assert not older.exists()
     assert newer.exists(), "only as many clips as it takes"
-    assert "deleted the 2 oldest clips" in capsys.readouterr().out
+    assert "deleted the 2 oldest clips" in caplog.text
 
 
-def test_clips_are_not_sacrificed_when_that_cannot_make_room(rec, monkeypatch, tmp_path, capsys):
+def test_clips_are_not_sacrificed_when_that_cannot_make_room(rec, monkeypatch, tmp_path, caplog):
     """Something else filled the disk: deleting clips would lose them for nothing."""
     monkeypatch.setattr(rec, "MIN_FREE_BYTES", 5000)
     clip = make_clip(tmp_path / "a", "1_motion.mp4", 2000, age_days=9)
@@ -608,7 +627,7 @@ def test_clips_are_not_sacrificed_when_that_cannot_make_room(rec, monkeypatch, t
 
     assert started == []
     assert clip.exists()
-    assert "not recording" in capsys.readouterr().out
+    assert "not recording" in caplog.text
 
 
 def test_making_room_is_bounded(rec, monkeypatch, tmp_path):
@@ -639,7 +658,9 @@ def test_the_sweep_deletes_only_expired_clips(rec):
     other = make_clip(rec.VIDEO_PATH / "cam", "notes.txt", 10, age_days=99)
 
     assert rec.sweep_once() == (1, 0)
-    assert not old.exists() and new.exists() and other.exists()
+    assert not old.exists()
+    assert new.exists()
+    assert other.exists()
 
 
 def test_retention_zero_keeps_everything_but_still_removes_leftovers(rec):
@@ -648,7 +669,8 @@ def test_retention_zero_keeps_everything_but_still_removes_leftovers(rec):
     stub = make_clip(rec.VIDEO_PATH / "cam", "stub_motion.mp4", 0, age_days=1)
 
     assert rec.sweep_once() == (0, 1)
-    assert old.exists() and not stub.exists()
+    assert old.exists()
+    assert not stub.exists()
 
 
 def test_the_sweep_removes_what_a_killed_ffmpeg_left_behind(rec):
@@ -662,8 +684,12 @@ def test_the_sweep_removes_what_a_killed_ffmpeg_left_behind(rec):
     good = make_clip(cam, "f_motion.mp4", rec.MIN_CLIP_BYTES, age_days=0.1)
 
     assert rec.sweep_once() == (0, 3)
-    assert not dead_part.exists() and not dead_stub.exists() and not empty.exists()
-    assert fresh_part.exists() and fresh_stub.exists() and good.exists()
+    assert not dead_part.exists()
+    assert not dead_stub.exists()
+    assert not empty.exists()
+    assert fresh_part.exists()
+    assert fresh_stub.exists()
+    assert good.exists()
 
 
 def test_the_sweep_leaves_a_recording_camera_alone(rec):
@@ -682,7 +708,8 @@ def test_a_bad_retention_setting_falls_back_to_the_default(rec):
     old = make_clip(rec.VIDEO_PATH / "cam", "old_motion.mp4", rec.MIN_CLIP_BYTES, age_days=31)
     new = make_clip(rec.VIDEO_PATH / "cam", "new_motion.mp4", rec.MIN_CLIP_BYTES, age_days=29)
     assert rec.sweep_once() == (1, 0)
-    assert not old.exists() and new.exists()
+    assert not old.exists()
+    assert new.exists()
 
 
 def test_the_sweep_runs_at_start_not_an_hour_later(rec, monkeypatch):
@@ -735,10 +762,12 @@ def test_shutdown_stops_ffmpeg_and_refuses_new_recordings(rec, monkeypatch, tmp_
     assert not rec._busy
     # ffmpeg finalised the file on SIGTERM, so what was recorded is kept.
     clips = [p.name for p in (tmp_path / "cam").iterdir()]
-    assert len(clips) == 1 and clips[0].endswith("_motion.mp4")
+    assert len(clips) == 1
+    assert clips[0].endswith("_motion.mp4")
 
     rec.record("cam", "ding")
-    assert len(procs) == 1 and not rec._busy
+    assert len(procs) == 1
+    assert not rec._busy
 
 
 def test_shutdown_kills_an_ffmpeg_that_ignores_sigterm(rec, monkeypatch, tmp_path):
@@ -816,7 +845,7 @@ def free_port() -> int:
         return s.getsockname()[1]
 
 
-def test_the_recorder_waits_for_a_broker_that_is_not_up_yet(rec, monkeypatch, capsys):
+def test_the_recorder_waits_for_a_broker_that_is_not_up_yet(rec, monkeypatch, caplog):
     """A blocking connect() raised here and the container crash-looped."""
     port = free_port()
     monkeypatch.setattr(rec, "MQTT_HOST", "127.0.0.1")
@@ -838,7 +867,7 @@ def test_the_recorder_waits_for_a_broker_that_is_not_up_yet(rec, monkeypatch, ca
         loop.join(5)
         if broker:
             broker.close()
-    assert "not reachable" in capsys.readouterr().out
+    assert "not reachable" in caplog.text
 
 
 def test_a_refused_connection_does_not_subscribe(rec):
@@ -846,7 +875,7 @@ def test_a_refused_connection_does_not_subscribe(rec):
         is_failure = True
 
     class Client:
-        topics = []
+        topics: ClassVar[list[str]] = []
 
         def subscribe(self, topic):
             self.topics.append(topic)
@@ -886,7 +915,8 @@ def test_the_process_survives_a_missing_broker_and_exits_cleanly_on_sigterm(tmp_
     finally:
         proc.kill()
     assert proc.returncode == 0, out
-    assert "not reachable" in out and "stopping" in out
+    assert "not reachable" in out
+    assert "stopping" in out
     assert "Traceback" not in out
 
 
@@ -907,6 +937,7 @@ def top_level_atoms(path: Path) -> list[str]:
 @pytest.fixture(scope="module")
 def source(tmp_path_factory):
     """Ten seconds of video and audio to copy from, standing in for the stream."""
+    assert FFMPEG is not None
     src = tmp_path_factory.mktemp("src") / "src.mp4"
     subprocess.run(
         [
@@ -956,6 +987,7 @@ def test_real_clips_have_their_index_in_front_without_a_second_pass(
         ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(out)],
         capture_output=True,
         text=True,
+        check=False,
     )
     if probe.returncode == 0:  # ffprobe may be absent
         assert 4.5 < float(probe.stdout) < 5.5
@@ -971,8 +1003,9 @@ def test_an_index_that_outgrows_its_reservation_falls_back_to_faststart(
     monkeypatch.setattr(rec, "MOOV_RESERVE_PER_SEC", 0)
     out = tmp_path / "clip.mp4"
 
-    ok, reason = rec.run_ffmpeg("cam", out, 5)
-    assert ok is False and list(tmp_path.iterdir()) == []
+    ok, _reason = rec.run_ffmpeg("cam", out, 5)
+    assert ok is False
+    assert list(tmp_path.iterdir()) == []
     assert rec._mux_args(5) == ["-movflags", "+faststart"]
 
     assert rec.run_ffmpeg("cam", out, 5) == (True, "")
@@ -1017,7 +1050,8 @@ def test_a_killed_real_ffmpeg_leaves_no_clip(rec, monkeypatch, tmp_path, source)
     rec._active["cam"].kill()
     worker.join(8)
 
-    assert result and result[0][0] is False
+    assert result
+    assert result[0][0] is False
     assert list(tmp_path.iterdir()) == []
 
 
@@ -1133,7 +1167,7 @@ class FakeGo2rtc:
         self.finished = None
 
         class Handler(BaseHTTPRequestHandler):
-            def log_message(self, *a):
+            def log_message(self, *args: object, **kwargs: object) -> None:
                 pass
 
             def do_GET(self):
@@ -1168,6 +1202,7 @@ class FakeGo2rtc:
 @pytest.fixture(scope="module")
 def fragmented(source, tmp_path_factory):
     """What go2rtc serves: fragmented MP4, moov right after ftyp."""
+    assert FFMPEG is not None
     out = tmp_path_factory.mktemp("frag") / "frag.mp4"
     subprocess.run(
         [
@@ -1206,7 +1241,7 @@ def use_go2rtc(rec, monkeypatch, rtsp, go2rtc=None, url=None):
 
 @needs_ffmpeg
 def test_a_ding_is_recorded_through_go2rtc_once_the_camera_is_awake(
-    rec, monkeypatch, fragmented, capsys
+    rec, monkeypatch, fragmented, caplog
 ):
     rtsp = FakeRtsp(wake=0.5)
     go2rtc = FakeGo2rtc(fragmented.read_bytes())
@@ -1224,7 +1259,8 @@ def test_a_ding_is_recorded_through_go2rtc_once_the_camera_is_awake(
 
     assert calls == [], "ffmpeg must not be spawned when go2rtc works"
     clips = list((rec.VIDEO_PATH / "cam").iterdir())
-    assert len(clips) == 1 and clips[0].name.endswith("_ding.mp4")
+    assert len(clips) == 1
+    assert clips[0].name.endswith("_ding.mp4")
     assert clips[0].read_bytes() == fragmented.read_bytes()
     assert remuxed == clips
 
@@ -1236,8 +1272,9 @@ def test_a_ding_is_recorded_through_go2rtc_once_the_camera_is_awake(
     assert events["closed"] >= go2rtc.finished
     assert rtsp.requests[0].startswith(b"DESCRIBE rtsp://127.0.0.1:")
     assert b"/cam_live RTSP/1.0" in rtsp.requests[0]
-    out = capsys.readouterr().out
-    assert "latency from event: stream up +0.5s" in out and "(go2rtc)" in out
+    out = caplog.text
+    assert "latency from event: stream up +0.5s" in out
+    assert "(go2rtc)" in out
 
 
 @needs_ffmpeg
@@ -1264,7 +1301,7 @@ def test_the_hold_is_opened_before_anything_else(rec, monkeypatch, fragmented):
 
 
 @needs_ffmpeg
-def test_go2rtc_down_falls_back_to_ffmpeg(rec, monkeypatch, capsys):
+def test_go2rtc_down_falls_back_to_ffmpeg(rec, monkeypatch, caplog):
     rtsp = FakeRtsp(wake=0.1)
     try:
         use_go2rtc(rec, monkeypatch, rtsp, url=f"http://127.0.0.1:{free_port()}")
@@ -1277,12 +1314,13 @@ def test_go2rtc_down_falls_back_to_ffmpeg(rec, monkeypatch, capsys):
     finally:
         rtsp.close()
     assert len(calls) == 1
-    out = capsys.readouterr().out
-    assert "go2rtc not available" in out and "(ffmpeg)" in out
+    out = caplog.text
+    assert "go2rtc not available" in out
+    assert "(ffmpeg)" in out
 
 
 @needs_ffmpeg
-def test_an_unknown_go2rtc_stream_falls_back_to_ffmpeg(rec, monkeypatch, fragmented, capsys):
+def test_an_unknown_go2rtc_stream_falls_back_to_ffmpeg(rec, monkeypatch, fragmented, caplog):
     rtsp = FakeRtsp(wake=0.1)
     go2rtc = FakeGo2rtc(fragmented.read_bytes(), streams=("someone_else",))
     try:
@@ -1294,8 +1332,9 @@ def test_an_unknown_go2rtc_stream_falls_back_to_ffmpeg(rec, monkeypatch, fragmen
     finally:
         go2rtc.close()
         rtsp.close()
-    assert len(calls) == 1 and len(go2rtc.requests) == 1
-    assert "go2rtc answered 404" in capsys.readouterr().out
+    assert len(calls) == 1
+    assert len(go2rtc.requests) == 1
+    assert "go2rtc answered 404" in caplog.text
 
 
 def test_a_camera_without_a_go2rtc_stream_goes_straight_to_ffmpeg(rec, monkeypatch):
@@ -1313,11 +1352,12 @@ def test_a_camera_without_a_go2rtc_stream_goes_straight_to_ffmpeg(rec, monkeypat
         wait_idle(rec)
     finally:
         rtsp.close()
-    assert started and started[0] - began < 1.0
+    assert started
+    assert started[0] - began < 1.0
 
 
 def test_a_camera_that_will_not_wake_is_tried_with_ffmpeg_and_the_hold_closed(
-    rec, monkeypatch, capsys
+    rec, monkeypatch, caplog
 ):
     rtsp = FakeRtsp(wake=0, status=b"RTSP/1.0 401 Unauthorized")
     go2rtc = FakeGo2rtc(b"")
@@ -1332,7 +1372,7 @@ def test_a_camera_that_will_not_wake_is_tried_with_ffmpeg_and_the_hold_closed(
         rtsp.close()
     assert len(calls) == 1
     assert go2rtc.requests == [], "go2rtc would fail too: it gives ring-mqtt only 5 s"
-    assert "camera did not wake (RTSP/1.0 401 Unauthorized)" in capsys.readouterr().out
+    assert "camera did not wake (RTSP/1.0 401 Unauthorized)" in caplog.text
     assert not rec._holds
 
 
@@ -1388,11 +1428,14 @@ def test_shutdown_during_a_go2rtc_download_keeps_complete_fragments(rec, monkeyp
 
     assert took < 2
     clips = list((rec.VIDEO_PATH / "cam").iterdir())
-    assert len(clips) == 1 and clips[0].suffix == ".mp4"
+    assert len(clips) == 1
+    assert clips[0].suffix == ".mp4"
     saved = clips[0].read_bytes()
-    assert 0 < len(saved) < len(data) and data.startswith(saved)
+    assert 0 < len(saved) < len(data)
+    assert data.startswith(saved)
     atoms = top_level_atoms(clips[0])
-    assert atoms[:2] == ["ftyp", "moov"] and atoms[-1] == "mdat"
+    assert atoms[:2] == ["ftyp", "moov"]
+    assert atoms[-1] == "mdat"
     probed = probe(clips[0])
     if probed is not None:
         assert probed[1] > 0
@@ -1454,16 +1497,19 @@ def test_the_remux_gives_a_front_index_and_keeps_every_frame(rec, tmp_path, frag
     assert rec.remux(out, 10) is True
 
     atoms = top_level_atoms(out)
-    assert "moof" not in atoms and atoms.index("moov") < atoms.index("mdat")
+    assert "moof" not in atoms
+    assert atoms.index("moov") < atoms.index("mdat")
     assert out.stat().st_mtime == 1_700_000_000, "the recording time must not change"
     assert [p.name for p in tmp_path.iterdir()] == [out.name]
     after = probe(out)
     if before is not None:
-        assert after == before and after[0] == 10.0 and after[1] == 200
+        assert after == before
+        assert after[0] == 10.0
+        assert after[1] == 200
 
 
 @needs_ffmpeg
-def test_a_failed_remux_keeps_the_fragmented_clip(rec, tmp_path, fragmented, capsys):
+def test_a_failed_remux_keeps_the_fragmented_clip(rec, tmp_path, fragmented, caplog):
     out = tmp_path / "clip.mp4"
     shutil.copy(fragmented, out)
     original = out.read_bytes()
@@ -1474,7 +1520,7 @@ def test_a_failed_remux_keeps_the_fragmented_clip(rec, tmp_path, fragmented, cap
         rec.MOOV_RESERVE_BASE = saved
     assert out.read_bytes() == original
     assert [p.name for p in tmp_path.iterdir()] == ["clip.mp4"]
-    assert "keeping the fragmented clip" in capsys.readouterr().out
+    assert "keeping the fragmented clip" in caplog.text
 
 
 @needs_ffmpeg
@@ -1499,7 +1545,7 @@ def test_a_clip_deleted_during_the_remux_is_not_brought_back(
 def test_the_remux_waits_for_recordings_to_finish(rec, monkeypatch, tmp_path):
     done = []
     monkeypatch.setattr(rec, "remux", lambda out, d: done.append(out))
-    monkeypatch.setattr(rec, "_remux_started", False)
+    monkeypatch.setattr(rec._state, "remux_started", False)
     rec._busy.add("cam")
     try:
         rec.schedule_remux(tmp_path / "a.mp4", 5)
