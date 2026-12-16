@@ -6,3 +6,8 @@ requires-python = ">=3.11"
 dependencies = [
     "paho-mqtt>=2.0.0",
 ]
+
+[tool.uv]
+# Run from its directory (uvicorn openring.app:app, python recorder.py), never
+# installed as a package; uv only installs its dependencies.
+package = false

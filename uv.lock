@@ -1193,8 +1193,8 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "openring-recorder", editable = "recorder" },
-    { name = "openring-webapp", editable = "webapp" },
+    { name = "openring-recorder", virtual = "recorder" },
+    { name = "openring-webapp", virtual = "webapp" },
 ]
 
 [package.metadata.requires-dev]
@@ -1208,7 +1208,7 @@ dev = [
 [[package]]
 name = "openring-recorder"
 version = "2.0.0"
-source = { editable = "recorder" }
+source = { virtual = "recorder" }
 dependencies = [
     { name = "paho-mqtt" },
 ]
@@ -1219,7 +1219,7 @@ requires-dist = [{ name = "paho-mqtt", specifier = ">=2.0.0" }]
 [[package]]
 name = "openring-webapp"
 version = "2.0.0"
-source = { editable = "webapp" }
+source = { virtual = "webapp" }
 dependencies = [
     { name = "bcrypt" },
     { name = "fastapi" },

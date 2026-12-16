@@ -16,3 +16,8 @@ dependencies = [
     # Time zone data for quiet hours; slim images may lack /usr/share/zoneinfo.
     "tzdata>=2024.1",
 ]
+
+[tool.uv]
+# Run from its directory (uvicorn openring.app:app, python recorder.py), never
+# installed as a package; uv only installs its dependencies.
+package = false
