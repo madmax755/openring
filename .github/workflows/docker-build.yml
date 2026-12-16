@@ -2,16 +2,13 @@ name: Build & Push Docker Images
 
 on:
   push:
-    # staging is where work lands first; main only ever receives merges from it.
-    branches: [main, staging]
+    branches: [main]
     tags: ['v*']
   pull_request:
     branches: [main]
 
 env:
   REGISTRY: ghcr.io
-  WEBAPP_IMAGE: ghcr.io/${{ github.repository_owner }}/ring-off-webapp
-  RECORDER_IMAGE: ghcr.io/${{ github.repository_owner }}/ring-off-recorder
 
 jobs:
   test:
@@ -50,6 +47,18 @@ jobs:
       - name: Typecheck frontend
         working-directory: webapp/frontend
         run: npx tsc --noEmit
+
+      - name: Lint frontend
+        working-directory: webapp/frontend
+        run: npm run lint
+
+      - name: Frontend unit tests
+        working-directory: webapp/frontend
+        run: npm test
+
+      - name: Build frontend
+        working-directory: webapp/frontend
+        run: npx vite build
 
   build:
     name: Build ${{ matrix.service }}

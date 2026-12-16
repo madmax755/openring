@@ -1,0 +1,44 @@
+# Weekly dependency updates. Grouped so a week's bumps arrive as a few PRs,
+# not dozens. CI runs the full test suite on each before anything can merge.
+version: 2
+updates:
+  - package-ecosystem: pip
+    directories: ["/webapp", "/recorder", "/"]
+    schedule: { interval: weekly }
+    groups:
+      python: { patterns: ["*"] }
+
+  - package-ecosystem: npm
+    directory: /webapp/frontend
+    schedule: { interval: weekly }
+    groups:
+      frontend-dev:
+        dependency-type: development
+      frontend-prod:
+        dependency-type: production
+
+  - package-ecosystem: npm
+    directory: /docs
+    schedule: { interval: monthly }
+    groups:
+      docs: { patterns: ["*"] }
+
+  # Base images of the two images built here.
+  - package-ecosystem: docker
+    directories: ["/webapp", "/recorder"]
+    schedule: { interval: weekly }
+
+  # ring-mqtt, go2rtc and Mosquitto are pinned in docker-compose.yml. Each
+  # bump is its own PR: test streaming, talk and recording before merging.
+  - package-ecosystem: docker-compose
+    directory: /
+    schedule: { interval: weekly }
+    ignore:
+      # Our own images follow `latest` on purpose.
+      - dependency-name: "ghcr.io/madmax755/*"
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: monthly }
+    groups:
+      actions: { patterns: ["*"] }

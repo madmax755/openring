@@ -10,6 +10,7 @@ import type { Camera, DeviceState, RingEvent, SnapshotInfo, StreamStatus as Ring
 
 // Tell TypeScript about the go2rtc custom element
 declare global {
+  // eslint-disable-next-line @typescript-eslint/no-namespace -- augmenting the global JSX namespace
   namespace JSX {
     interface IntrinsicElements {
       'video-rtc': React.DetailedHTMLProps<
