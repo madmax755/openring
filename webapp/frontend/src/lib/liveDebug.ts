@@ -10,6 +10,7 @@ function field(report: RTCStatsReport, id: string, key: string) {
 export function videoStats(report: RTCStatsReport) {
   let inbound: RTCInboundRtpStreamStats | undefined
   let transport: string | undefined
+  let candidateType: string | undefined
   // DOM types leave RTCStatsReport entries untyped, including Safari's legacy mediaType.
   type Entry =
     | (RTCInboundRtpStreamStats & { type: 'inbound-rtp'; mediaType?: string })
@@ -18,13 +19,15 @@ export function videoStats(report: RTCStatsReport) {
     if (stat.type === 'inbound-rtp' && (stat.kind || stat.mediaType) === 'video') inbound = stat
     if (stat.type === 'candidate-pair' && stat.nominated && stat.state === 'succeeded') {
       transport = field(report, stat.localCandidateId, 'protocol')
+      candidateType = field(report, stat.localCandidateId, 'candidateType')
     }
   })
-  if (!inbound) return { stats: 'empty', transport }
+  if (!inbound) return { stats: 'empty', transport, candidateType }
   const codec = inbound.codecId ? field(report, inbound.codecId, 'mimeType') : undefined
   return {
     stats: 'video',
     transport,
+    candidateType,
     codec: typeof codec === 'string' ? codec.split('/')[1]?.toUpperCase() : undefined,
     packets: inbound.packetsReceived,
     lost: inbound.packetsLost,

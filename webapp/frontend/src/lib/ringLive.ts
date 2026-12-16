@@ -15,14 +15,50 @@
  * the connection was set up on. It also starts an MSE stream alongside.
  */
 
+import { api } from '@/lib/api'
 import { LiveDebug } from '@/lib/liveDebug'
 import { isRecord } from '@/lib/guards'
 
 /** go2rtc's player uses the same STUN servers. The backend adds go2rtc's own
- *  reachable address as candidates after each answer. */
+ *  reachable address as candidates after each answer, and may also provide
+ *  optional TURN relays via /api/webrtc/ice-servers. */
+export const DEFAULT_ICE_SERVERS: RTCIceServer[] = [
+  { urls: ['stun:stun.cloudflare.com:3478', 'stun:stun.l.google.com:19302'] },
+]
+
 export const PC_CONFIG: RTCConfiguration = {
   bundlePolicy: 'max-bundle',
-  iceServers: [{ urls: ['stun:stun.cloudflare.com:3478', 'stun:stun.l.google.com:19302'] }],
+  iceServers: DEFAULT_ICE_SERVERS,
+}
+
+const ICE_CACHE_MS = 5 * 60_000
+let iceCache: { servers: RTCIceServer[]; expiresAt: number } | null = null
+let iceInFlight: Promise<RTCIceServer[]> | null = null
+
+export function clearIceServersCache(): void {
+  iceCache = null
+  iceInFlight = null
+}
+
+/** Fetch STUN + optional TURN servers from the backend, cached briefly in
+ *  memory so opening multiple cameras does not repeat the request. Falls back
+ *  to default STUN servers on any error so direct WebRTC never breaks. */
+export function loadIceServers(): Promise<RTCIceServer[]> {
+  if (iceCache && Date.now() < iceCache.expiresAt) return Promise.resolve(iceCache.servers)
+  if (iceInFlight) return iceInFlight
+  iceInFlight = api
+    .get<{ iceServers?: RTCIceServer[] }>('/api/webrtc/ice-servers')
+    .then(data => {
+      const servers =
+        Array.isArray(data.iceServers) && data.iceServers.length > 0 ? data.iceServers : DEFAULT_ICE_SERVERS
+      iceCache = { servers, expiresAt: Date.now() + ICE_CACHE_MS }
+      return servers
+    })
+    .catch(() => DEFAULT_ICE_SERVERS)
+    .finally(() => {
+      iceInFlight = null
+    })
+  return iceInFlight
 }
 
 /** How long go2rtc may take to answer a renegotiation (the Ring session is
@@ -43,6 +79,7 @@ export interface LiveMic {
 
 export interface RingLiveHandlers {
   onDebug?: (text: string) => void
+  iceServers?: RTCIceServer[]
   /** 1: the backend is asking Ring (registered, offer sent); 2: Ring answered. */
   onStage(stage: 1 | 2): void
   /**
@@ -70,6 +107,7 @@ export class RingLive implements LiveMic {
   private pending: { resolve: (sdp: string) => void; reject: (e: Error) => void } | null = null
   private reconnecting: { abort: (e: Error) => void } | null = null
   private attached = false
+  private readonly pcConfig: RTCConfiguration
   // Renegotiations and track swaps run one at a time.
   private queue: Promise<unknown> = Promise.resolve()
 
@@ -78,7 +116,11 @@ export class RingLive implements LiveMic {
     private readonly video: HTMLVideoElement,
     private readonly handlers: RingLiveHandlers,
   ) {
-    const pc = (this.pc = new RTCPeerConnection(PC_CONFIG))
+    this.pcConfig = {
+      bundlePolicy: 'max-bundle',
+      iceServers: handlers.iceServers ?? DEFAULT_ICE_SERVERS,
+    }
+    const pc = (this.pc = new RTCPeerConnection(this.pcConfig))
     pc.addTransceiver('video', { direction: 'recvonly' })
     this.audio = pc.addTransceiver('audio', { direction: 'recvonly' })
 
@@ -303,7 +345,7 @@ export class RingLive implements LiveMic {
     if (this.isClosed()) throw new Error('The live view has ended.')
     this.debug?.event('talk reconnect')
 
-    const nextPc = new RTCPeerConnection(PC_CONFIG)
+    const nextPc = new RTCPeerConnection(this.pcConfig)
     nextPc.addTransceiver('video', { direction: 'recvonly' })
     const nextAudio = nextPc.addTransceiver('audio', { direction: 'sendrecv' })
     const nextMedia = new MediaStream()

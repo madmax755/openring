@@ -3,7 +3,7 @@ import { Volume2, VolumeX } from 'lucide-react'
 import StreamStatus, { type StreamPhase } from '@/components/camera/StreamStatus'
 import { useLatest } from '@/hooks/useLatest'
 import { reportAspect } from '@/lib/aspect'
-import { RingLive, type LiveMic } from '@/lib/ringLive'
+import { RingLive, loadIceServers, type LiveMic } from '@/lib/ringLive'
 import type { EffectCleanup } from '@/lib/utils'
 
 // Until the first frame: a spinner, then a hint once it is clearly taking a
@@ -92,17 +92,26 @@ export default function VideoPlayer({
   useEffect((): EffectCleanup => {
     const video = videoRef.current
     if (failed || !video) return undefined
-    const live = new RingLive(streamName, video, {
-      onDebug: debugging ? setDebug : undefined,
-      onStage: s => setStage(current => (s > current ? s : current)),
-      onFail: fail,
-    })
-    liveRef.current = live
-    onTalkLink?.(live)
+    let cancelled = false
+    let live: RingLive | null = null
+    async function start() {
+      const iceServers = await loadIceServers()
+      if (cancelled || !video) return
+      live = new RingLive(streamName, video, {
+        iceServers,
+        onDebug: debugging ? setDebug : undefined,
+        onStage: s => setStage(current => (s > current ? s : current)),
+        onFail: fail,
+      })
+      liveRef.current = live
+      onTalkLink?.(live)
+    }
+    void start()
     return () => {
+      cancelled = true
       onTalkLink?.(null)
       liveRef.current = null
-      live.close()
+      live?.close()
     }
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- a retry (attempt) mounts a new <video> and needs a new connection
   }, [streamName, attempt, failed, fail, onTalkLink, debugging])

@@ -1,5 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { RingLive, fingerprint } from '@/lib/ringLive'
+import {
+  DEFAULT_ICE_SERVERS,
+  RingLive,
+  clearIceServersCache,
+  fingerprint,
+  loadIceServers,
+} from '@/lib/ringLive'
 
 const sdp = (line: string) =>
   ['v=0', 'o=- 1 2 IN IP4 127.0.0.1', 's=-', line, 'm=audio 9 UDP/TLS/RTP/SAVPF 111'].join('\r\n')
@@ -64,6 +70,7 @@ interface FakePeerConnection extends EventTarget {
 
 let sockets: FakeWebSocket[] = []
 let peers: FakePeerConnection[] = []
+let peerConfigs: Array<RTCConfiguration | undefined> = []
 
 function FakeMediaStreamCtor(): FakeMediaStream {
   const tracks: MediaStreamTrack[] = []
@@ -132,7 +139,8 @@ function makeTrack(kind: 'audio' | 'video', id: string): MediaStreamTrack {
   })
 }
 
-function FakePeerConnectionCtor(): FakePeerConnection {
+function FakePeerConnectionCtor(config?: RTCConfiguration): FakePeerConnection {
+  peerConfigs.push(config)
   const target = new EventTarget()
   const props: Omit<FakePeerConnection, keyof EventTarget> = {
     connectionState: 'new',
@@ -218,6 +226,8 @@ describe('RingLive talk reconnection', () => {
   beforeEach(() => {
     sockets = []
     peers = []
+    peerConfigs = []
+    clearIceServersCache()
     vi.stubGlobal('location', { protocol: 'https:', host: 'ring.example.com' })
     vi.stubGlobal('WebSocket', FakeWebSocketCtor)
     vi.stubGlobal('RTCPeerConnection', FakePeerConnectionCtor)
@@ -327,5 +337,70 @@ describe('RingLive talk reconnection', () => {
     expect(peers[0]?.closed).toBe(true)
     expect(peers[1]?.closed).toBe(true)
     expect(sockets[1]?.readyState).toBe(FakeWebSocketCtor.CLOSED)
+  })
+
+  it('passes custom TURN iceServers to both initial and Talk reconnect PeerConnections', async () => {
+    const turnServers: RTCIceServer[] = [
+      ...DEFAULT_ICE_SERVERS,
+      { urls: ['turns:turn.example.com:443?transport=tcp'], username: 'u', credential: 'p' },
+    ]
+    const video = makeVideo()
+    const live = new RingLive('front_door', video, {
+      iceServers: turnServers,
+      onStage: vi.fn<(stage: 1 | 2) => void>(),
+      onFail: vi.fn<(reason: string, code?: string) => void>(),
+    })
+    sockets[0]?.open()
+    await flushMicrotasks()
+    sockets[0]?.receive({ type: 'webrtc/answer', value: sdp('a=fingerprint:sha-256 AA:BB:CC') })
+    await flushMicrotasks()
+
+    expect(peerConfigs[0]?.iceServers).toEqual(turnServers)
+
+    sockets[0]?.close(1012)
+    const attaching = live.attach(makeTrack('audio', 'mic-1'))
+    await flushMicrotasks()
+    expect(peerConfigs[1]?.iceServers).toEqual(turnServers)
+
+    live.close()
+    await expect(attaching).rejects.toThrow('The live view has ended.')
+  })
+})
+
+describe('loadIceServers', () => {
+  beforeEach(() => {
+    clearIceServersCache()
+  })
+
+  afterEach(() => {
+    clearIceServersCache()
+    vi.unstubAllGlobals()
+  })
+
+  it('fetches and caches TURN servers from the backend', async () => {
+    const payload = {
+      iceServers: [
+        ...DEFAULT_ICE_SERVERS,
+        { urls: ['turns:turn.example.com:443?transport=tcp'], username: 'u', credential: 'p' },
+      ],
+    }
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(
+      new Response(JSON.stringify(payload), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+
+    const first = await loadIceServers()
+    const second = await loadIceServers()
+    expect(first).toEqual(payload.iceServers)
+    expect(second).toEqual(payload.iceServers)
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('falls back to default STUN servers if the endpoint fails', async () => {
+    vi.stubGlobal('fetch', vi.fn<typeof fetch>().mockRejectedValue(new Error('offline')))
+    expect(await loadIceServers()).toEqual(DEFAULT_ICE_SERVERS)
   })
 })
