@@ -235,6 +235,7 @@ These are worth knowing if you deviate from the default compose setup:
 | `MQTT_HOST` / `MQTT_PORT` | `mosquitto` / `1883` | Broker for the webapp and recorder — see [Using an Existing MQTT Broker](#using-an-existing-mqtt-broker) |
 | `VIDEO_PATH` | `/videos` | Recordings folder inside the webapp and recorder containers |
 | `STREAM_WAKE_TIMEOUT` | `60` | Seconds to wait for a camera to start streaming — for the live view, the MJPEG fallback and recordings. Battery doorbells can need over 20 s |
+| `EVENT_MERGE_WINDOW` | `60` | Seconds from the start of an event within which further motion or a ring on the same camera joins it: one doorbell visit is one event and, where possible, one clip. Set on webapp and recorder; `0` keeps them separate |
 | `STREAM_LINGER_SECONDS` | `20` | Keep a camera's stream running this long after the last viewer leaves, so reopening, expanding or reloading is instant. `0` stops it at once (saves battery) |
 | `MJPEG_FPS` / `MJPEG_HEIGHT` / `MJPEG_QUALITY` | `5` / `480` / `8` | MJPEG fallback transcode settings. Kept low because every MJPEG viewer is a software transcode; `MJPEG_HEIGHT=0` keeps the source size |
 | `MJPEG_MAX_PER_STREAM` / `MJPEG_MAX_TOTAL` | `2` / `4` | Concurrent MJPEG transcodes allowed; further viewers get a 503 and retry. `0` lifts a cap |

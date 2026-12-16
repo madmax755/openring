@@ -79,6 +79,8 @@ _busy: set[str] = set()
 # device_id → (arrival on _clock, kind). The worker turns it into a follow-up
 # clip when the running one ends before that event's own duration is covered.
 _pending: dict[str, tuple[float, str]] = {}
+# device_id → when (on _clock) the visit its running clips belong to began.
+_visit_start: dict[str, float] = {}
 _lock = threading.Lock()
 # Set on SIGTERM/SIGINT: no new recordings, no retries, running clips are
 # finalised.
@@ -137,6 +139,18 @@ STALE_AFTER     = 15 * 60                 # untouched this long = not being writ
 SWEEP_INTERVAL  = 3600
 MAX_FOLLOW_UPS  = 2                       # extra clips one chain of events may add
 MIN_FOLLOW_UP   = 5                       # seconds; less is not worth waking the camera
+# One doorbell visit: motion as the visitor walks up, the ding seconds later.
+# The webapp merges both into one event within the same window (its
+# EVENT_MERGE_WINDOW); here an event within it of the visit's first one is
+# part of the visit the running clip is recording.
+try:
+    VISIT_WINDOW = max(0, int(os.getenv("EVENT_MERGE_WINDOW", "") or 60))
+except ValueError:
+    VISIT_WINDOW = 60
+# A clip that ran on for this long after an event of the same visit has shown
+# the visitor at the door: that event gets no clip of its own. Capped at the
+# clip length, so short clips still follow up a late ding.
+VISIT_COVERAGE  = 30
 STOP_GRACE      = 6                       # seconds for ffmpeg to finalise on shutdown;
                                           # docker stop sends SIGKILL after 10
 
@@ -944,6 +958,7 @@ def _release(device_id: str) -> None:
     with _lock:
         _busy.discard(device_id)
         _pending.pop(device_id, None)
+        _visit_start.pop(device_id, None)
 
 
 def _record_with_retries(device_id: str, out: Path, duration: int, job: dict) -> bool:
@@ -980,16 +995,32 @@ def _follow_up(device_id: str, duration: int, saved: bool, done: int) -> tuple[i
     part of its own record_duration the first one missed. Motion and ding from
     one doorbell press arrive together and leave nothing worth a second clip.
 
+    One visit is one clip where possible: an event of the same visit (within
+    VISIT_WINDOW of its start) that the clip already showed for VISIT_COVERAGE
+    seconds is covered, as the dashboard shows the visit as one event anyway.
+    Only one that came too late for that gets the follow-up.
+
     Checking and releasing under one lock: an event landing in between would
     otherwise be parked in _pending with no worker left to pick it up.
     """
     with _lock:
         pending = _pending.pop(device_id, None)
         if pending and saved and done < MAX_FOLLOW_UPS and not _stopping.is_set():
-            remaining = math.ceil(pending[0] + duration - _clock())
-            if remaining >= MIN_FOLLOW_UP:
-                return min(remaining, duration), pending[1]
+            arrived, kind = pending
+            now = _clock()
+            visit = _visit_start.get(device_id, arrived)
+            same_visit = arrived - visit <= VISIT_WINDOW
+            covered = now - arrived >= min(VISIT_COVERAGE, duration)
+            remaining = math.ceil(arrived + duration - now)
+            if same_visit and covered:
+                print(f"[{device_id}] {kind} {arrived - visit:.0f}s into the visit"
+                      " is covered by this clip — no follow-up")
+            elif remaining >= MIN_FOLLOW_UP:
+                if not same_visit:
+                    _visit_start[device_id] = arrived      # a visit of its own
+                return min(remaining, duration), kind
         _busy.discard(device_id)
+        _visit_start.pop(device_id, None)
         return None
 
 
@@ -1075,6 +1106,7 @@ def record(device_id: str, kind: str) -> None:
             print(f"[{device_id}] already recording, {kind} noted")
             return
         _busy.add(device_id)
+        _visit_start[device_id] = _clock()
 
     hold = None
     try:

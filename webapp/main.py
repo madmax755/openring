@@ -714,6 +714,66 @@ def event_kind(event: dict) -> str:
         return "ding"
     return "person" if event.get("person_detected") else "motion"
 
+# ── One event per visit ───────────────────────────────────────────────────────
+
+# A doorbell visit reaches us as motion/state ON while the visitor walks up and
+# ding/state ON when they press, seconds apart. Anything on the same camera
+# within this many seconds of an event's *start* becomes part of that event.
+# 60 s is the default record_duration, so the visit's first clip covers the
+# same span; it is long enough for the walk up plus a second press, and short
+# enough that the next visitor a few minutes later is a new event. Measured
+# from the start rather than the latest part, so continuous motion cannot grow
+# one event forever. 0 switches merging off.
+EVENT_MERGE_WINDOW = _env_int("EVENT_MERGE_WINDOW", 60, 0, 3600)
+KIND_RANK = {"motion": 0, "person": 1, "ding": 2}
+# What one event remembers of its parts; motion is rarely more than a few.
+MAX_EVENT_PARTS = 20
+
+
+def _start_of(event: dict) -> float | None:
+    try:
+        return datetime.fromisoformat(event["timestamp"]).timestamp()
+    except Exception:
+        return None
+
+
+def merge_target(device_id: str, now: float) -> dict | None:
+    """The camera's newest event, if `now` is still within its merge window."""
+    if EVENT_MERGE_WINDOW <= 0:
+        return None
+    for event in list(events):
+        if event.get("device_id") != device_id:
+            continue
+        started = _start_of(event)
+        if started is not None and 0 <= now - started <= EVENT_MERGE_WINDOW:
+            return event
+        return None
+    return None
+
+
+def merge_into(event: dict, kind: str, person: bool, timestamp: str) -> str | None:
+    """Add a motion or ding to an event; the event's new kind if that rose.
+
+    Values are replaced, never added or grown in place: the event dict may be
+    serialised on another thread (the deferred writer, a broadcast) meanwhile.
+    """
+    before = event_kind(event)
+    parts = event.get("parts")
+    if not isinstance(parts, list) or not parts:
+        # Stored before events had parts.
+        parts = [{"kind": event.get("kind"), "timestamp": event.get("timestamp"),
+                  "person_detected": bool(event.get("person_detected"))}]
+    if len(parts) < MAX_EVENT_PARTS:
+        parts = [*parts, {"kind": kind, "timestamp": timestamp, "person_detected": person}]
+    event["parts"] = parts
+    event["kinds"] = list(dict.fromkeys([*(p.get("kind") for p in parts), kind]))
+    if kind == "ding":
+        event["kind"] = "ding"
+    if person:
+        event["person_detected"] = True
+    after = event_kind(event)
+    return after if KIND_RANK[after] > KIND_RANK[before] else None
+
 
 def device_title(device_id: str, device_type: str = "camera") -> str:
     """The name a notification is titled with: what the user called the
@@ -1416,33 +1476,91 @@ async def notify_url_event(event: dict, thumbnail: "asyncio.Future[bool] | None"
 PUSH_UPDATE_WINDOW = 60
 
 
+# event id → how many alerts it has raised; an alert that is no longer the
+# latest leaves the picture update to the one that is.
+_push_seq: dict[str, int] = {}
+# event id → its thumbnail capture while that runs, so a merged part reuses it.
+_thumb_tasks: dict[str, "asyncio.Task[bool]"] = {}
+# event id → KIND_RANK of the highest kind an alert was decided for. Bounded:
+# only events still inside their merge window matter.
+_alert_rank: dict[str, int] = {}
+ALERT_RANK_ENTRIES = 64
+
+
 async def _push_event(event: dict, thumbnail: "asyncio.Future[bool]") -> None:
     # Speed matters for a ding: the alert goes out now, and the picture
     # follows as an in-place update of the same notification.
-    await send_push(event_payload(event))
+    event_id = str(event.get("id", ""))
+    seq = _push_seq[event_id] = _push_seq.get(event_id, 0) + 1
     try:
-        got = await thumbnail
-    except Exception:
-        return
-    # Much later, the first alert has been seen (or swiped away); an update
-    # would only bring an old event back.
-    if (got and event.get("thumbnail_url")
-            and time.time() - _event_time(event) <= PUSH_UPDATE_WINDOW):
-        await send_push(event_payload(event, image=event["thumbnail_url"], update=True))
+        # A part merged into an event that already has its picture.
+        if event.get("thumbnail") and event.get("thumbnail_url"):
+            await send_push(event_payload(event, image=event["thumbnail_url"]))
+            return
+        await send_push(event_payload(event))
+        try:
+            got = await thumbnail
+        except Exception:
+            return
+        if _push_seq.get(event_id) != seq:
+            return
+        # Much later, the first alert has been seen (or swiped away); an update
+        # would only bring an old event back.
+        if (got and event.get("thumbnail_url")
+                and time.time() - _event_time(event) <= PUSH_UPDATE_WINDOW):
+            await send_push(event_payload(event, image=event["thumbnail_url"], update=True))
+    finally:
+        if _push_seq.get(event_id) == seq:
+            del _push_seq[event_id]
 
 
-async def process_event(event: dict) -> None:
-    """Everything that follows a motion or ding event, on the event loop."""
-    alert = should_alert(event_kind(event), event.get("device_id"))
-    thumbnail = asyncio.create_task(capture_thumbnail(event))
+def alert_due(event: dict) -> bool:
+    """Whether this event, at its current kind, should alert now.
+
+    An event alerts once per kind it rises to: motion and then the ding of the
+    same visit alert twice (the ding replaces the motion notification, same
+    tag), a ding and then motion only once, and further motion never again.
+    """
+    kind = event_kind(event)
+    event_id = str(event.get("id", ""))
+    rank = KIND_RANK.get(kind, 0)
+    if _alert_rank.get(event_id, -1) >= rank:
+        return False
+    _alert_rank.pop(event_id, None)
+    _alert_rank[event_id] = rank
+    while len(_alert_rank) > ALERT_RANK_ENTRIES:
+        del _alert_rank[next(iter(_alert_rank))]
+    return should_alert(kind, event.get("device_id"))
+
+
+async def process_event(event: dict, merged: bool = False) -> None:
+    """Everything that follows a motion or ding event, on the event loop.
+
+    `merged`: a later part of the visit raised the event's kind. It may alert
+    again, but shares the event's picture instead of taking a second one.
+    """
+    alert = alert_due(event)
+    event_id = str(event.get("id", ""))
+    if merged:
+        thumbnail = _thumb_tasks.get(event_id)
+        if thumbnail is None:
+            thumbnail = asyncio.get_running_loop().create_future()
+            thumbnail.set_result(bool(event.get("thumbnail")))
+    else:
+        thumbnail = asyncio.create_task(capture_thumbnail(event))
+        _thumb_tasks[event_id] = thumbnail
+        thumbnail.add_done_callback(
+            lambda task: _thumb_tasks.pop(event_id, None)
+            if _thumb_tasks.get(event_id) is task else None)
     jobs = []
     if alert:
         jobs = [asyncio.create_task(_push_event(event, thumbnail)),
                 asyncio.create_task(notify_url_event(event, thumbnail))]
-    try:
-        await thumbnail
-    except Exception as e:
-        print(f"Thumbnail for event {event.get('id')} failed: {e!r}")
+    if not merged:
+        try:
+            await thumbnail
+        except Exception as e:
+            print(f"Thumbnail for event {event.get('id')} failed: {e!r}")
     for result in await asyncio.gather(*jobs, return_exceptions=True):
         if isinstance(result, Exception):
             print(f"Alert for event {event.get('id')} failed: {result!r}")
@@ -1941,18 +2059,36 @@ def setup_mqtt() -> mqtt.Client:
                 kind = parts[4]
                 if kind in ("motion", "ding"):
                     device_id = parts[3]
-                    person = (
+                    person = bool(
                         motion_attrs.get(device_id, {}).get("personDetected", False)
                         if kind == "motion" else False
                     )
+                    now = datetime.now(timezone.utc)
+                    timestamp = now.isoformat()
+                    # Motion and the ding of one visit are one event: the
+                    # same id, picture and notification tag.
+                    visit = merge_target(device_id, now.timestamp())
+                    if visit is not None:
+                        raised = merge_into(visit, kind, person, timestamp)
+                        save_events()
+                        schedule(broadcast({"type": "event_update", "data": visit,
+                                            "escalated": raised is not None}))
+                        if raised is not None:
+                            schedule(process_event(visit, merged=True))
+                        return
                     event: dict = {
                         "id":             str(uuid.uuid4()),
                         "device_id":      device_id,
                         "location_id":    parts[1],
                         "kind":           kind,
-                        "timestamp":      datetime.now(timezone.utc).isoformat(),
+                        "timestamp":      timestamp,
                         "person_detected": person,
                         "thumbnail":      False,
+                        # Every key a merge may set exists from the start
+                        # (see merge_into).
+                        "kinds":          [kind],
+                        "parts":          [{"kind": kind, "timestamp": timestamp,
+                                            "person_detected": person}],
                     }
                     events.insert(0, event)
                     del events[MAX_EVENTS:]
