@@ -1,29 +1,29 @@
 """ring-mqtt's files: its config, the Ring token, and RTSP URLs for its streams."""
 
+import contextlib
 import hashlib
 import json
 import secrets
+from typing import Any
 from urllib.parse import quote
+
 from openring import config
 
-def load_ring_config() -> dict:
+
+def load_ring_config() -> dict[str, Any]:
     # ring-mqtt rewrites this file at startup; a read in that window used to
     # raise out of every caller (and leaked an MJPEG slot, see stream_mjpeg).
-    try:
+    with contextlib.suppress(OSError, ValueError):
         if config.RING_MQTT_CONFIG.exists():
             data = json.loads(config.RING_MQTT_CONFIG.read_text())
             return data if isinstance(data, dict) else {}
-    except Exception:
-        pass
     return {}
 
 
-def load_ring_state() -> dict:
+def load_ring_state() -> dict[str, Any]:
     if config.RING_MQTT_STATE.exists():
-        try:
+        with contextlib.suppress(OSError, ValueError):
             return json.loads(config.RING_MQTT_STATE.read_text())
-        except Exception:
-            pass
     return {}
 
 

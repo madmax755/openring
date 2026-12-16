@@ -1,12 +1,15 @@
 """Signing in to Ring, including two-factor codes."""
 
-from openring import talk
 import time
+from typing import Any
+
 from fastapi import HTTPException
 from ring_doorbell import Auth
-from openring import config, ring_mqtt
 
-pending_auth: dict = {}  # session_id → {auth, email, password}
+from openring import config, ring_mqtt, talk
+
+# session_id → {auth, captured, email, password, created, target, hardware_id}
+pending_auth: dict[str, dict[str, Any]] = {}
 
 
 PENDING_AUTH_TTL = 300  # a 2FA session holds the password in memory
@@ -20,7 +23,7 @@ def prune_pending_auth() -> None:
             del pending_auth[sid]
 
 
-def _capture_token(hardware_id: str | None = None) -> tuple[Auth, dict]:
+def capture_token(hardware_id: str | None = None) -> tuple[Auth, dict[str, Any]]:
     """An Auth that records its token through the public updater callback.
 
     python-ring-doorbell's third constructor argument exists exactly for this.
@@ -30,12 +33,12 @@ def _capture_token(hardware_id: str | None = None) -> tuple[Auth, dict]:
     `hardware_id` is only given for the talk sign-in: Ring keys its authorized
     client devices by it, and talk must not share ring-mqtt's.
     """
-    captured: dict = {}
+    captured: dict[str, Any] = {}
     auth = Auth(config.USER_AGENT, None, captured.update, hardware_id)
     return auth, captured
 
 
-async def _finish_ring_sign_in(target: str, token: str, hardware_id: str | None) -> dict:
+async def finish_sign_in(target: str, token: str, hardware_id: str | None) -> dict[str, Any]:
     """Hand a fresh refresh token to whoever the sign-in was for."""
     if target == "talk":
         return await talk.enable(token, hardware_id or talk.hardware_id())
@@ -45,7 +48,7 @@ async def _finish_ring_sign_in(target: str, token: str, hardware_id: str | None)
     return {"success": True}
 
 
-def _refresh_token_from(auth: Auth, captured: dict) -> str:
+def refresh_token_from(auth: Auth, captured: dict[str, Any]) -> str:
     token = captured.get("refresh_token")
     if token:
         return token

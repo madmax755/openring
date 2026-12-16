@@ -1,16 +1,27 @@
 """The MJPEG fallback: ffmpeg transcodes of a camera's RTSP stream."""
 
+import asyncio
+import contextlib
+from collections.abc import Mapping
+
 from fastapi.responses import StreamingResponse
+from starlette.background import BackgroundTask
+from starlette.responses import ContentStream
+from starlette.types import Receive, Scope, Send
+
 from openring import config, go2rtc
 
-async def _get_device_id(stream_name: str) -> str | None:
+
+async def get_device_id(stream_name: str) -> str | None:
     # go2rtc.yaml first: producers is empty unless the stream is already being
     # viewed, which is exactly when the MJPEG fallback is needed.
     device_id = go2rtc.go2rtc_streams().get(stream_name)
     if device_id:
         return device_id
-    await go2rtc._query_go2rtc_streams(timeout=3)
-    current = go2rtc._go2rtc_runtime
+    with contextlib.suppress(TimeoutError):
+        async with asyncio.timeout(3):
+            await go2rtc.query_streams()
+    current = go2rtc.state.runtime_cache
     return current[1].get(stream_name) if current else None
 
 
@@ -50,24 +61,24 @@ def mjpeg_command(src: str) -> list[str]:
     ]
 
 
-_mjpeg_viewers: dict[str, int] = {}  # stream name → running transcodes
+viewers: dict[str, int] = {}  # stream name → running transcodes
 
 
-def _mjpeg_acquire(stream_name: str) -> bool:
-    if config.MJPEG_MAX_TOTAL and sum(_mjpeg_viewers.values()) >= config.MJPEG_MAX_TOTAL:
+def acquire(stream_name: str) -> bool:
+    if config.MJPEG_MAX_TOTAL and sum(viewers.values()) >= config.MJPEG_MAX_TOTAL:
         return False
-    if config.MJPEG_MAX_PER_STREAM and _mjpeg_viewers.get(stream_name, 0) >= config.MJPEG_MAX_PER_STREAM:
+    if config.MJPEG_MAX_PER_STREAM and viewers.get(stream_name, 0) >= config.MJPEG_MAX_PER_STREAM:
         return False
-    _mjpeg_viewers[stream_name] = _mjpeg_viewers.get(stream_name, 0) + 1
+    viewers[stream_name] = viewers.get(stream_name, 0) + 1
     return True
 
 
-def _mjpeg_release(stream_name: str) -> None:
-    left = _mjpeg_viewers.get(stream_name, 0) - 1
+def release(stream_name: str) -> None:
+    left = viewers.get(stream_name, 0) - 1
     if left > 0:
-        _mjpeg_viewers[stream_name] = left
+        viewers[stream_name] = left
     else:
-        _mjpeg_viewers.pop(stream_name, None)
+        viewers.pop(stream_name, None)
 
 
 class MjpegResponse(StreamingResponse):
@@ -78,12 +89,21 @@ class MjpegResponse(StreamingResponse):
     generator, and the slot would stay taken until the next restart.
     """
 
-    def __init__(self, *args, stream_name: str, **kwargs):
-        super().__init__(*args, **kwargs)
+    def __init__(
+        self,
+        content: ContentStream,
+        status_code: int = 200,
+        headers: Mapping[str, str] | None = None,
+        media_type: str | None = None,
+        background: BackgroundTask | None = None,
+        *,
+        stream_name: str,
+    ) -> None:
+        super().__init__(content, status_code, headers, media_type, background)
         self.stream_name = stream_name
 
-    async def __call__(self, scope, receive, send) -> None:
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         try:
             await super().__call__(scope, receive, send)
         finally:
-            _mjpeg_release(self.stream_name)
+            release(self.stream_name)

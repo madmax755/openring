@@ -49,35 +49,35 @@ _CLEARED = [
     event_store._snapshot_etags,
     ws_hub.ws_clients,
     security.app_sessions,
-    security._login_attempts,
+    security.login_attempts,
     ring_auth.pending_auth,
-    discovery._discovered_devices,
-    alerts._low_battery_notified,
-    alerts._device_availability,
-    thumbnails._snapshot_times,
+    discovery.discovered_devices,
+    alerts.low_battery_notified,
+    alerts.device_availability,
+    thumbnails.snapshot_times,
     thumbnails._frame_errors_logged,
     alert_rules._last_motion_alert,
     stream_routes._script_cache,
-    mjpeg._mjpeg_viewers,
-    stream_holds._stream_statuses,
-    stream_holds._holds,
+    mjpeg.viewers,
+    stream_holds.stream_statuses,
+    stream_holds.holds,
 ]
 
 # Lazily created values reset to "not yet created".
 _UNSET = [
-    (settings_store, "_settings_cache"),
-    (settings_store, "_settings_mtime"),
-    (background, "_loop"),
-    (thumbnails, "_secret"),
-    (push, "_vapid"),
-    (push, "_push_subs"),
-    (go2rtc, "_go2rtc_cache"),
-    (go2rtc, "_go2rtc_runtime"),
-    (go2rtc, "_credentials_synced"),
-    (go2rtc, "_credentials_task"),
-    (go2rtc, "_go2rtc_runtime_task"),
-    (httpclient, "_http_client"),
-    (webrtc, "_webrtc_unresolved"),
+    (settings_store._cache, "settings"),
+    (settings_store._cache, "mtime"),
+    (background, "loop"),
+    (thumbnails._state, "secret"),
+    (push._state, "vapid"),
+    (push._state, "subs"),
+    (go2rtc.state, "config_cache"),
+    (go2rtc.state, "runtime_cache"),
+    (go2rtc.state, "credentials_synced"),
+    (go2rtc.state, "credentials_task"),
+    (go2rtc.state, "runtime_task"),
+    (httpclient._state, "client"),
+    (webrtc.state, "unresolved_hosts"),
 ]
 
 
@@ -104,8 +104,8 @@ def app(tmp_path, monkeypatch):
     monkeypatch.setattr(config, "RTSP_PASS", "")
 
     # Never touch the network or a real go2rtc from a test.
-    monkeypatch.setattr(go2rtc, "_go2rtc_put_stream", lambda name, src: True)
-    monkeypatch.setattr(go2rtc, "_go2rtc_delete_stream", lambda name: True)
+    monkeypatch.setattr(go2rtc, "put_stream", lambda name, src: True)
+    monkeypatch.setattr(go2rtc, "delete_stream", lambda name: True)
 
     for container in _CLEARED:
         container.clear()
@@ -113,11 +113,11 @@ def app(tmp_path, monkeypatch):
         monkeypatch.setattr(module, name, None)
     # Events and snapshots reach the disk a moment after they arrive. Nothing
     # queued by one test may be written into the next one's directory.
-    storage._writer.discard()
+    storage.writer.discard()
 
     yield fastapi_app
 
-    storage._writer.discard()
+    storage.writer.discard()
 
 
 @pytest.fixture
@@ -148,7 +148,10 @@ def mqtt_handler(app, monkeypatch):
             self.topic = topic
             self.payload = payload if isinstance(payload, bytes) else payload.encode()
 
+    on_message = client.on_message
+    assert on_message is not None
+
     def deliver(topic, payload):
-        client.on_message(client, None, Msg(topic, payload))
+        on_message(client, None, Msg(topic, payload))
 
     return deliver

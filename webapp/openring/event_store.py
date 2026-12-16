@@ -1,22 +1,27 @@
 """Events, device state and snapshots: in memory, persisted in the background."""
 
+import contextlib
 import functools
 import hashlib
 import json
-import os
+import logging
 import threading
+from typing import Any
+
 from openring import alerts, config, storage, stream_holds, thumbnails
 
-events: list[dict] = []
+log = logging.getLogger(__name__)
+
+events: list[dict[str, Any]] = []
 
 
-device_states: dict = {}  # device_id → device info
+device_states: dict[str, dict[str, Any]] = {}  # device_id → device info
 
 
 snapshots: dict[str, bytes] = {}  # device_id → latest JPEG bytes
 
 
-motion_attrs: dict = {}  # device_id → latest motion/attributes payload
+motion_attrs: dict[str, Any] = {}  # device_id → latest motion/attributes payload
 
 
 MAX_EVENTS = 200
@@ -33,19 +38,19 @@ def load_events() -> None:
     """
     try:
         stored = json.loads(config.EVENTS_FILE.read_text())
-    except Exception:
+    except (OSError, ValueError):  # none yet, or not JSON
         return
     if isinstance(stored, list):
         events.clear()
         events.extend(stored[:MAX_EVENTS])
-        print(f"Restored {len(events)} events")
+        log.info("Restored %s events", len(events))
 
 
 def _write_events() -> None:
     try:
-        storage._atomic_write(config.EVENTS_FILE, json.dumps(events[:MAX_EVENTS]))
-    except Exception as e:
-        print(f"Could not persist events: {e}")
+        storage.atomic_write(config.EVENTS_FILE, json.dumps(events[:MAX_EVENTS]))
+    except OSError as e:
+        log.warning("Could not persist events: %s", e)
     # The feed is capped at MAX_EVENTS; pictures of events that fell out of
     # it go with them. Here, on the writer thread, rather than on the MQTT one.
     thumbnails.prune_thumbnails()
@@ -53,19 +58,17 @@ def _write_events() -> None:
 
 def save_events() -> None:
     """Queue the event feed for writing; see DeferredWriter."""
-    storage._writer.submit("events", _write_events)
+    storage.writer.submit("events", _write_events)
 
 
 def load_snapshots() -> None:
     """Restore the last JPEG per camera, so thumbnails survive a restart."""
-    try:
+    with contextlib.suppress(OSError):
         for image in config.SNAPSHOT_DIR.glob("*.jpg"):
             snapshots[image.stem] = image.read_bytes()
-            thumbnails._snapshot_times[image.stem] = image.stat().st_mtime
-    except Exception:
-        pass
+            thumbnails.snapshot_times[image.stem] = image.stat().st_mtime
     if snapshots:
-        print(f"Restored {len(snapshots)} snapshots")
+        log.info("Restored %s snapshots", len(snapshots))
 
 
 def _write_snapshot(device_id: str) -> None:
@@ -82,14 +85,14 @@ def _write_snapshot(device_id: str) -> None:
             target = config.SNAPSHOT_DIR / f"{device_id}.jpg"
             tmp = target.with_name(f".{target.name}.tmp")
             tmp.write_bytes(payload)
-            os.replace(tmp, target)
-        except Exception as e:
-            print(f"Could not persist snapshot for {device_id}: {e}")
+            tmp.replace(target)
+        except OSError as e:
+            log.warning("Could not persist snapshot for %s: %s", device_id, e)
 
 
 def save_snapshot(device_id: str) -> None:
     """Queue the camera's current snapshot for writing; see DeferredWriter."""
-    storage._writer.submit(f"snapshot:{device_id}", functools.partial(_write_snapshot, device_id))
+    storage.writer.submit(f"snapshot:{device_id}", functools.partial(_write_snapshot, device_id))
 
 
 # device_id → (the bytes object the tag was computed for, tag). Comparing by
@@ -111,11 +114,11 @@ def forget_device(device_id: str) -> None:
     """Drop every trace of a device the user has switched off."""
     device_states.pop(device_id, None)
     motion_attrs.pop(device_id, None)
-    alerts._device_availability.pop(device_id, None)
-    stream_holds._stream_statuses.pop(device_id, None)
-    alerts._low_battery_notified.discard(device_id)
+    alerts.device_availability.pop(device_id, None)
+    stream_holds.stream_statuses.pop(device_id, None)
+    alerts.low_battery_notified.discard(device_id)
     with _snapshot_lock:
         snapshots.pop(device_id, None)
-        thumbnails._snapshot_times.pop(device_id, None)
+        thumbnails.snapshot_times.pop(device_id, None)
         _snapshot_etags.pop(device_id, None)
         (config.SNAPSHOT_DIR / f"{device_id}.jpg").unlink(missing_ok=True)

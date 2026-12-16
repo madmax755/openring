@@ -2,10 +2,10 @@
 
 import asyncio
 import json
+
 import httpx
-from openring import config
-from openring import go2rtc
-from openring import settings_store
+
+from openring import config, go2rtc, settings_store
 from openring.routes import cameras as cameras_routes
 from openring.routes import setup as setup_routes
 

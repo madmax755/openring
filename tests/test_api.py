@@ -2,22 +2,16 @@
 
 import asyncio
 import json
-
+import time
 from pathlib import Path
 
 import pytest
 from fastapi import HTTPException
-import time
-from openring import config
-from openring import recordings
-from openring import ring_auth
-from openring import ring_mqtt
-from openring import security
-from openring import settings_store
+
+from openring import config, recordings, ring_auth, ring_mqtt, security, settings_store
 from openring.routes import auth as auth_routes
 from openring.routes import recordings as recordings_routes
 from openring.routes import settings as settings_routes
-
 
 # ── Ring token ────────────────────────────────────────────────────────────────
 
@@ -105,7 +99,7 @@ def test_settings_from_the_removed_home_assistant_panel_are_dropped(app):
 
 
 @pytest.mark.parametrize(
-    "device_id,filename",
+    ("device_id", "filename"),
     [
         ("..", "clip.mp4"),
         ("cam", "../../etc/passwd"),
@@ -181,7 +175,11 @@ def test_a_wrong_password_is_rejected(app):
 
 def test_clearing_the_password_reopens_the_api(app):
     asyncio.run(auth_routes.set_password(auth_routes.SetPasswordRequest(password="hunter22")))
-    asyncio.run(auth_routes.set_password(auth_routes.SetPasswordRequest(password="", current_password="hunter22")))
+    asyncio.run(
+        auth_routes.set_password(
+            auth_routes.SetPasswordRequest(password="", current_password="hunter22")
+        )
+    )
     assert client(app).get("/api/settings").status_code == 200
 
 
@@ -219,7 +217,9 @@ def test_changing_the_password_invalidates_existing_sessions(app):
     assert session.get("/api/settings").status_code == 200
 
     asyncio.run(
-        auth_routes.set_password(auth_routes.SetPasswordRequest(password="different", current_password="hunter22"))
+        auth_routes.set_password(
+            auth_routes.SetPasswordRequest(password="different", current_password="hunter22")
+        )
     )
 
     assert session.get("/api/settings").status_code == 401
@@ -250,14 +250,14 @@ def test_a_successful_login_clears_the_failure_count(app):
     session.post("/api/app/login", json={"password": "wrong"})
     session.post("/api/app/login", json={"password": "hunter22"})
 
-    assert security._login_attempts == {}
+    assert security.login_attempts == {}
 
 
 def test_old_failures_fall_out_of_the_window(app, monkeypatch):
     asyncio.run(auth_routes.set_password(auth_routes.SetPasswordRequest(password="hunter22")))
     stale = time.time() - security.LOGIN_WINDOW - 1
-    security._login_attempts["testclient"] = [stale] * security.LOGIN_MAX_TRIES
-    assert security._login_blocked("testclient") is False
+    security.login_attempts["testclient"] = [stale] * security.LOGIN_MAX_TRIES
+    assert security.login_blocked("testclient") is False
 
 
 def test_an_expired_session_stops_working(app):
@@ -331,7 +331,7 @@ def test_callers_cannot_mutate_the_cache(app):
 
 def test_the_ring_user_agent_carries_the_app_version(app):
     """It was pinned at "ring-off/1.1" and never moved again."""
-    assert config.USER_AGENT == f"ring-off/{config.APP_VERSION}"
+    assert f"ring-off/{config.APP_VERSION}" == config.USER_AGENT
     assert "1.1" not in config.USER_AGENT or config.APP_VERSION == "1.1"
 
 
@@ -350,9 +350,10 @@ def test_the_version_falls_back_to_dev(app, monkeypatch):
 
 def test_index_is_revalidated_and_assets_are_immutable(tmp_path):
     """A cached index.html kept serving the old UI after an update."""
-    from openring.app import FrontendFiles
     from fastapi import FastAPI
     from fastapi.testclient import TestClient
+
+    from openring.app import FrontendFiles
 
     (tmp_path / "assets").mkdir()
     (tmp_path / "index.html").write_text("<html></html>")
@@ -413,3 +414,29 @@ def test_the_session_cookie_still_works_over_plain_http(app):
     response = client(app).post("/api/app/login", json={"password": "hunter22"})
     assert response.status_code == 200
     assert "secure" not in response.headers["set-cookie"].lower()
+
+
+def test_routes_send_what_the_handler_returns(app):
+    """Return annotations are for the type checker. As a FastAPI response model
+    they would validate every response — a 500 whenever an annotation is
+    narrower than the data, and extra work per request on a Pi."""
+    from fastapi.routing import APIRoute
+
+    from openring import routing, talk
+    from openring.routes import (
+        auth,
+        cameras,
+        events,
+        push,
+        recordings,
+        ring,
+        settings,
+        setup,
+        stream,
+    )
+
+    routers = [auth, cameras, events, push, recordings, ring, settings, setup, stream, talk]
+    routes = [r for m in routers for r in m.router.routes if isinstance(r, APIRoute)]
+    assert len(routes) > 30
+    assert all(isinstance(r, routing.PlainRoute) for r in routes)
+    assert [r.path for r in routes if r.response_model is not None] == []

@@ -1,11 +1,8 @@
 """Event and snapshot persistence, and the recorder's failure handling."""
 
 import json
-from openring import alerts
-from openring import config
-from openring import event_store
-from openring import storage
 
+from openring import alerts, config, event_store, storage
 
 # ── Events ────────────────────────────────────────────────────────────────────
 
@@ -83,6 +80,6 @@ def test_disabling_a_camera_clears_its_state(app, mqtt_handler):
 
     assert "cam1" not in event_store.device_states
     assert "cam1" not in event_store.snapshots
-    assert "cam1" not in alerts._device_availability
-    assert "cam1" not in alerts._low_battery_notified
+    assert "cam1" not in alerts.device_availability
+    assert "cam1" not in alerts.low_battery_notified
     assert not (config.SNAPSHOT_DIR / "cam1.jpg").exists()

@@ -2,13 +2,18 @@
 
 import asyncio
 import base64
+import contextlib
+import logging
 import time
 from urllib.parse import unquote, urlsplit
+
 from openring import config, ring_mqtt
+
+log = logging.getLogger(__name__)
 
 # device_id → ring-mqtt's live stream state: inactive/activating/active/failed.
 # Lets the player show how far a slow stream start has got.
-_stream_statuses: dict[str, str] = {}
+stream_statuses: dict[str, str] = {}
 
 
 class RtspHold:
@@ -35,7 +40,7 @@ class RtspHold:
     RETRY_BACKOFF = 1.0
     RETRY_BACKOFF_MAX = 5.0
 
-    def __init__(self, device_id: str):
+    def __init__(self, device_id: str) -> None:
         self.device_id = device_id
         self._writer: asyncio.StreamWriter | None = None
         self._tasks: list[asyncio.Task] = []
@@ -73,17 +78,18 @@ class RtspHold:
             delay = min(attempt * self.RETRY_BACKOFF, self.RETRY_BACKOFF_MAX)
             if not retry or time.monotonic() + delay >= deadline:
                 tries = f" after {attempt} attempts" if attempt > 1 else ""
-                print(f"Stream wake-up for {self.device_id} failed{tries}: {problem}")
+                log.warning("Stream wake-up for %s failed%s: %s", self.device_id, tries, problem)
                 return False
             if problem != reported:
                 # Once per distinct reason, not once per attempt.
-                print(f"Stream wake-up for {self.device_id}: {problem} — retrying")
+                log.info("Stream wake-up for %s: %s — retrying", self.device_id, problem)
                 reported = problem
             await asyncio.sleep(delay)
 
-        print(
+        log.info(
+            "%s",
             f"Camera {self.device_id} awake after {time.monotonic() - started:.1f}s"
-            + (f" ({attempt + 1} attempts)" if attempt else "")
+            + (f" ({attempt + 1} attempts)" if attempt else ""),
         )
         self._tasks = [
             asyncio.create_task(self._drain(reader)),
@@ -91,7 +97,9 @@ class RtspHold:
         ]
         return True
 
-    async def _describe(self, host: str, port: int, url: str, auth: str, deadline: float):
+    async def _describe(
+        self, host: str, port: int, url: str, auth: str, deadline: float
+    ) -> tuple[asyncio.StreamReader | None, str, bool]:
         """One DESCRIBE on a fresh connection.
 
         Returns (reader, "", False) once the stream is up, otherwise
@@ -101,7 +109,7 @@ class RtspHold:
             reader, self._writer = await asyncio.wait_for(
                 asyncio.open_connection(host, port), max(0.1, min(5, deadline - time.monotonic()))
             )
-        except Exception as e:
+        except (OSError, TimeoutError, ValueError) as e:
             # ring-mqtt itself is not there; waiting will not change that, and
             # failing fast lets go2rtc report the error to the player.
             return None, f"cannot connect: {e!r}", False
@@ -111,9 +119,10 @@ class RtspHold:
             status = await asyncio.wait_for(
                 reader.readline(), max(0.1, deadline - time.monotonic())
             )
-        except asyncio.TimeoutError:
+        except TimeoutError:
             return None, f"no answer within {config.STREAM_WAKE_TIMEOUT:.0f}s", False
-        except Exception as e:
+        except (OSError, ValueError, EOFError) as e:
+            # Reset, or (ValueError) an answer line beyond the reader's limit.
             return None, f"connection lost: {e!r}", True
 
         if status.startswith(b"RTSP/1.0 200"):
@@ -127,22 +136,23 @@ class RtspHold:
     async def _drain(self, reader: asyncio.StreamReader) -> None:
         # The SDP body and OPTIONS replies are of no interest; reading them
         # just keeps the server from blocking on a full socket.
-        try:
+        # A connection error simply ends it; is_open notices.
+        with contextlib.suppress(OSError):
             while await reader.read(65536):
                 pass
-        except Exception:
-            pass
 
     async def _keepalive(self, url: str, auth: str) -> None:
         cseq = 2
-        try:
+        # A connection error simply ends it; is_open notices.
+        with contextlib.suppress(OSError):
             while self._writer is not None:
                 await asyncio.sleep(self.KEEPALIVE_INTERVAL)
-                self._writer.write(self._request("OPTIONS", url, cseq, auth))
-                await self._writer.drain()
+                writer = self._writer
+                if writer is None:
+                    break
+                writer.write(self._request("OPTIONS", url, cseq, auth))
+                await writer.drain()
                 cseq += 1
-        except Exception:
-            pass
 
     @property
     def is_open(self) -> bool:
@@ -158,10 +168,8 @@ class RtspHold:
             task.cancel()
         self._tasks = []
         if self._writer is not None:
-            try:
+            with contextlib.suppress(Exception):
                 self._writer.close()
-            except Exception:
-                pass
             self._writer = None
 
 
@@ -181,7 +189,7 @@ class SharedHold:
     Lives entirely on the event loop, so needs no locking.
     """
 
-    def __init__(self, device_id: str):
+    def __init__(self, device_id: str) -> None:
         self.device_id = device_id
         self.viewers = 0
         self.loop = asyncio.get_running_loop()
@@ -189,7 +197,8 @@ class SharedHold:
         self._wake: asyncio.Task | None = None
         self._expiry: asyncio.TimerHandle | None = None
 
-    def _alive(self) -> bool:
+    @property
+    def alive(self) -> bool:
         """Waking, or awake and still connected."""
         wake = self._wake
         if wake is None:
@@ -209,7 +218,7 @@ class SharedHold:
         if self._expiry is not None:
             self._expiry.cancel()
             self._expiry = None
-        if not self._alive():
+        if not self.alive:
             # First viewer, or the last wake-up failed, or ring-mqtt dropped
             # the stream since: start over.
             if self._hold is not None:
@@ -230,7 +239,7 @@ class SharedHold:
         self.viewers -= 1
         if self.viewers > 0:
             return
-        if config.STREAM_LINGER_SECONDS <= 0 or not self._alive():
+        if config.STREAM_LINGER_SECONDS <= 0 or not self.alive:
             self.close()
             return
         self._expiry = self.loop.call_later(config.STREAM_LINGER_SECONDS, self._expire)
@@ -249,23 +258,23 @@ class SharedHold:
         if self._hold is not None:
             self._hold.close()
         self._hold = self._wake = None
-        if _holds.get(self.device_id) is self:
-            del _holds[self.device_id]
+        if holds.get(self.device_id) is self:
+            del holds[self.device_id]
 
 
-_holds: dict[str, SharedHold] = {}  # device_id → its shared hold
+holds: dict[str, SharedHold] = {}  # device_id → its shared hold
 
 
 def join_hold(device_id: str) -> SharedHold:
-    shared = _holds.get(device_id)
+    shared = holds.get(device_id)
     if shared is None or shared.loop is not asyncio.get_running_loop():
         # (A hold from another loop only ever exists in tests.)
-        shared = _holds[device_id] = SharedHold(device_id)
+        shared = holds[device_id] = SharedHold(device_id)
     shared.join()
     return shared
 
 
 def close_all_holds() -> None:
     """End every camera stream we keep up, lingering or not."""
-    for shared in list(_holds.values()):
+    for shared in list(holds.values()):
         shared.close()

@@ -7,39 +7,41 @@ event loop, cached, compressed or made cheaper.
 """
 
 import asyncio
-import gzip
+import contextlib
+import hashlib
 import json
+import os
 import shutil
 import subprocess
 import threading
 import time
 
-import pytest
-import asyncio
 import bcrypt
-import hashlib
 import httpx
-import os
+import pytest
 import yaml
+
 from openring import alerts as alerts_mod
 from openring import app as app_module
-from openring import background
-from openring import config
-from openring import discovery
-from openring import event_store
-from openring import go2rtc
-from openring import httpclient
-from openring import mjpeg
-from openring import mqtt_bridge
-from openring import recordings
-from openring import ring_auth
-from openring import ring_mqtt
-from openring import security
-from openring import settings_store
-from openring import storage
-from openring import webhooks
-from openring import wizard
-from openring import ws_hub
+from openring import (
+    background,
+    config,
+    discovery,
+    event_store,
+    go2rtc,
+    httpclient,
+    mjpeg,
+    mqtt_bridge,
+    recordings,
+    ring_auth,
+    ring_mqtt,
+    security,
+    settings_store,
+    storage,
+    webhooks,
+    wizard,
+    ws_hub,
+)
 from openring.routes import auth as auth_routes
 from openring.routes import cameras as cameras_routes
 from openring.routes import events as events_routes
@@ -152,7 +154,9 @@ def test_hand_registered_streams_appear_once_go2rtc_has_answered(app, monkeypatc
 
     async def run():
         first = await cameras_routes.get_cameras()
-        await go2rtc._go2rtc_runtime_task
+        task = go2rtc.state.runtime_task
+        assert task is not None
+        await task
         return first, await cameras_routes.get_cameras()
 
     first, second = asyncio.run(run())
@@ -185,7 +189,7 @@ def test_an_empty_config_waits_for_go2rtc_once_and_briefly(app, monkeypatch):
 
 def test_hand_registered_streams_are_merged_in(app, monkeypatch):
     streams(app)
-    monkeypatch.setattr(go2rtc, "_go2rtc_runtime", (time.monotonic() - 3600, {}))  # stale
+    monkeypatch.setattr(go2rtc.state, "runtime_cache", (time.monotonic() - 3600, {}))  # stale
     fake_http(
         app,
         monkeypatch,
@@ -200,7 +204,9 @@ def test_hand_registered_streams_are_merged_in(app, monkeypatch):
 
     async def run():
         await cameras_routes.get_cameras()
-        await go2rtc._go2rtc_runtime_task
+        task = go2rtc.state.runtime_task
+        assert task is not None
+        await task
         return await cameras_routes.get_cameras()
 
     cameras = {c["id"]: c for c in asyncio.run(run())}
@@ -236,11 +242,13 @@ def test_the_camera_list_does_not_wait_for_the_credential_sync(app, monkeypatch,
     streams(app, "streams:\n  front: rtsp://ring-mqtt:8554/abc_live\n")
     ring_config(livestream_user="u", livestream_pass="p")
     fake_http(app, monkeypatch, lambda url: OSError("down"))
-    on_loop = off_loop_probe(monkeypatch, go2rtc, "_go2rtc_put_stream", True)
+    on_loop = off_loop_probe(monkeypatch, go2rtc, "put_stream", True)
 
     async def run():
         await cameras_routes.get_cameras()
-        await go2rtc._credentials_task
+        task = go2rtc.state.credentials_task
+        assert task is not None
+        await task
 
     asyncio.run(run())
 
@@ -257,7 +265,7 @@ def test_an_unchanged_config_is_not_synced_again(app, monkeypatch):
         go2rtc.refresh_go2rtc_credentials()
 
     asyncio.run(run())
-    assert go2rtc._credentials_task is None
+    assert go2rtc.state.credentials_task is None
 
 
 # ── go2rtc.yaml cache ─────────────────────────────────────────────────────────
@@ -284,9 +292,9 @@ def test_the_stream_config_is_parsed_once_until_it_changes(app, monkeypatch):
 
 def test_our_own_writes_are_visible_immediately(app):
     """Even when two writes land within one filesystem timestamp tick."""
-    discovery._check_auto_discovery("aaaaaa111111")
+    discovery.check_auto_discovery("aaaaaa111111")
     assert go2rtc.go2rtc_streams() == {"camera_111111": "aaaaaa111111"}
-    discovery._check_auto_discovery("bbbbbb222222")
+    discovery.check_auto_discovery("bbbbbb222222")
     assert set(go2rtc.go2rtc_streams().values()) == {"aaaaaa111111", "bbbbbb222222"}
 
 
@@ -309,14 +317,14 @@ def test_a_clip_is_deleted_off_the_event_loop(app, monkeypatch):
     folder = config.VIDEO_PATH / "cam"
     folder.mkdir(parents=True)
     (folder / "a_motion.mp4").write_bytes(b"x")
-    real = recordings._clip_path
+    real = recordings.safe_clip_path
     on_loop = []
 
     def probe(device_id, filename):
         on_loop.append(threading.current_thread() is threading.main_thread())
         return real(device_id, filename)
 
-    monkeypatch.setattr(recordings, "_clip_path", probe)
+    monkeypatch.setattr(recordings, "safe_clip_path", probe)
     asyncio.run(recordings_routes.delete_recording("cam", "a_motion.mp4"))
 
     assert on_loop == [False]
@@ -343,14 +351,16 @@ def test_a_clip_that_vanishes_while_listing_is_skipped(app, monkeypatch):
 
 def test_password_checks_run_off_the_event_loop(app, monkeypatch):
     lock(app)
-    on_loop = off_loop_probe(monkeypatch, security, "_password_matches", True)
+    on_loop = off_loop_probe(monkeypatch, security, "password_matches", True)
 
     async def run():
         from starlette.requests import Request
         from starlette.responses import Response
 
         request = Request({"type": "http", "headers": [], "client": ("1.2.3.4", 1)})
-        return await auth_routes.app_login(auth_routes.AppLoginRequest(password="hunter22"), request, Response())
+        return await auth_routes.app_login(
+            auth_routes.AppLoginRequest(password="hunter22"), request, Response()
+        )
 
     assert asyncio.run(run()) == {"success": True}
     assert on_loop == [False]
@@ -367,7 +377,9 @@ def test_password_hashing_runs_off_the_event_loop(app, monkeypatch):
     monkeypatch.setattr(bcrypt, "hashpw", hashpw)
     lock(app)
     assert on_loop == [False]
-    assert security._password_matches("hunter22", settings_store.load_settings()["app_password_hash"])
+    assert security.password_matches(
+        "hunter22", settings_store.load_settings()["app_password_hash"]
+    )
 
 
 def test_an_overlong_password_is_refused_cleanly(app):
@@ -383,7 +395,7 @@ def test_an_overlong_password_is_refused_cleanly(app):
 
 
 def test_saving_cameras_talks_to_go2rtc_off_the_event_loop(app, monkeypatch):
-    on_loop = off_loop_probe(monkeypatch, go2rtc, "_go2rtc_put_stream", True)
+    on_loop = off_loop_probe(monkeypatch, go2rtc, "put_stream", True)
     request = setup_routes.CameraSelectionRequest(
         cameras=[setup_routes.CameraSelection(device_id="aabbcc112233", name="Front Door")]
     )
@@ -405,16 +417,18 @@ def test_a_failed_ring_login_closes_its_http_session(app, monkeypatch):
         async def async_close(self):
             closed.append(1)
 
-    monkeypatch.setattr(ring_auth, "_capture_token", lambda: (FakeAuth(), {}))
+    monkeypatch.setattr(ring_auth, "capture_token", lambda: (FakeAuth(), {}))
     with pytest.raises(HTTPException):
-        asyncio.run(ring_routes.ring_login(ring_routes.RingLoginRequest(email="a@b.c", password="p")))
+        asyncio.run(
+            ring_routes.ring_login(ring_routes.RingLoginRequest(email="a@b.c", password="p"))
+        )
     assert closed == [1]
 
 
 def test_preflight_probes_the_disk_off_the_event_loop(app, monkeypatch):
-    monkeypatch.setattr(wizard, "_tcp_open", lambda host, port, timeout=2.0: True)
+    monkeypatch.setattr(wizard, "tcp_open", lambda host, port, timeout=2.0: True)
     fake_http(app, monkeypatch, lambda url: FakeResponse({}))
-    on_loop = off_loop_probe(monkeypatch, wizard, "_writable", True)
+    on_loop = off_loop_probe(monkeypatch, wizard, "writable", True)
     asyncio.run(setup_routes.setup_preflight())
     assert on_loop == [False, False]
 
@@ -512,7 +526,7 @@ def test_recordings_are_not_gzipped(app):
 
 
 @pytest.mark.parametrize(
-    "path,compressed",
+    ("path", "compressed"),
     [
         ("/stream/front", False),
         ("/recordings/files/cam/a.mp4", False),
@@ -609,7 +623,8 @@ def test_the_player_script_revalidates_with_a_304(app, monkeypatch):
     etag = session.get("/proxy/go2rtc/video-rtc.js").headers["etag"]
 
     again = session.get("/proxy/go2rtc/video-rtc.js", headers={"if-none-match": etag})
-    assert again.status_code == 304 and again.content == b""
+    assert again.status_code == 304
+    assert again.content == b""
 
 
 def test_the_player_script_is_refetched_after_its_ttl(app, monkeypatch):
@@ -637,7 +652,7 @@ def test_go2rtc_errors_are_passed_on_and_not_cached(app, monkeypatch):
     assert stream_routes._script_cache == {}
 
     fake_http(app, monkeypatch, lambda url: OSError("down"))
-    httpclient._http_client = None
+    httpclient._state.client = None
     assert client(app).get("/proxy/go2rtc/video-rtc.js").status_code == 502
 
 
@@ -656,8 +671,9 @@ def test_one_http_client_is_shared(app, monkeypatch):
         return first is second
 
     assert asyncio.run(run()) is True
-    assert len(created) == 2 and created[-1] == "closed"
-    assert httpclient._http_client is None
+    assert len(created) == 2
+    assert created[-1] == "closed"
+    assert httpclient._state.client is None
 
 
 # ── Recordings ────────────────────────────────────────────────────────────────
@@ -771,7 +787,7 @@ def test_forgetting_a_device_drops_its_etag_entry(app, mqtt_handler):
 def broadcasts(app, monkeypatch):
     """Messages the MQTT handler hands to the WebSocket broadcaster."""
     sent = []
-    monkeypatch.setattr(ws_hub, "broadcast", lambda message: sent.append(message))
+    monkeypatch.setattr(ws_hub, "broadcast", sent.append)
     monkeypatch.setattr(background, "schedule", lambda coro: None)
     monkeypatch.setattr(alerts_mod, "process_event", lambda event: None)
     monkeypatch.setattr(alerts_mod, "send_device_alert", lambda *a: None)
@@ -809,13 +825,14 @@ def test_the_snapshot_message_reaches_a_connected_browser(app, mqtt_handler):
         assert ws.receive_json()["type"] == "stream_statuses"
         assert ws.receive_json()["type"] == "device_states"
         # The loop serving the socket, as the lifespan would have recorded it.
-        background._loop = ws.portal.call(asyncio.get_running_loop)
+        background.loop = ws.portal.call(asyncio.get_running_loop)
         try:
             mqtt_handler("ring/loc/camera/abc/snapshot/image", b"\xff\xd8jpeg")
             message = ws.receive_json()
         finally:
-            background._loop = None
-    assert message["type"] == "snapshot" and message["device_id"] == "abc"
+            background.loop = None
+    assert message["type"] == "snapshot"
+    assert message["device_id"] == "abc"
     assert isinstance(message["version"], int)
 
 
@@ -876,6 +893,7 @@ def test_ffmpeg_accepts_the_filter_and_produces_small_slow_frames(app, tmp_path)
             str(config.MJPEG_QUALITY),
             str(out),
         ],
+        check=False,
         capture_output=True,
         text=True,
         timeout=60,
@@ -926,6 +944,7 @@ class FakeFfmpeg:
     """Stands in for the ffmpeg process: a few chunks, then end of stream."""
 
     started: list = []
+    read_sizes: list = []
 
     def __init__(self, chunks):
         self._chunks = list(chunks)
@@ -965,35 +984,36 @@ def test_the_mjpeg_stream_is_relayed_in_large_reads_and_frees_its_slot(app, ffmp
     assert response.content == b"--ffmpeg\r\nframe1--ffmpeg\r\nframe2"
     assert min(ffmpeg.read_sizes) >= 32768
     command, proc = ffmpeg.started[0]
-    assert command[0] == "ffmpeg" and "rtsp://ring-mqtt:8554/abc_live" in command
+    assert command[0] == "ffmpeg"
+    assert "rtsp://ring-mqtt:8554/abc_live" in command
     assert proc.killed
-    assert mjpeg._mjpeg_viewers == {}
+    assert mjpeg.viewers == {}
 
 
 def test_transcodes_per_stream_are_capped(app, ffmpeg, monkeypatch):
     monkeypatch.setattr(config, "MJPEG_MAX_PER_STREAM", 2)
-    mjpeg._mjpeg_viewers["front"] = 2
+    mjpeg.viewers["front"] = 2
 
     refused = client(app).get("/stream/front")
 
     assert refused.status_code == 503
     assert refused.headers["retry-after"] == "5"
     assert ffmpeg.started == []
-    assert mjpeg._mjpeg_viewers == {"front": 2}, "a refusal must not consume or free a slot"
+    assert mjpeg.viewers == {"front": 2}, "a refusal must not consume or free a slot"
 
 
 def test_transcodes_in_total_are_capped(app, ffmpeg, monkeypatch):
     monkeypatch.setattr(config, "MJPEG_MAX_TOTAL", 3)
-    mjpeg._mjpeg_viewers.update({"a": 2, "b": 1})
+    mjpeg.viewers.update({"a": 2, "b": 1})
     assert client(app).get("/stream/front").status_code == 503
 
 
 def test_the_caps_can_be_lifted(app, ffmpeg, monkeypatch):
     monkeypatch.setattr(config, "MJPEG_MAX_PER_STREAM", 0)
     monkeypatch.setattr(config, "MJPEG_MAX_TOTAL", 0)
-    mjpeg._mjpeg_viewers["front"] = 50
+    mjpeg.viewers["front"] = 50
     assert client(app).get("/stream/front").status_code == 200
-    assert mjpeg._mjpeg_viewers == {"front": 50}
+    assert mjpeg.viewers == {"front": 50}
 
 
 def test_a_slot_is_freed_even_if_the_stream_never_starts(app):
@@ -1003,7 +1023,7 @@ def test_a_slot_is_freed_even_if_the_stream_never_starts(app):
         yield b""  # pragma: no cover
 
     async def run():
-        assert mjpeg._mjpeg_acquire("front")
+        assert mjpeg.acquire("front")
         response = mjpeg.MjpegResponse(never(), stream_name="front")
 
         async def receive():
@@ -1012,17 +1032,17 @@ def test_a_slot_is_freed_even_if_the_stream_never_starts(app):
         async def send(message):
             raise OSError("client went away")
 
-        with pytest.raises(BaseException):
+        with pytest.raises(OSError, match="client went away"):
             await response({"type": "http", "asgi": {"spec_version": "2.0"}}, receive, send)
 
     asyncio.run(run())
-    assert mjpeg._mjpeg_viewers == {}
+    assert mjpeg.viewers == {}
 
 
 def test_an_unknown_stream_is_a_404_without_a_slot(app, monkeypatch):
     fake_http(app, monkeypatch, lambda url: OSError("down"))
     assert client(app).get("/stream/nope").status_code == 404
-    assert mjpeg._mjpeg_viewers == {}
+    assert mjpeg.viewers == {}
 
 
 # ── Notification wording ──────────────────────────────────────────────────────
@@ -1125,7 +1145,9 @@ def test_the_session_file_holds_no_usable_token(app):
     assert token not in security.app_sessions
     assert list(json.loads(stored)["sessions"]) == [hashlib.sha256(token.encode()).hexdigest()]
     assert (
-        hashlib.sha256(settings_store.load_settings()["app_password_hash"].encode()).hexdigest()[:16]
+        hashlib.sha256(settings_store.load_settings()["app_password_hash"].encode()).hexdigest()[
+            :16
+        ]
         == json.loads(stored)["password"]
     )
     assert config.SESSIONS_FILE.stat().st_mode & 0o777 == 0o600
@@ -1223,7 +1245,9 @@ def test_a_password_change_clears_stored_sessions(app):
     session = client(app)
     session.post("/api/app/login", json={"password": "hunter22"})
     asyncio.run(
-        auth_routes.set_password(auth_routes.SetPasswordRequest(password="different", current_password="hunter22"))
+        auth_routes.set_password(
+            auth_routes.SetPasswordRequest(password="different", current_password="hunter22")
+        )
     )
 
     restart(app)
@@ -1246,20 +1270,20 @@ def test_checking_a_session_does_not_sweep_the_table(app):
 
 def test_old_login_failures_do_not_accumulate(app):
     stale = time.time() - security.LOGIN_WINDOW - 1
-    security._login_attempts.update({f"10.0.0.{i}": [stale] for i in range(50)})
-    security._record_login_failure("10.0.1.1")
-    assert list(security._login_attempts) == ["10.0.1.1"]
+    security.login_attempts.update({f"10.0.0.{i}": [stale] for i in range(50)})
+    security.record_login_failure("10.0.1.1")
+    assert list(security.login_attempts) == ["10.0.1.1"]
 
 
 # ── Disk writes leave the MQTT thread ─────────────────────────────────────────
 
 
 def test_an_event_is_not_written_on_the_mqtt_thread(app, mqtt_handler, monkeypatch):
-    monkeypatch.setattr(storage._writer, "delay", 60)
+    monkeypatch.setattr(storage.writer, "delay", 60)
     writes = []
-    real = storage._atomic_write
+    real = storage.atomic_write
     monkeypatch.setattr(
-        storage, "_atomic_write", lambda path, text: writes.append(path.name) or real(path, text)
+        storage, "atomic_write", lambda path, text: writes.append(path.name) or real(path, text)
     )
 
     for _ in range(20):
@@ -1272,7 +1296,7 @@ def test_an_event_is_not_written_on_the_mqtt_thread(app, mqtt_handler, monkeypat
 
 
 def test_a_snapshot_is_not_written_on_the_mqtt_thread(app, mqtt_handler, monkeypatch):
-    monkeypatch.setattr(storage._writer, "delay", 60)
+    monkeypatch.setattr(storage.writer, "delay", 60)
     mqtt_handler("ring/loc/camera/cam1/snapshot/image", b"\xff\xd8one")
     mqtt_handler("ring/loc/camera/cam1/snapshot/image", b"\xff\xd8two")
     assert not (config.SNAPSHOT_DIR / "cam1.jpg").exists()
@@ -1283,7 +1307,7 @@ def test_a_snapshot_is_not_written_on_the_mqtt_thread(app, mqtt_handler, monkeyp
 
 
 def test_queued_writes_happen_on_their_own_shortly_after(app, mqtt_handler, monkeypatch):
-    monkeypatch.setattr(storage._writer, "delay", 0.05)
+    monkeypatch.setattr(storage.writer, "delay", 0.05)
     mqtt_handler("ring/loc/camera/cam1/motion/state", "ON")
     mqtt_handler("ring/loc/camera/cam1/snapshot/image", b"\xff\xd8jpeg")
 
@@ -1296,27 +1320,27 @@ def test_queued_writes_happen_on_their_own_shortly_after(app, mqtt_handler, monk
     assert json.loads(config.EVENTS_FILE.read_text())[0]["device_id"] == "cam1"
     assert (config.SNAPSHOT_DIR / "cam1.jpg").read_bytes() == b"\xff\xd8jpeg"
     # The helper thread does not linger once there is nothing left to write.
-    while time.monotonic() < deadline and storage._writer._worker is not None:
+    while time.monotonic() < deadline and storage.writer._worker is not None:
         time.sleep(0.02)
-    assert storage._writer._worker is None
+    assert storage.writer._worker is None
 
 
 def test_a_forgotten_camera_is_not_written_back(app, mqtt_handler, monkeypatch):
     """The queued write must not resurrect the file forget_device() removed."""
-    monkeypatch.setattr(storage._writer, "delay", 60)
+    monkeypatch.setattr(storage.writer, "delay", 60)
     mqtt_handler("ring/loc/camera/cam1/snapshot/image", b"\xff\xd8jpeg")
     event_store.forget_device("cam1")
     storage.flush_pending_writes()
     assert not (config.SNAPSHOT_DIR / "cam1.jpg").exists()
 
 
-def test_a_failing_write_does_not_stop_the_others(app, capsys):
+def test_a_failing_write_does_not_stop_the_others(app, caplog):
     done = []
-    storage._writer.submit("bad", lambda: 1 / 0)
-    storage._writer.submit("good", lambda: done.append(1))
-    storage._writer.flush()
+    storage.writer.submit("bad", lambda: 1 / 0)
+    storage.writer.submit("good", lambda: done.append(1))
+    storage.writer.flush()
     assert done == [1]
-    assert "Deferred write 'bad' failed" in capsys.readouterr().out
+    assert "Deferred write 'bad' failed" in caplog.text
 
 
 def test_shutdown_flushes_what_is_still_queued(app, mqtt_handler, monkeypatch):
@@ -1326,7 +1350,7 @@ def test_shutdown_flushes_what_is_still_queued(app, mqtt_handler, monkeypatch):
     monkeypatch.setattr(mqtt.Client, "connect_async", lambda self, *a, **kw: None)
     monkeypatch.setattr(mqtt.Client, "loop_start", lambda self: None)
     monkeypatch.setattr(mqtt.Client, "loop_stop", lambda self: None)
-    monkeypatch.setattr(storage._writer, "delay", 60)
+    monkeypatch.setattr(storage.writer, "delay", 60)
 
     with TestClient(app):
         mqtt_handler("ring/loc/camera/cam1/motion/state", "ON")
@@ -1350,7 +1374,7 @@ def test_an_unchanged_device_state_is_not_rebroadcast(app, mqtt_handler, broadca
 
 def test_discovery_is_checked_once_per_info_message(app, mqtt_handler, monkeypatch):
     checks = []
-    monkeypatch.setattr(discovery, "_check_auto_discovery", checks.append)
+    monkeypatch.setattr(discovery, "check_auto_discovery", checks.append)
     mqtt_handler("ring/loc/camera/abc/info/state", json.dumps({"batteryLevel": 80}))
     assert checks == ["abc"]
 
@@ -1366,9 +1390,9 @@ def test_a_slow_go2rtc_does_not_hold_up_the_mqtt_thread(app, monkeypatch):
         registered.set()
         return True
 
-    monkeypatch.setattr(go2rtc, "_go2rtc_put_stream", slow_put)
+    monkeypatch.setattr(go2rtc, "put_stream", slow_put)
     started = time.monotonic()
-    discovery._check_auto_discovery("aabbccddeeff")
+    discovery.check_auto_discovery("aabbccddeeff")
     took = time.monotonic() - started
     release.set()
 
@@ -1429,7 +1453,7 @@ def test_a_refused_broker_connection_is_not_reported_as_connected(app, monkeypat
     monkeypatch.setattr(mqtt.Client, "loop_start", lambda self: None)
     subscribed = []
     monkeypatch.setattr(mqtt.Client, "subscribe", lambda self, topic: subscribed.append(topic))
-    monkeypatch.setattr(mqtt_bridge, "_mqtt_connected", False)
+    monkeypatch.setattr(mqtt_bridge.state, "connected", False)
     broker = mqtt_bridge.setup_mqtt()
 
     class Refused:
@@ -1438,11 +1462,15 @@ def test_a_refused_broker_connection_is_not_reported_as_connected(app, monkeypat
     class Accepted:
         is_failure = False
 
-    broker.on_connect(broker, None, None, Refused(), None)
-    assert mqtt_bridge._mqtt_connected is False and subscribed == []
+    assert broker.on_connect is mqtt_bridge._on_connect
+    on_connect = mqtt_bridge._on_connect
+    on_connect(broker, None, None, Refused(), None)
+    assert mqtt_bridge.state.connected is False
+    assert subscribed == []
 
-    broker.on_connect(broker, None, None, Accepted(), None)
-    assert mqtt_bridge._mqtt_connected is True and subscribed == ["ring/#"]
+    on_connect(broker, None, None, Accepted(), None)
+    assert mqtt_bridge.state.connected is True
+    assert subscribed == ["ring/#"]
 
 
 def test_a_broken_ring_config_does_not_leak_mjpeg_slots(app, monkeypatch):
@@ -1462,8 +1490,6 @@ def test_a_broken_ring_config_does_not_leak_mjpeg_slots(app, monkeypatch):
     )
     c = client(app)
     for _ in range(4):
-        try:
+        with contextlib.suppress(RuntimeError):
             c.get("/stream/cam")
-        except RuntimeError:
-            pass
-    assert mjpeg._mjpeg_viewers == {}
+    assert mjpeg.viewers == {}

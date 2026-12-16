@@ -1,14 +1,17 @@
 """Settings and notification snooze."""
 
 import time
-from fastapi import HTTPException
-from pydantic import BaseModel, Field
+from typing import Any
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
-from fastapi import APIRouter
-from openring import alert_rules, settings_store
 
-router = APIRouter()
+from fastapi import HTTPException
+from pydantic import BaseModel, Field
+
+from openring import alert_rules, routing, settings_store
+
+router = routing.router()
+
 
 class SettingsRequest(BaseModel):
     record_motion: bool = True
@@ -26,8 +29,8 @@ class SettingsRequest(BaseModel):
     notify_on_person: bool | None = None
     notify_motion_cooldown: int | None = None
     quiet_hours_enabled: bool | None = None
-    quiet_hours_start: str | None = Field(None, pattern=alert_rules._HHMM.pattern)
-    quiet_hours_end: str | None = Field(None, pattern=alert_rules._HHMM.pattern)
+    quiet_hours_start: str | None = Field(None, pattern=alert_rules.HHMM.pattern)
+    quiet_hours_end: str | None = Field(None, pattern=alert_rules.HHMM.pattern)
     quiet_hours_allow_ding: bool | None = None
     quiet_hours_tz: str | None = Field(None, max_length=64)
     notify_muted_cameras: list[str] | None = None
@@ -40,7 +43,7 @@ class SnoozeRequest(BaseModel):
 
 
 @router.get("/api/settings")
-async def get_settings():
+async def get_settings() -> dict[str, Any]:
     s = settings_store.load_settings()
     return {
         "record_motion": s.get("record_motion", True),
@@ -77,8 +80,8 @@ def _time_zone(value: str) -> str:
     if value:
         try:
             ZoneInfo(value)
-        except Exception:
-            raise HTTPException(422, f"Unknown time zone '{value}'")
+        except alert_rules.ZONE_ERRORS as e:
+            raise HTTPException(422, f"Unknown time zone '{value}'") from e
     return value
 
 
@@ -93,7 +96,7 @@ def _dashboard_url(value: str) -> str:
 
 
 @router.post("/api/settings")
-async def save_settings_route(req: SettingsRequest):
+async def save_settings_route(req: SettingsRequest) -> dict[str, bool]:
     current = settings_store.load_settings()
     updated = {
         **current,
@@ -132,7 +135,7 @@ async def save_settings_route(req: SettingsRequest):
 
 
 @router.post("/api/notify/snooze")
-async def snooze_notifications(req: SnoozeRequest):
+async def snooze_notifications(req: SnoozeRequest) -> dict[str, int]:
     """Silence every alert for a while; 0 minutes ends a snooze."""
     minutes = max(0, min(7 * 24 * 60, req.minutes))
     until = int(time.time()) + minutes * 60 if minutes else 0

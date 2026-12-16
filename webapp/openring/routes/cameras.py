@@ -1,15 +1,17 @@
 """Cameras and their snapshots."""
 
-from openring import talk
+from typing import Any
+
 from fastapi import HTTPException, Request
 from fastapi.responses import Response
-from fastapi import APIRouter
-from openring import event_store, go2rtc, routing, settings_store
 
-router = APIRouter()
+from openring import event_store, go2rtc, routing, settings_store, talk
+
+router = routing.router()
+
 
 @routing.json_route(router, "/api/cameras")
-async def get_cameras():
+async def get_cameras() -> list[dict[str, Any]]:
     # go2rtc.yaml is the source of truth and is always at hand. Waiting on
     # go2rtc's API for the list — as this used to, for up to 5 s, answering
     # "no cameras" if it was slow or down — made the whole dashboard depend
@@ -40,13 +42,13 @@ async def get_cameras():
     ]
 
 
-def _etag_matches(request: Request, etag: str) -> bool:
+def etag_matches(request: Request, etag: str) -> bool:
     candidates = request.headers.get("if-none-match", "")
     return any(c.strip().removeprefix("W/") in (etag, "*") for c in candidates.split(","))
 
 
 @router.get("/api/snapshot/{device_id}")
-async def get_snapshot(device_id: str, request: Request):
+async def get_snapshot(device_id: str, request: Request) -> Response:
     """The latest JPEG. A `?v=` query (the version from the WebSocket
     "snapshot" message) is accepted purely as a cache-buster for <img> tags."""
     data = event_store.snapshots.get(device_id)
@@ -56,6 +58,6 @@ async def get_snapshot(device_id: str, request: Request):
     # instead of the whole JPEG — per camera, per dashboard refresh.
     etag = event_store.snapshot_etag(device_id, data)
     headers = {"ETag": etag, "Cache-Control": "private, no-cache"}
-    if _etag_matches(request, etag):
+    if etag_matches(request, etag):
         return Response(status_code=304, headers=headers)
     return Response(content=data, media_type="image/jpeg", headers=headers)

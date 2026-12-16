@@ -1,14 +1,18 @@
 """Turning events and device changes into notifications."""
 
 import asyncio
+import logging
 import time
 from typing import Any
+
 from openring import alert_rules, event_store, push, settings_store, thumbnails, webhooks
 
-_low_battery_notified: set[str] = set()  # device_ids already alerted for low battery
+log = logging.getLogger(__name__)
+
+low_battery_notified: set[str] = set()  # device_ids already alerted for low battery
 
 
-_device_availability: dict[str, str] = {}  # device_id → "online"/"offline"
+device_availability: dict[str, str] = {}  # device_id → "online"/"offline"
 
 
 def init_notifications() -> None:
@@ -33,29 +37,27 @@ def init_notifications() -> None:
 PUSH_UPDATE_WINDOW = 60
 
 
-async def _push_event(event: dict, thumbnail: "asyncio.Future[bool]") -> None:
+async def _push_event(event: dict[str, Any], thumbnail: "asyncio.Future[bool]") -> None:
     # Speed matters for a ding: the alert goes out now, and the picture
     # follows as an in-place update of the same notification.
     await push.send_push(push.event_payload(event))
-    try:
-        got = await thumbnail
-    except Exception:
-        return
+    # Waited for, not awaited: a failed capture is process_event's to log.
+    await asyncio.wait({thumbnail})
     # Much later, the first alert has been seen (or swiped away); an update
     # would only bring an old event back.
     if (
-        got
+        thumbnails.captured(thumbnail)
         and event.get("thumbnail_url")
-        and time.time() - thumbnails._event_time(event) <= PUSH_UPDATE_WINDOW
+        and time.time() - thumbnails.event_time(event) <= PUSH_UPDATE_WINDOW
     ):
         await push.send_push(push.event_payload(event, image=event["thumbnail_url"], update=True))
 
 
-async def process_event(event: dict) -> None:
+async def process_event(event: dict[str, Any]) -> None:
     """Everything that follows a motion or ding event, on the event loop."""
     alert = alert_rules.should_alert(alert_rules.event_kind(event), event.get("device_id"))
     thumbnail = asyncio.create_task(thumbnails.capture_thumbnail(event))
-    jobs = []
+    jobs: list[asyncio.Task[None]] = []
     if alert:
         jobs = [
             asyncio.create_task(_push_event(event, thumbnail)),
@@ -63,18 +65,20 @@ async def process_event(event: dict) -> None:
         ]
     try:
         await thumbnail
-    except Exception as e:
-        print(f"Thumbnail for event {event.get('id')} failed: {e!r}")
+    except Exception:
+        # Anything the capture did not handle itself; the alerts above still
+        # go out, without the picture.
+        log.exception("Thumbnail for event %s failed", event.get("id"))
     for result in await asyncio.gather(*jobs, return_exceptions=True):
         if isinstance(result, Exception):
-            print(f"Alert for event {event.get('id')} failed: {result!r}")
+            log.warning("Alert for event %s failed: %r", event.get("id"), result)
 
 
 async def send_device_alert(
-    kind: str, device_id: str, device_type: str = "camera", battery: Any = None
+    kind: str, device_id: str, device_type: str = "camera", battery: object = None
 ) -> None:
     """Low battery or connection lost, through every configured channel."""
-    if kind == "battery" and device_id in _low_battery_notified:
+    if kind == "battery" and device_id in low_battery_notified:
         return
     if not alert_rules.should_alert(kind, device_id):
         # Not marked as notified: the battery state is republished
@@ -82,7 +86,7 @@ async def send_device_alert(
         # mute are over.
         return
     if kind == "battery":
-        _low_battery_notified.add(device_id)
+        low_battery_notified.add(device_id)
     title = alert_rules.device_title(device_id, device_type)
     if kind == "battery":
         body = f"Battery at {battery}%"
@@ -112,6 +116,6 @@ async def send_device_alert(
         )
     for result in await asyncio.gather(*jobs, return_exceptions=True):
         if isinstance(result, Exception):
-            print(f"Device alert failed: {result!r}")
+            log.warning("Device alert failed: %r", result)
         elif isinstance(result, tuple) and not result[0]:
-            print(f"Device alert failed: {result[1]}")
+            log.warning("Device alert failed: %s", result[1])

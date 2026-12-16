@@ -1,7 +1,14 @@
 """WebRTC ICE candidates for the browser."""
 
+import contextlib
+import logging
 import socket
+from dataclasses import dataclass
+
 from openring import config
+
+log = logging.getLogger(__name__)
+
 
 def _split_host(host_header: str) -> str:
     """'nas:8080' → 'nas', '[fe80::1]:8080' → 'fe80::1'."""
@@ -16,19 +23,22 @@ def _split_host(host_header: str) -> str:
 # The host the last viewer used, if it could not be turned into a candidate —
 # surfaced by the preflight, because the log line alone left users with a
 # player that quietly never used WebRTC.
-_webrtc_unresolved: str | None = None
+@dataclass
+class _State:
+    unresolved_hosts: str | None = None
+
+
+state = _State()
 
 
 def _candidate_addresses(host: str) -> list[str] | None:
     """Addresses a browser could reach `host` on; None if it means nothing here."""
-    try:
+    with contextlib.suppress(OSError):  # raised for a name rather than an address
         socket.inet_pton(socket.AF_INET6 if ":" in host else socket.AF_INET, host)
         return [host]
-    except OSError:
-        pass
     try:
         infos = socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)
-        return list(dict.fromkeys(i[4][0] for i in infos))
+        return list(dict.fromkeys(str(i[4][0]) for i in infos))
     except OSError:
         # mDNS names do not resolve inside a container, but browsers resolve
         # .local candidates themselves.
@@ -49,13 +59,12 @@ def webrtc_candidates(host_header: str) -> list[str]:
     is often reached under several addresses (LAN, VPN), and a candidate the
     browser cannot reach is simply ignored.
     """
-    global _webrtc_unresolved
     addresses: list[str] = []
     for host in (h.strip() for h in config.WEBRTC_CANDIDATE_HOST.split(",")):
         if host:
             found = _candidate_addresses(host)
             if found is None:
-                print(f"WebRTC: cannot resolve '{host}' from WEBRTC_CANDIDATE_HOST")
+                log.warning("WebRTC: cannot resolve '%s' from WEBRTC_CANDIDATE_HOST", host)
             addresses += found or []
 
     browser_host = _split_host(host_header)
@@ -63,16 +72,19 @@ def webrtc_candidates(host_header: str) -> list[str]:
         found = _candidate_addresses(browser_host)
         addresses += found or []
         if found is None and not addresses:
-            if _webrtc_unresolved != browser_host:  # once, not per viewer
-                print(f"WebRTC: cannot resolve '{browser_host}' — set WEBRTC_CANDIDATE_HOST")
-            _webrtc_unresolved = browser_host
+            if state.unresolved_hosts != browser_host:  # once, not per viewer
+                log.warning("WebRTC: cannot resolve '%s' — set WEBRTC_CANDIDATE_HOST", browser_host)
+            state.unresolved_hosts = browser_host
         else:
-            _webrtc_unresolved = None
+            state.unresolved_hosts = None
 
     candidates = []
     for n, address in enumerate(dict.fromkeys(addresses)):
-        candidates.append(f"candidate:ro{n}u 1 udp 2130706431 {address} {config.WEBRTC_PORT} typ host")
         candidates.append(
-            f"candidate:ro{n}t 1 tcp 1518280447 {address} {config.WEBRTC_PORT} typ host tcptype passive"
+            f"candidate:ro{n}u 1 udp 2130706431 {address} {config.WEBRTC_PORT} typ host"
+        )
+        candidates.append(
+            f"candidate:ro{n}t 1 tcp 1518280447 {address} {config.WEBRTC_PORT} "
+            "typ host tcptype passive"
         )
     return candidates

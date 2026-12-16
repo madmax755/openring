@@ -72,6 +72,14 @@ ignore = [
     "PLC0415",  # imports inside tests that need a patched environment first
     "INP001",   # tests/ is not a package
     "BLE001",
+    # Test doubles: class-level registries of instances, fakes that poll
+    # like the services they imitate, signatures copied from the real API
+    # (http.server's do_POST, httpx's timeout=), and boolean probe flags.
+    "RUF012",
+    "ASYNC109",
+    "ASYNC110",
+    "N815",
+    "FBT003",
 ]
 
 [tool.ruff.lint.isort]
@@ -102,9 +110,19 @@ unused-ignore-comment = "error"
 redundant-cast = "error"
 deprecated = "error"
 
+[[tool.ty.overrides]]
+# Tests hand duck-typed fakes to typed code on purpose; everything else is
+# checked as strictly as the package.
+include = ["tests/**"]
+
+[tool.ty.overrides.rules]
+invalid-argument-type = "ignore"
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q --strict-markers"
+# Diagnostics are logged; caplog sees INFO and up.
+log_level = "INFO"
 filterwarnings = [
     "error::pytest.PytestUnraisableExceptionWarning",
     "ignore::DeprecationWarning",

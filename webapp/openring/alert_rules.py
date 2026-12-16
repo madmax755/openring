@@ -4,18 +4,23 @@ import re
 from datetime import datetime
 from typing import Any
 from urllib.parse import quote
-from zoneinfo import ZoneInfo
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
 from openring import settings_store
 
-_HHMM = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
+HHMM = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
+
+# What ZoneInfo() raises for a name that is no usable zone: unknown names,
+# malformed ones ("../x", "Europe/") and unreadable zone files.
+ZONE_ERRORS = (ZoneInfoNotFoundError, ValueError, OSError)
 
 
-def _minutes_of(hhmm: Any) -> int | None:
-    m = _HHMM.match(str(hhmm or ""))
+def _minutes_of(hhmm: object) -> int | None:
+    m = HHMM.match(str(hhmm or ""))
     return int(m.group(1)) * 60 + int(m.group(2)) if m else None
 
 
-def quiet_hours_zone(settings: dict) -> ZoneInfo | None:
+def quiet_hours_zone(settings: dict[str, Any]) -> ZoneInfo | None:
     """The zone quiet hours are meant in, or None for the server's own.
 
     The container usually runs on UTC (docker-compose defaults TZ to it), so
@@ -27,13 +32,13 @@ def quiet_hours_zone(settings: dict) -> ZoneInfo | None:
         return None
     try:
         return ZoneInfo(name)
-    except Exception:
+    except ZONE_ERRORS:
         return None
 
 
-def in_quiet_hours(settings: dict, now: datetime) -> bool:
+def in_quiet_hours(settings: dict[str, Any], now: datetime) -> bool:
     """True inside the configured quiet period, which may wrap midnight
-    (22:00–07:00). Equal or unparsable times mean no quiet period at all.
+    (22:00 to 07:00). Equal or unparsable times mean no quiet period at all.
     `now` must be timezone-aware; it is read in the quiet-hours zone."""
     if not settings.get("quiet_hours_enabled"):
         return False
@@ -51,17 +56,55 @@ def in_quiet_hours(settings: dict, now: datetime) -> bool:
     return minute >= start or minute < end
 
 
-def _number(value: Any, default: float) -> float:
+def _number(value: object, default: float) -> float:
+    if not isinstance(value, (str, int, float)):
+        return default
     try:
         return float(value)
-    except (TypeError, ValueError):
+    except ValueError:
         return default
+
+
+# kind → the settings that switch its alerts on; any one of them will do, and
+# all of them default to on.
+_KIND_SWITCHES = {
+    "ding": ("notify_on_ding",),
+    "motion": ("notify_on_motion",),
+    # A person is still motion: switching person alerts off must not
+    # silence what motion alerts would have reported anyway.
+    "person": ("notify_on_person", "notify_on_motion"),
+    "battery": ("notify_on_low_battery",),
+    "offline": ("notify_on_connection_lost",),
+}
+
+
+def _kind_enabled(kind: str, settings: dict[str, Any]) -> bool:
+    return any(settings.get(key, True) for key in _KIND_SWITCHES.get(kind, ()))
+
+
+def _silenced(device_id: str | None, settings: dict[str, Any], ts: float) -> bool:
+    """Snoozed, or this camera muted."""
+    # Snooze silences everything, the doorbell included: that is what the
+    # button is for ("I'm in a meeting").
+    if ts < _number(settings.get("notify_snooze_until"), 0):
+        return True
+    return bool(device_id and device_id in (settings.get("notify_muted_cameras") or []))
+
+
+def _cooling_down(
+    kind: str, settings: dict[str, Any], ts: float, last_motion_alert: float | None
+) -> bool:
+    """Whether this camera raised a motion or person alert too recently."""
+    if kind not in ("motion", "person") or last_motion_alert is None:
+        return False
+    cooldown = max(0.0, _number(settings.get("notify_motion_cooldown"), 5)) * 60
+    return bool(cooldown) and 0 <= ts - last_motion_alert < cooldown
 
 
 def alert_allowed(
     kind: str,
     device_id: str | None,
-    settings: dict,
+    settings: dict[str, Any],
     now: datetime,
     last_motion_alert: float | None = None,
 ) -> bool:
@@ -74,40 +117,13 @@ def alert_allowed(
     if kind == "test":
         return True
     ts = now.timestamp()
-    # Snooze silences everything, the doorbell included: that is what the
-    # button is for ("I'm in a meeting").
-    if ts < _number(settings.get("notify_snooze_until"), 0):
+    if _silenced(device_id, settings, ts) or not _kind_enabled(kind, settings):
         return False
-    if device_id and device_id in (settings.get("notify_muted_cameras") or []):
-        return False
-
-    if kind == "ding":
-        enabled = settings.get("notify_on_ding", True)
-    elif kind == "motion":
-        enabled = settings.get("notify_on_motion", True)
-    elif kind == "person":
-        # A person is still motion: switching person alerts off must not
-        # silence what motion alerts would have reported anyway.
-        enabled = settings.get("notify_on_person", True) or settings.get("notify_on_motion", True)
-    elif kind == "battery":
-        enabled = settings.get("notify_on_low_battery", True)
-    elif kind == "offline":
-        enabled = settings.get("notify_on_connection_lost", True)
-    else:
-        return False
-    if not enabled:
-        return False
-
     if in_quiet_hours(settings, now) and not (
         kind == "ding" and settings.get("quiet_hours_allow_ding", True)
     ):
         return False
-
-    if kind in ("motion", "person") and last_motion_alert is not None:
-        cooldown = max(0.0, _number(settings.get("notify_motion_cooldown"), 5)) * 60
-        if cooldown and 0 <= ts - last_motion_alert < cooldown:
-            return False
-    return True
+    return not _cooling_down(kind, settings, ts, last_motion_alert)
 
 
 # device_id → when it last raised a motion/person alert. Bounded by the number
@@ -148,7 +164,7 @@ NTFY_TAGS = {
 }
 
 
-def event_kind(event: dict) -> str:
+def event_kind(event: dict[str, Any]) -> str:
     if event.get("kind") == "ding":
         return "ding"
     return "person" if event.get("person_detected") else "motion"
@@ -169,7 +185,7 @@ def event_link(event_id: str) -> str:
     return f"/#/event/{quote(event_id, safe='')}"
 
 
-def absolute_url(path: str, settings: dict | None = None) -> str | None:
+def absolute_url(path: str, settings: dict[str, Any] | None = None) -> str | None:
     """`path` on the dashboard's public address, for links followed outside
     the app (ntfy, Gotify). None when no dashboard_url is configured."""
     base = str((settings or settings_store.load_settings()).get("dashboard_url") or "").rstrip("/")

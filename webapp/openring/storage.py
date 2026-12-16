@@ -1,11 +1,15 @@
 """Atomic file writes and the deferred writer for events and snapshots."""
 
+import logging
 import os
 import threading
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any
 
-def _atomic_write(path: Path, text: str | bytes, mode: int | None = None) -> None:
+log = logging.getLogger(__name__)
+
+
+def atomic_write(path: Path, text: str | bytes, mode: int | None = None) -> None:
     """Write via a temp file and rename, so readers never see a partial file.
 
     The recorder reads settings.json from another container on every event; a
@@ -23,8 +27,8 @@ def _atomic_write(path: Path, text: str | bytes, mode: int | None = None) -> Non
         fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode)
         with os.fdopen(fd, "wb" if binary else "w") as f:
             f.write(text)
-        os.chmod(tmp, mode)  # O_CREAT's mode is filtered by the umask
-    os.replace(tmp, path)
+        tmp.chmod(mode)  # O_CREAT's mode is filtered by the umask
+    tmp.replace(path)
 
 
 class DeferredWriter:
@@ -41,15 +45,15 @@ class DeferredWriter:
     is killed outright; a normal shutdown calls flush().
     """
 
-    def __init__(self, delay: float = 1.0):
+    def __init__(self, delay: float = 1.0) -> None:
         self.delay = delay
-        self._pending: dict[str, Any] = {}
+        self._pending: dict[str, Callable[[], object]] = {}
         self._lock = threading.Lock()  # guards _pending and _worker
         self._io_lock = threading.Lock()  # one batch of writes at a time
         self._worker: threading.Thread | None = None
         self._cancel = threading.Event()  # ends the current worker's wait
 
-    def submit(self, key: str, job) -> None:
+    def submit(self, key: str, job: Callable[[], object]) -> None:
         with self._lock:
             self._pending[key] = job
             if self._worker is None:
@@ -78,8 +82,10 @@ class DeferredWriter:
             for key, job in jobs.items():
                 try:
                     job()
-                except Exception as e:
-                    print(f"Deferred write '{key}' failed: {e}")
+                # Whatever one job raises must neither cost the jobs after it
+                # nor end the writer thread.
+                except Exception:
+                    log.exception("Deferred write '%s' failed", key)
 
     def discard(self) -> None:
         """Forget what is queued and retire the worker waiting to write it."""
@@ -90,8 +96,8 @@ class DeferredWriter:
             self._worker = None
 
 
-_writer = DeferredWriter()
+writer = DeferredWriter()
 
 
 def flush_pending_writes() -> None:
-    _writer.flush()
+    writer.flush()

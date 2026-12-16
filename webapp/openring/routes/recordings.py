@@ -2,36 +2,40 @@
 
 import asyncio
 import re
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
+
 from fastapi import Request
 from fastapi.responses import Response, StreamingResponse
-from pathlib import Path
-from fastapi import APIRouter
+
 from openring import recordings, routing
 
-router = APIRouter()
+router = routing.router()
+
 
 @routing.json_route(router, "/api/recordings")
-async def get_recordings():
+async def get_recordings() -> list[dict[str, Any]]:
     # A directory walk with a stat per clip, possibly on a NAS mount: on a
     # worker thread, or every viewer and WebSocket waits for the disk.
     return await asyncio.to_thread(recordings.list_recordings)
 
 
 @router.get("/recordings/files/{device_id}/{filename}")
-async def serve_recording(device_id: str, filename: str, request: Request):
+async def serve_recording(device_id: str, filename: str, request: Request) -> Response:
     def locate() -> tuple[Path, int]:
-        path = recordings._clip_path(device_id, filename)
+        path = recordings.safe_clip_path(device_id, filename)
         return path, path.stat().st_size
 
     clip_path, file_size = await asyncio.to_thread(locate)
     range_header = request.headers.get("range")
 
-    def make_iter(start: int = 0, end: int | None = None):
+    def make_iter(start: int = 0, end: int | None = None) -> Iterator[bytes]:
         # Each chunk is a round trip to a worker thread and back. At 64 KB a
         # 20 MB clip took over 300 of them; browsers ask for ranges anyway, so
         # the larger buffer is rarely held for long.
         chunk_size = recordings.CLIP_CHUNK_SIZE
-        with open(clip_path, "rb") as f:
+        with clip_path.open("rb") as f:
             f.seek(start)
             remaining = (end - start + 1) if end is not None else None
             while True:
@@ -78,11 +82,11 @@ async def serve_recording(device_id: str, filename: str, request: Request):
 
 
 @router.delete("/api/recordings/{device_id}/{filename}")
-async def delete_recording(device_id: str, filename: str):
+async def delete_recording(device_id: str, filename: str) -> dict[str, bool]:
     # Same rules as serving: this used to delete any file in a camera folder.
     def remove() -> None:
         # missing_ok: the retention sweep may get there first.
-        recordings._clip_path(device_id, filename).unlink(missing_ok=True)
+        recordings.safe_clip_path(device_id, filename).unlink(missing_ok=True)
 
     await asyncio.to_thread(remove)
     return {"success": True}

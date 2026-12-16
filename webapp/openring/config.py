@@ -1,8 +1,11 @@
 """Settings read from the environment once, at start-up."""
 
 import json
+import logging
 import os
 from pathlib import Path
+
+log = logging.getLogger(__name__)
 
 RING_MQTT_CONFIG = Path(os.getenv("RING_MQTT_CONFIG", "/ring-mqtt-data/config.json"))
 
@@ -79,7 +82,7 @@ def _env_int(name: str, default: int, low: int, high: int) -> int:
     try:
         return max(low, min(high, int(os.getenv(name, "") or default)))
     except ValueError:
-        print(f"Ignoring {name}: not a number")
+        log.warning("Ignoring %s: not a number", name)
         return default
 
 
@@ -119,7 +122,7 @@ def _app_version(base: Path = WEBAPP_DIR) -> str:
         pass
     try:  # running from a checkout
         return json.loads((base / "frontend" / "package.json").read_text())["version"]
-    except Exception:
+    except (OSError, ValueError, KeyError, TypeError):  # missing, not JSON, or no version
         return "dev"
 
 
@@ -162,7 +165,7 @@ STREAM_WAKE_TIMEOUT = float(os.getenv("STREAM_WAKE_TIMEOUT", "60"))
 try:
     STREAM_LINGER_SECONDS = max(0.0, float(os.getenv("STREAM_LINGER_SECONDS", "") or 20))
 except ValueError:
-    print("Ignoring STREAM_LINGER_SECONDS: not a number")
+    log.warning("Ignoring STREAM_LINGER_SECONDS: not a number")
     STREAM_LINGER_SECONDS = 20.0
 
 

@@ -2,10 +2,23 @@
 
 import asyncio
 import base64
+import contextlib
+import logging
+from typing import Any
+
+import httpx
+
 from openring import alert_rules, httpclient, settings_store, thumbnails
+
+log = logging.getLogger(__name__)
 
 # How long a motion alert to ntfy/Gotify may wait for its picture.
 NOTIFY_THUMB_WAIT = 20
+
+
+# What a send to a user-entered address can fail with: network and HTTP
+# trouble, a malformed URL, or text that cannot go into a header.
+_SEND_ERRORS = (httpx.HTTPError, httpx.InvalidURL, ValueError, OSError)
 
 
 def _header_text(text: str) -> str:
@@ -18,7 +31,77 @@ def _header_text(text: str) -> str:
     return f"=?UTF-8?B?{base64.b64encode(text.encode()).decode()}?="
 
 
-async def post_notification(
+def _gotify_message(
+    title: str, body: str, priority: int | None, click: str | None, image_url: str | None
+) -> dict[str, Any]:
+    message: dict[str, Any] = {"title": title, "message": body, "priority": priority or 5}
+    extras: dict[str, Any] = {}
+    if click:
+        extras["click"] = {"url": click}
+    if image_url:
+        extras["bigImageUrl"] = image_url
+    if extras:
+        message["extras"] = {"client::notification": extras}
+    return message
+
+
+def _ntfy_headers(
+    title: str,
+    tags: list[str] | None,
+    priority: int | None,
+    click: str | None,
+    actions: list[tuple[str, str]] | None,
+) -> dict[str, str]:
+    headers = {"Title": _header_text(title)}
+    if tags:
+        headers["Tags"] = ",".join(tags)
+    if priority:
+        headers["Priority"] = str(priority)
+    if click:
+        headers["Click"] = click
+    if actions:
+        headers["Actions"] = "; ".join(f"view, {label}, {link}" for label, link in actions)
+    return headers
+
+
+async def _post_ntfy(
+    client: httpx.AsyncClient,
+    url: str,
+    body: str,
+    headers: dict[str, str],
+    attachment: bytes | None,
+    filename: str,
+    attach_url: str | None,
+) -> httpx.Response:
+    if attach_url:
+        # A link the ntfy app fetches itself. Works on any ntfy
+        # server, including self-hosted ones that do not accept
+        # uploads.
+        resp = await client.post(
+            url,
+            content=body.encode(),
+            headers={**headers, "Attach": attach_url, "Filename": filename},
+        )
+    elif attachment is not None:
+        # The picture is the body; the text moves to a header.
+        resp = await client.put(
+            url,
+            content=attachment,
+            headers={**headers, "Filename": filename, "Message": _header_text(body)},
+        )
+    else:
+        return await client.post(url, headers=headers, content=body.encode())
+    if 400 <= resp.status_code < 500:
+        # Self-hosted ntfy refuses attachments (400 "attachments not
+        # allowed") unless attachment-cache-dir and base-url are set,
+        # which is not the default. The alert matters more than its
+        # picture: send it again as text.
+        log.warning("ntfy refused the picture (HTTP %s) — sending text only", resp.status_code)
+        resp = await client.post(url, headers=headers, content=body.encode())
+    return resp
+
+
+async def post_notification(  # noqa: PLR0913  keyword-only options, one per ntfy/Gotify feature
     url: str,
     title: str,
     body: str,
@@ -41,51 +124,12 @@ async def post_notification(
     try:
         client = httpclient.http_client()
         if "/message" in url:
-            message: dict = {"title": title, "message": body, "priority": priority or 5}
-            extras: dict = {}
-            if click:
-                extras["click"] = {"url": click}
-            if image_url:
-                extras["bigImageUrl"] = image_url
-            if extras:
-                message["extras"] = {"client::notification": extras}
+            message = _gotify_message(title, body, priority, click, image_url)
             resp = await client.post(url, json=message)
         else:
-            headers = {"Title": _header_text(title)}
-            if tags:
-                headers["Tags"] = ",".join(tags)
-            if priority:
-                headers["Priority"] = str(priority)
-            if click:
-                headers["Click"] = click
-            if actions:
-                headers["Actions"] = "; ".join(f"view, {label}, {link}" for label, link in actions)
-            if attach_url:
-                # A link the ntfy app fetches itself. Works on any ntfy
-                # server, including self-hosted ones that do not accept
-                # uploads.
-                resp = await client.post(
-                    url,
-                    content=body.encode(),
-                    headers={**headers, "Attach": attach_url, "Filename": filename},
-                )
-            elif attachment is not None:
-                # The picture is the body; the text moves to a header.
-                resp = await client.put(
-                    url,
-                    content=attachment,
-                    headers={**headers, "Filename": filename, "Message": _header_text(body)},
-                )
-            else:
-                resp = await client.post(url, headers=headers, content=body.encode())
-            if (attach_url or attachment is not None) and 400 <= resp.status_code < 500:
-                # Self-hosted ntfy refuses attachments (400 "attachments not
-                # allowed") unless attachment-cache-dir and base-url are set,
-                # which is not the default. The alert matters more than its
-                # picture: send it again as text.
-                print(f"ntfy refused the picture (HTTP {resp.status_code}) — sending text only")
-                resp = await client.post(url, headers=headers, content=body.encode())
-    except Exception as e:
+            headers = _ntfy_headers(title, tags, priority, click, actions)
+            resp = await _post_ntfy(client, url, body, headers, attachment, filename, attach_url)
+    except _SEND_ERRORS as e:
         return False, f"Could not reach {url.split('/')[2] if '//' in url else url}: {e}"
 
     if resp.status_code < 300:
@@ -93,7 +137,9 @@ async def post_notification(
     return False, f"HTTP {resp.status_code} — {resp.text[:200]}"
 
 
-async def notify_url_event(event: dict, thumbnail: "asyncio.Future[bool] | None" = None) -> None:
+async def notify_url_event(
+    event: dict[str, Any], thumbnail: "asyncio.Future[bool] | None" = None
+) -> None:
     """An event to ntfy/Gotify. Dings go out at once; motion waits briefly
     for its picture, which says far more than "Motion detected"."""
     settings = settings_store.load_settings()
@@ -106,18 +152,23 @@ async def notify_url_event(event: dict, thumbnail: "asyncio.Future[bool] | None"
 
     image = None
     if kind != "ding" and thumbnail is not None:
-        try:
-            if await asyncio.wait_for(asyncio.shield(thumbnail), NOTIFY_THUMB_WAIT):
+        # Waited for, not awaited: the capture carries on past the wait, and
+        # a failed one is alerts.process_event's to log.
+        await asyncio.wait({thumbnail}, timeout=NOTIFY_THUMB_WAIT)
+        if thumbnails.captured(thumbnail):
+            with contextlib.suppress(OSError):
                 image = await asyncio.to_thread(thumbnails.thumb_path(event_id).read_bytes)
-        except Exception:
-            image = None
 
     # Same as Web Push: tapping opens the camera live, the event is a button.
     click = alert_rules.absolute_url(alert_rules.live_link(device_id), settings)
-    actions = None
-    if click:
-        actions = [("See event", alert_rules.absolute_url(alert_rules.event_link(event_id), settings))]
-    image_url = alert_rules.absolute_url(thumbnails.thumbnail_url(event_id), settings) if image is not None else None
+    # Both are None or neither: they hang off the same dashboard_url.
+    event_url = alert_rules.absolute_url(alert_rules.event_link(event_id), settings)
+    actions = [("See event", event_url)] if click and event_url else None
+    image_url = (
+        alert_rules.absolute_url(thumbnails.thumbnail_url(event_id), settings)
+        if image is not None
+        else None
+    )
     # Prefer a link ntfy's app can fetch; it needs an address reachable from
     # outside the home network, i.e. the https dashboard URL. Only without
     # one is the picture uploaded.
@@ -136,4 +187,4 @@ async def notify_url_event(event: dict, thumbnail: "asyncio.Future[bool] | None"
         image_url=image_url,
     )
     if not ok:
-        print(f"Notification failed: {detail}")
+        log.warning("Notification failed: %s", detail)

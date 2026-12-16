@@ -4,11 +4,10 @@ import asyncio
 import json
 
 import pytest
-from starlette.websockets import WebSocketDisconnect
 import websockets as ws_lib
-from openring import config
-from openring import settings_store
-from openring import wizard
+from starlette.websockets import WebSocketDisconnect
+
+from openring import config, settings_store, wizard
 from openring.routes import auth as auth_routes
 
 
@@ -28,9 +27,8 @@ def lock(app):
 @pytest.mark.parametrize("path", ["/ws/events", "/ws/video?src=front"])
 def test_websockets_are_refused_without_a_session(app, path):
     lock(app)
-    with pytest.raises(WebSocketDisconnect) as exc:
-        with client(app).websocket_connect(path) as ws:
-            ws.receive_json()
+    with pytest.raises(WebSocketDisconnect) as exc, client(app).websocket_connect(path) as ws:
+        ws.receive_json()
     assert exc.value.code == 1008
 
 
@@ -61,9 +59,11 @@ def test_video_proxy_encodes_the_source(app, monkeypatch):
             return False
 
     monkeypatch.setattr(ws_lib, "connect", Refuse)
-    with client(app).websocket_connect("/ws/video?src=a%26b%3Dc") as ws:
-        with pytest.raises(WebSocketDisconnect):
-            ws.receive_text()
+    with (
+        client(app).websocket_connect("/ws/video?src=a%26b%3Dc") as ws,
+        pytest.raises(WebSocketDisconnect),
+    ):
+        ws.receive_text()
     assert seen == [f"{config.GO2RTC_WS}/api/ws?src=a%26b%3Dc"]
 
 

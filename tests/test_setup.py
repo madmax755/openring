@@ -3,14 +3,11 @@
 import asyncio
 import json
 from pathlib import Path
+
 import httpx
-from openring import config
+
+from openring import config, mqtt_bridge, ring_mqtt, settings_store, webhooks, wizard
 from openring import go2rtc as go2rtc_mod
-from openring import mqtt_bridge
-from openring import ring_mqtt
-from openring import settings_store
-from openring import webhooks
-from openring import wizard
 from openring.routes import setup as setup_routes
 
 
@@ -72,7 +69,7 @@ def test_adoption_never_undoes_a_reset(app):
 
 
 def test_preflight_reports_every_service(app, monkeypatch):
-    monkeypatch.setattr(wizard, "_tcp_open", lambda host, port, timeout=2.0: True)
+    monkeypatch.setattr(wizard, "tcp_open", lambda host, port, timeout=2.0: True)
     result = get(setup_routes.setup_preflight())
     assert {c["key"] for c in result["checks"]} == {
         "mqtt",
@@ -85,7 +82,7 @@ def test_preflight_reports_every_service(app, monkeypatch):
 
 
 def test_failing_checks_carry_a_hint(app, monkeypatch):
-    monkeypatch.setattr(wizard, "_tcp_open", lambda host, port, timeout=2.0: False)
+    monkeypatch.setattr(wizard, "tcp_open", lambda host, port, timeout=2.0: False)
     result = get(setup_routes.setup_preflight())
     for check in result["checks"]:
         if not check["ok"]:
@@ -93,8 +90,8 @@ def test_failing_checks_carry_a_hint(app, monkeypatch):
 
 
 def test_a_missing_broker_blocks_setup(app, monkeypatch):
-    monkeypatch.setattr(wizard, "_tcp_open", lambda host, port, timeout=2.0: False)
-    monkeypatch.setattr(mqtt_bridge, "_mqtt_connected", False)
+    monkeypatch.setattr(wizard, "tcp_open", lambda host, port, timeout=2.0: False)
+    monkeypatch.setattr(mqtt_bridge.state, "connected", False)
     result = get(setup_routes.setup_preflight())
     assert result["ok"] is False
     assert next(c for c in result["checks"] if c["key"] == "mqtt")["ok"] is False
@@ -102,7 +99,7 @@ def test_a_missing_broker_blocks_setup(app, monkeypatch):
 
 def test_go2rtc_being_down_does_not_block_setup(app, monkeypatch):
     """Everything except live video still works without go2rtc."""
-    monkeypatch.setattr(wizard, "_tcp_open", lambda host, port, timeout=2.0: True)
+    monkeypatch.setattr(wizard, "tcp_open", lambda host, port, timeout=2.0: True)
     result = get(setup_routes.setup_preflight())
 
     go2rtc = next(c for c in result["checks"] if c["key"] == "go2rtc")
@@ -112,14 +109,14 @@ def test_go2rtc_being_down_does_not_block_setup(app, monkeypatch):
 
 
 def test_write_checks_use_the_real_filesystem(app, monkeypatch):
-    monkeypatch.setattr(wizard, "_tcp_open", lambda host, port, timeout=2.0: True)
+    monkeypatch.setattr(wizard, "tcp_open", lambda host, port, timeout=2.0: True)
     result = get(setup_routes.setup_preflight())
     assert next(c for c in result["checks"] if c["key"] == "config")["ok"] is True
     assert next(c for c in result["checks"] if c["key"] == "videos")["ok"] is True
 
 
 def test_unwritable_paths_are_reported(app, monkeypatch):
-    monkeypatch.setattr(wizard, "_tcp_open", lambda host, port, timeout=2.0: True)
+    monkeypatch.setattr(wizard, "tcp_open", lambda host, port, timeout=2.0: True)
     monkeypatch.setattr(config, "GO2RTC_CONFIG", Path("/proc/nope/go2rtc.yaml"))
     result = get(setup_routes.setup_preflight())
     assert next(c for c in result["checks"] if c["key"] == "config")["ok"] is False
@@ -131,7 +128,8 @@ def test_unwritable_paths_are_reported(app, monkeypatch):
 
 def test_discovery_is_empty_before_anything_arrives(app):
     found = get(setup_routes.setup_discovered())
-    assert found["cameras"] == [] and found["chimes"] == []
+    assert found["cameras"] == []
+    assert found["chimes"] == []
 
 
 def test_discovered_devices_are_split_by_type(app, mqtt_handler):
@@ -218,7 +216,9 @@ def test_a_successful_test_reports_ok(app, monkeypatch):
 
     monkeypatch.setattr(webhooks, "post_notification", fake)
     result = get(
-        setup_routes.setup_test_notification(setup_routes.TestNotificationRequest(notify_url="https://ntfy.sh/topic"))
+        setup_routes.setup_test_notification(
+            setup_routes.TestNotificationRequest(notify_url="https://ntfy.sh/topic")
+        )
     )
     assert result == {"ok": True, "detail": "HTTP 200"}
 
@@ -231,7 +231,9 @@ def test_a_failing_test_surfaces_the_reason(app, monkeypatch):
 
     monkeypatch.setattr(webhooks, "post_notification", fake)
     result = get(
-        setup_routes.setup_test_notification(setup_routes.TestNotificationRequest(notify_url="https://ntfy.sh/nope"))
+        setup_routes.setup_test_notification(
+            setup_routes.TestNotificationRequest(notify_url="https://ntfy.sh/nope")
+        )
     )
     assert result["ok"] is False
     assert "404" in result["detail"]
@@ -294,7 +296,8 @@ def test_an_unreachable_host_is_reported_not_raised(app, monkeypatch):
 
     monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: Client())
     ok, detail = get(webhooks.post_notification("https://ntfy.example/topic", "T", "B"))
-    assert ok is False and "name resolution failed" in detail
+    assert ok is False
+    assert "name resolution failed" in detail
 
 
 def test_setting_a_password_would_lock_setup_completion(app):
@@ -314,9 +317,9 @@ def test_setting_a_password_would_lock_setup_completion(app):
 
 def test_ring_mqtt_without_a_token_does_not_block_setup(app, monkeypatch):
     """Before sign-in ring-mqtt serves only its web UI; RTSP comes up afterwards."""
-    monkeypatch.setattr(mqtt_bridge, "_mqtt_connected", True)
+    monkeypatch.setattr(mqtt_bridge.state, "connected", True)
     monkeypatch.setattr(
-        wizard, "_tcp_open", lambda host, port, timeout=2.0: str(port) == config.RING_MQTT_UI_PORT
+        wizard, "tcp_open", lambda host, port, timeout=2.0: str(port) == config.RING_MQTT_UI_PORT
     )
     result = get(setup_routes.setup_preflight())
     assert next(c for c in result["checks"] if c["key"] == "ring_mqtt")["ok"] is True

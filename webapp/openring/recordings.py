@@ -2,10 +2,13 @@
 
 import os
 import re
-from datetime import datetime, timezone
-from fastapi import HTTPException
+from datetime import UTC, datetime
 from pathlib import Path
+
+from fastapi import HTTPException
+
 from openring import config
+
 
 def list_recordings() -> list[dict]:
     clips = []
@@ -33,7 +36,7 @@ def list_recordings() -> list[dict]:
                     "filename": clip.name,
                     "path": f"{device_dir.name}/{clip.name}",
                     "size": stat.st_size,
-                    "created": datetime.fromtimestamp(stat.st_mtime, tz=timezone.utc).isoformat(),
+                    "created": datetime.fromtimestamp(stat.st_mtime, tz=UTC).isoformat(),
                     "started": clip_started(clip.name),
                     "kind": "ding" if "_ding" in clip.name[:-4] else "motion",
                 }
@@ -61,7 +64,7 @@ def clip_started(filename: str) -> str | None:
         return None
 
 
-def _clip_path(device_id: str, filename: str) -> Path:
+def safe_clip_path(device_id: str, filename: str) -> Path:
     """Resolve a clip inside VIDEO_PATH, or raise. Only .mp4 files qualify."""
     for part in (device_id, filename):
         if (

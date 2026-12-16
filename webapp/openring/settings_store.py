@@ -2,9 +2,12 @@
 
 import json
 import threading
+from dataclasses import dataclass
+from typing import Any
+
 from openring import config, storage
 
-SETTINGS_DEFAULTS: dict = {
+SETTINGS_DEFAULTS: dict[str, Any] = {
     "record_motion": True,
     "record_ding": True,
     "record_duration": 60,
@@ -32,10 +35,15 @@ SETTINGS_DEFAULTS: dict = {
 }
 
 
-_settings_cache: dict | None = None
+@dataclass
+class _Cache:
+    """settings.json as last read or written, and the mtime it had then."""
+
+    settings: dict[str, Any] | None = None
+    mtime: float | None = None
 
 
-_settings_mtime: float | None = None
+_cache = _Cache()
 
 
 _settings_lock = threading.Lock()
@@ -46,7 +54,7 @@ _settings_lock = threading.Lock()
 OBSOLETE_SETTINGS = ("ha_url", "ha_token", "ha_entity_filter")
 
 
-def load_settings() -> dict:
+def load_settings() -> dict[str, Any]:
     """Settings, cached until the file changes on disk.
 
     This is read on every HTTP request by the auth middleware and on every MQTT
@@ -54,32 +62,31 @@ def load_settings() -> dict:
     MJPEG frame request. The mtime check keeps an external edit of settings.json
     working.
     """
-    global _settings_cache, _settings_mtime
     try:
         mtime = config.SETTINGS_FILE.stat().st_mtime
     except OSError:
         return dict(SETTINGS_DEFAULTS)
 
     with _settings_lock:
-        if _settings_cache is None or mtime != _settings_mtime:
+        cached = _cache.settings
+        if cached is None or mtime != _cache.mtime:
             try:
                 stored = json.loads(config.SETTINGS_FILE.read_text())
-            except Exception:
+            except (OSError, ValueError):  # gone since the stat, or not JSON
                 return dict(SETTINGS_DEFAULTS)
             for key in OBSOLETE_SETTINGS:
                 stored.pop(key, None)
-            _settings_cache = {**SETTINGS_DEFAULTS, **stored}
-            _settings_mtime = mtime
+            cached = {**SETTINGS_DEFAULTS, **stored}
+            _cache.settings, _cache.mtime = cached, mtime
         # Copy: callers mutate what they get back before saving it again.
-        return dict(_settings_cache)
+        return dict(cached)
 
 
-def save_settings(data: dict) -> None:
-    global _settings_cache, _settings_mtime
-    storage._atomic_write(config.SETTINGS_FILE, json.dumps(data, indent=2))
+def save_settings(data: dict[str, Any]) -> None:
+    storage.atomic_write(config.SETTINGS_FILE, json.dumps(data, indent=2))
     with _settings_lock:
-        _settings_cache = dict(data)
+        _cache.settings = dict(data)
         try:
-            _settings_mtime = config.SETTINGS_FILE.stat().st_mtime
+            _cache.mtime = config.SETTINGS_FILE.stat().st_mtime
         except OSError:
-            _settings_mtime = None
+            _cache.mtime = None

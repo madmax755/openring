@@ -1,22 +1,29 @@
 """Dashboard password, sessions, login throttling and the auth middleware."""
 
 import asyncio
-import bcrypt
 import hashlib
 import json
+import logging
 import threading
 import time
+from collections.abc import Mapping
+
+import bcrypt
 from fastapi import Request
 from fastapi.responses import JSONResponse
 from starlette.requests import HTTPConnection
+from starlette.types import ASGIApp, Receive, Scope, Send
+
 from openring import config, settings_store, storage
+
+log = logging.getLogger(__name__)
 
 # sha256(session token) → expiry (unix seconds). Keyed by the hash so the same
 # dict can be written to disk and restored without ever storing a usable token.
 app_sessions: dict[str, float] = {}
 
 
-_login_attempts: dict[str, list[float]] = {}  # client ip → recent failure times
+login_attempts: dict[str, list[float]] = {}  # client ip → recent failure times
 
 
 _UNPROTECTED_PATHS = {"/api/app/status", "/api/app/login", "/api/status", "/api/setup/state"}
@@ -30,7 +37,7 @@ _PROTECTED_PREFIXES = ("/api/", "/ws/", "/stream/", "/recordings/", "/proxy/")
 _PUBLIC_PREFIXES = ("/public/",)
 
 
-def request_is_authorized(cookies) -> bool:
+def request_is_authorized(cookies: Mapping[str, str]) -> bool:
     """Shared by the HTTP middleware and the WebSocket endpoints.
 
     The middleware only handles `http` scopes, so the WebSocket routes check
@@ -51,10 +58,10 @@ class AuthMiddleware:
     Pi, and it hides client disconnects from streaming responses.
     """
 
-    def __init__(self, app):
+    def __init__(self, app: ASGIApp) -> None:
         self.app = app
 
-    async def __call__(self, scope, receive, send):
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] == "http":
             # Routing matches with root_path removed; so must this check, or a
             # --root-path deployment would expose /<root>/api/... unauthenticated.
@@ -90,11 +97,11 @@ LOGIN_WINDOW = 300  # seconds a failed attempt is remembered
 LOGIN_MAX_TRIES = 10  # failures per window before locking out
 
 
-def _session_key(token: str) -> str:
+def session_key(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
 
-def _prune_sessions() -> None:
+def prune_sessions() -> None:
     now = time.time()
     for key, expiry in list(app_sessions.items()):
         if expiry <= now:
@@ -106,7 +113,7 @@ def session_is_valid(token: str) -> bool:
         return False
     # Looks at this one session only. Sweeping the whole table here meant a
     # full copy of it for every HTTP request; login does the sweeping.
-    key = _session_key(token)
+    key = session_key(token)
     expiry = app_sessions.get(key)
     if expiry is None:
         return False
@@ -122,14 +129,14 @@ def load_sessions() -> None:
     a cookie by anyone who can read the data directory or a backup of it."""
     try:
         stored = json.loads(config.SESSIONS_FILE.read_text())
-    except Exception:
+    except (OSError, ValueError):  # none yet, or not JSON
         return
     if not isinstance(stored, dict) or not isinstance(stored.get("sessions"), dict):
         return
     # Resetting the password by editing settings.json and restarting used to
     # sign everyone out, since sessions lived only in memory. Keep that true.
     if stored.get("password") != _password_fingerprint():
-        print("App password changed since the last run — sessions discarded")
+        log.info("App password changed since the last run — sessions discarded")
         return
     now = time.time()
     app_sessions.clear()
@@ -141,7 +148,7 @@ def load_sessions() -> None:
         }
     )
     if app_sessions:
-        print(f"Restored {len(app_sessions)} sessions")
+        log.info("Restored %s sessions", len(app_sessions))
 
 
 _sessions_save_lock = threading.Lock()
@@ -157,7 +164,7 @@ def save_sessions() -> None:
     # an older snapshot could be renamed into place last and drop a session.
     with _sessions_save_lock:
         try:
-            storage._atomic_write(
+            storage.atomic_write(
                 config.SESSIONS_FILE,
                 json.dumps(
                     {
@@ -167,39 +174,39 @@ def save_sessions() -> None:
                 ),
                 mode=0o600,
             )
-        except Exception as e:
-            print(f"Could not persist sessions: {e}")
+        except OSError as e:
+            log.warning("Could not persist sessions: %s", e)
 
 
-def _login_blocked(client: str) -> bool:
+def login_blocked(client: str) -> bool:
     """True once a client has burned through its failures for this window."""
     now = time.time()
-    recent = [t for t in _login_attempts.get(client, []) if now - t < LOGIN_WINDOW]
+    recent = [t for t in login_attempts.get(client, []) if now - t < LOGIN_WINDOW]
     if recent:
-        _login_attempts[client] = recent
+        login_attempts[client] = recent
     else:
-        _login_attempts.pop(client, None)
+        login_attempts.pop(client, None)
     return len(recent) >= LOGIN_MAX_TRIES
 
 
-def _record_login_failure(client: str) -> None:
+def record_login_failure(client: str) -> None:
     now = time.time()
     # Entries were only ever dropped when the same address tried again, so
     # every address that failed once stayed in memory for good.
-    for other, times in list(_login_attempts.items()):
+    for other, times in list(login_attempts.items()):
         if not times or now - times[-1] >= LOGIN_WINDOW:
-            del _login_attempts[other]
-    _login_attempts.setdefault(client, []).append(now)
+            del login_attempts[other]
+    login_attempts.setdefault(client, []).append(now)
 
 
 # One hash at a time. bcrypt is deliberately slow — around a second on a Pi
 # Zero — so it runs on a worker thread; without the lock a burst of parallel
 # guesses would occupy every core and all pass the lockout check before the
 # first failure was recorded.
-_password_lock = asyncio.Lock()
+password_lock = asyncio.Lock()
 
 
-def _password_matches(password: str, password_hash: str) -> bool:
+def password_matches(password: str, password_hash: str) -> bool:
     try:
         return bcrypt.checkpw(password.encode(), password_hash.encode())
     except ValueError:
@@ -207,7 +214,7 @@ def _password_matches(password: str, password_hash: str) -> bool:
         return False
 
 
-def _request_is_https(request: Request) -> bool:
+def request_is_https(request: Request) -> bool:
     """Whether the browser reached us over HTTPS, directly or through a proxy.
 
     Uvicorn only trusts X-Forwarded-Proto from 127.0.0.1, and a reverse proxy is

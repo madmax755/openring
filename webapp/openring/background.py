@@ -1,24 +1,32 @@
 """Scheduling coroutines on the main event loop from other threads."""
 
 import asyncio
+import concurrent.futures
+import logging
+from collections.abc import Coroutine
+from typing import Any
 
-_loop: asyncio.AbstractEventLoop | None = None
+log = logging.getLogger(__name__)
+
+loop: asyncio.AbstractEventLoop | None = None
 
 
-def _log_task_error(future) -> None:
+def _log_task_error(future: concurrent.futures.Future[object]) -> None:
     try:
         future.result()
-    except Exception as e:
-        print(f"Background task failed: {e!r}")
+    # Re-raises whatever the coroutine raised, which can be anything; this is
+    # the only place it is ever seen.
+    except Exception:
+        log.exception("Background task failed")
 
 
-def schedule(coro) -> None:
+def schedule(coro: Coroutine[Any, Any, object]) -> None:
     """Run a coroutine on the main event loop from the MQTT thread.
 
     Failures are logged instead of vanishing into an unawaited future — an
     exception in here used to silently disable live event delivery entirely.
     """
-    if _loop is None:
+    if loop is None:
         coro.close()
         return
-    asyncio.run_coroutine_threadsafe(coro, _loop).add_done_callback(_log_task_error)
+    asyncio.run_coroutine_threadsafe(coro, loop).add_done_callback(_log_task_error)

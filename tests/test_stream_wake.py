@@ -11,8 +11,8 @@ import time
 
 import pytest
 import websockets as ws_lib
-from openring import config
-from openring import stream_holds
+
+from openring import config, stream_holds
 
 
 class FakeRingMqtt:
@@ -21,6 +21,9 @@ class FakeRingMqtt:
     `status` may be a list, answered one per DESCRIBE with the last repeating;
     "close" hangs up without answering.
     """
+
+    server: asyncio.Server
+    port: int
 
     def __init__(self, delay=0.0, status="200 OK"):
         self.delay = delay
@@ -58,8 +61,8 @@ class FakeRingMqtt:
                             status = "200 OK"
                         writer.write(f"RTSP/1.0 {status}\r\nCSeq: 1\r\n\r\n".encode())
                         await writer.drain()
-            except Exception:
-                pass
+            except Exception:  # the fake only has to stop serving, not report
+                return
             finally:
                 self.closed.set()
 
@@ -130,7 +133,7 @@ def describes(camera):
     return [r for r in camera.requests if r.startswith("DESCRIBE")]
 
 
-def test_hold_retries_a_transient_404(app, ring_mqtt, monkeypatch, capsys):
+def test_hold_retries_a_transient_404(app, ring_mqtt, monkeypatch, caplog):
     """ring-mqtt answers 404 within seconds while the previous live stream is
     still being torn down. Giving up there left a returning viewer with
     nothing, although the same request works a moment later."""
@@ -146,9 +149,10 @@ def test_hold_retries_a_transient_404(app, ring_mqtt, monkeypatch, capsys):
 
     assert asyncio.run(run()) is True
     assert len(describes(camera)) == 4
-    log = capsys.readouterr().out
+    log = caplog.text
     assert log.count("404 Not Found — retrying") == 1, "one line per reason, not per attempt"
-    assert "awake after" in log and "(4 attempts)" in log
+    assert "awake after" in log
+    assert "(4 attempts)" in log
 
 
 def test_hold_retries_when_the_connection_is_dropped(app, ring_mqtt, monkeypatch):
@@ -180,7 +184,7 @@ def test_hold_backs_off_between_retries(app, ring_mqtt, monkeypatch):
     assert asyncio.run(run()) >= 0.3  # 0.1 s, then 0.2 s
 
 
-def test_hold_stays_within_the_wake_budget(app, ring_mqtt, monkeypatch, capsys):
+def test_hold_stays_within_the_wake_budget(app, ring_mqtt, monkeypatch, caplog):
     monkeypatch.setattr(config, "STREAM_WAKE_TIMEOUT", 0.6)
     monkeypatch.setattr(stream_holds.RtspHold, "RETRY_BACKOFF", 0.1)
     ring_mqtt(status="404 Not Found")
@@ -193,9 +197,10 @@ def test_hold_stays_within_the_wake_budget(app, ring_mqtt, monkeypatch, capsys):
     result, took = asyncio.run(run())
     assert result is False
     assert took <= 0.7
-    log = capsys.readouterr().out
+    log = caplog.text
     assert log.count("retrying") == 1
-    assert "failed after" in log and "404 Not Found" in log
+    assert "failed after" in log
+    assert "404 Not Found" in log
 
 
 def test_hold_does_not_retry_refused_credentials(app, ring_mqtt, monkeypatch):
@@ -238,7 +243,8 @@ def test_cancelling_stops_the_retries_at_once(app, ring_mqtt, monkeypatch):
         return waking.cancelled(), time.monotonic() - started
 
     cancelled, took = asyncio.run(run())
-    assert cancelled and took < 0.5
+    assert cancelled
+    assert took < 0.5
     assert len(describes(camera)) == 1
 
 
@@ -341,7 +347,8 @@ def test_concurrent_viewers_share_one_describe(app, ring_mqtt, linger):
         first = stream_holds.join_hold("abc")
         await asyncio.sleep(0.1)  # first is mid-wake
         second = stream_holds.join_hold("abc")
-        assert first is second and first.viewers == 2
+        assert first is second
+        assert first.viewers == 2
         results = await asyncio.gather(first.ready(), second.ready())
         first.leave(), second.leave()
         stream_holds.close_all_holds()
@@ -381,7 +388,7 @@ def test_the_stream_is_closed_when_the_linger_expires(app, ring_mqtt, linger):
         await shared.ready()
         shared.leave()
         await asyncio.sleep(0.6)
-        return stream_holds._holds
+        return stream_holds.holds
 
     assert asyncio.run(run()) == {}
     assert camera.closed.wait(2), "the RTSP session must end after the linger period"
@@ -438,7 +445,7 @@ def test_a_failed_wake_is_not_kept_and_is_retried_by_the_next_viewer(app, ring_m
         shared = stream_holds.join_hold("abc")
         assert await shared.ready() is False
         shared.leave()
-        assert stream_holds._holds == {}, "nothing to linger for"
+        assert stream_holds.holds == {}, "nothing to linger for"
         again = stream_holds.join_hold("abc")
         assert await again.ready() is True
         again.leave()
@@ -471,7 +478,7 @@ def test_lingering_can_be_switched_off(app, ring_mqtt, linger):
         shared = stream_holds.join_hold("abc")
         await shared.ready()
         shared.leave()
-        return dict(stream_holds._holds)
+        return dict(stream_holds.holds)
 
     assert asyncio.run(run()) == {}
     assert camera.closed.wait(2)
@@ -485,9 +492,9 @@ def test_cameras_are_held_independently(app, ring_mqtt, linger):
         assert a is not b
         await asyncio.gather(a.ready(), b.ready())
         a.leave(), b.leave()
-        assert set(stream_holds._holds) == {"aaa", "bbb"}
+        assert set(stream_holds.holds) == {"aaa", "bbb"}
         stream_holds.close_all_holds()
-        assert stream_holds._holds == {}
+        assert stream_holds.holds == {}
 
     asyncio.run(run())
     assert {r.split()[1].rsplit("/", 1)[1] for r in describes(camera)} == {"aaa_live", "bbb_live"}
@@ -525,4 +532,4 @@ def test_a_reopened_player_reuses_the_lingering_stream(app, ring_mqtt, linger, m
     assert second_wait < 0.25, "the second open must not wait for a wake-up"
     assert len(describes(camera)) == 1
     assert camera.closed.wait(2), "shutdown must close lingering holds"
-    assert stream_holds._holds == {}
+    assert stream_holds.holds == {}

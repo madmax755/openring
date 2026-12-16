@@ -1,13 +1,22 @@
 """go2rtc: its config file, its REST API and the streams it knows."""
 
 import asyncio
-import httpx
+import contextlib
+import logging
 import re
 import time
 import unicodedata
-import yaml
+from collections.abc import Sequence
+from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any, Protocol
+
+import httpx
+import yaml
+
 from openring import config, discovery, event_store, httpclient, ring_mqtt, settings_store
+
+log = logging.getLogger(__name__)
 
 # No `rtsp:` override here on purpose. Setting it to :8555 (as earlier versions
 # did) collides with go2rtc's default WebRTC port, so the WebRTC TCP listener
@@ -28,7 +37,7 @@ streams:
 # the rest of the file (comments, formatting) untouched. Scoped to the hosts we
 # generate ourselves, so hand-added streams pointing elsewhere are left alone —
 # and so an entry written with the wrong one of the two gets corrected.
-def _stream_line_pattern() -> re.Pattern:
+def _stream_line_pattern() -> re.Pattern[str]:
     """Built on demand so it always reflects the current host settings."""
     hosts = "|".join(re.escape(h) for h in sorted({config.GO2RTC_RTSP_HOST, config.RTSP_HOST}))
     return re.compile(
@@ -44,21 +53,37 @@ def ensure_go2rtc_config() -> None:
         if not config.GO2RTC_CONFIG.exists():
             config.GO2RTC_CONFIG.parent.mkdir(parents=True, exist_ok=True)
             config.GO2RTC_CONFIG.write_text(GO2RTC_DEFAULT_CONFIG)
-            print(f"Created {config.GO2RTC_CONFIG}")
-    except Exception as e:
-        print(f"Could not create {config.GO2RTC_CONFIG}: {e}")
+            log.info("Created %s", config.GO2RTC_CONFIG)
+    except OSError as e:
+        log.warning("Could not create %s: %s", config.GO2RTC_CONFIG, e)
 
 
-# (path, mtime, size, inode) the cache below was parsed from, and its result.
-_go2rtc_cache: tuple[tuple, dict[str, str | None]] | None = None
+# (path, mtime, size, inode) of go2rtc.yaml.
+_FileKey = tuple[str, int, int, int]
 
 
-def _write_go2rtc_config(text: str) -> None:
-    global _go2rtc_cache
+@dataclass
+class _State:
+    # The file identity go2rtc.yaml's streams were parsed from, and the result.
+    config_cache: tuple[_FileKey, dict[str, str | None]] | None = None
+    # What the last credential sync saw. While it still matches there is
+    # nothing to repair, and the check costs two stat() calls instead of
+    # reading and regex-matching the whole file on every camera-list request.
+    credentials_synced: tuple[object, ...] | None = None
+    credentials_task: asyncio.Task[None] | None = None
+    # (monotonic time of the last attempt, stream name → device_id or None)
+    runtime_cache: tuple[float, dict[str, str | None]] | None = None
+    runtime_task: asyncio.Task[None] | None = None
+
+
+state = _State()
+
+
+def write_config(text: str) -> None:
     config.GO2RTC_CONFIG.write_text(text)
     # Two writes within one timestamp tick could leave the file's identity
     # unchanged; our own writes therefore drop the cache explicitly.
-    _go2rtc_cache = None
+    state.config_cache = None
 
 
 def go2rtc_all_streams() -> dict[str, str | None]:
@@ -69,26 +94,28 @@ def go2rtc_all_streams() -> dict[str, str | None]:
     MJPEG request and video WebSocket, and parsing YAML with the pure-Python
     loader is slow enough on a Pi to be felt on each of them.
     """
-    global _go2rtc_cache
     try:
         st = config.GO2RTC_CONFIG.stat()
     except OSError:
         return {}
     key = (str(config.GO2RTC_CONFIG), st.st_mtime_ns, st.st_size, st.st_ino)
-    cached = _go2rtc_cache
+    cached = state.config_cache
     if cached is not None and cached[0] == key:
         return cached[1]
 
-    found: dict[str, str | None] = {}
+    # Half-written or invalid: not cached, so the next call tries again.
     try:
         cfg = yaml.safe_load(config.GO2RTC_CONFIG.read_text()) or {}
-        for name, url in (cfg.get("streams") or {}).items():
-            m = re.search(r"/([^/]+)_live", url) if isinstance(url, str) else None
-            found[str(name)] = m.group(1) if m else None
-    except Exception:
-        # Half-written or invalid: not cached, so the next call tries again.
+    except (OSError, ValueError, yaml.YAMLError):
         return {}
-    _go2rtc_cache = (key, found)
+    streams = (cfg.get("streams") or {}) if isinstance(cfg, dict) else None
+    if not isinstance(streams, dict):
+        return {}
+    found: dict[str, str | None] = {}
+    for name, url in streams.items():
+        m = re.search(r"/([^/]+)_live", url) if isinstance(url, str) else None
+        found[str(name)] = m.group(1) if m else None
+    state.config_cache = (key, found)
     return found
 
 
@@ -116,17 +143,17 @@ def _stream_slug(name: str, device_id: str, taken: set[str]) -> str:
     return slug
 
 
-def _go2rtc_delete_stream(name: str) -> bool:
+def delete_stream(name: str) -> bool:
     try:
         with httpx.Client(timeout=5) as client:
             resp = client.delete(f"{config.GO2RTC_URL}/api/streams", params={"src": name})
             return resp.status_code < 300
-    except Exception as e:
-        print(f"go2rtc API unreachable while removing '{name}': {e}")
+    except httpx.HTTPError as e:
+        log.warning("go2rtc API unreachable while removing '%s': %s", name, e)
     return False
 
 
-def _go2rtc_put_stream(name: str, src: str) -> bool:
+def put_stream(name: str, src: str) -> bool:
     """Register or update a stream in the running go2rtc via its REST API.
 
     Avoids a container restart, which would drop every active viewer.
@@ -141,8 +168,8 @@ def _go2rtc_put_stream(name: str, src: str) -> bool:
                 )
                 if resp.status_code < 300:
                     return True
-    except Exception as e:
-        print(f"go2rtc API unreachable for stream '{name}': {e}")
+    except httpx.HTTPError as e:
+        log.warning("go2rtc API unreachable for stream '%s': %s", name, e)
     return False
 
 
@@ -154,14 +181,13 @@ def sync_go2rtc_credentials() -> None:
     longer receives; and an entry may name the wrong host if it was written by a
     backend running outside Docker. All three are repaired here.
     """
-    global _credentials_synced
     if not config.GO2RTC_CONFIG.exists():
         return
     changed: dict[str, str] = {}
     try:
         # Shares the lock with every other writer of go2rtc.yaml: this now runs
         # on a worker thread while the MQTT thread may be adding a camera.
-        with discovery._discovery_lock:
+        with discovery.discovery_lock:
             lines = config.GO2RTC_CONFIG.read_text().splitlines(keepends=True)
             pattern = _stream_line_pattern()
             for i, line in enumerate(lines):
@@ -174,32 +200,23 @@ def sync_go2rtc_credentials() -> None:
                     lines[i] = f"{prefix}{wanted}\n"
                     changed[prefix.strip().rstrip(":")] = wanted
             if changed:
-                _write_go2rtc_config("".join(lines))
-                print(f"Updated RTSP credentials for {len(changed)} stream(s)")
-            _credentials_synced = _credentials_signature()
+                write_config("".join(lines))
+                log.info("Updated RTSP credentials for %s stream(s)", len(changed))
+            state.credentials_synced = _credentials_signature()
         # Outside the lock: each call may wait out a timeout if go2rtc is down.
         for name, url in changed.items():
-            _go2rtc_put_stream(name, url)
-    except Exception as e:
-        print(f"Credential sync error: {e}")
+            put_stream(name, url)
+    except (OSError, ValueError) as e:
+        log.warning("Credential sync error: %s", e)
 
 
-# What the last sync saw. While it still matches there is nothing to repair,
-# and the check costs two stat() calls instead of reading and regex-matching
-# the whole file on every camera-list request.
-_credentials_synced: tuple | None = None
-
-
-_credentials_task: asyncio.Task | None = None
-
-
-def _credentials_signature() -> tuple:
-    def stamp(path: Path):
+def _credentials_signature() -> tuple[object, ...]:
+    def stamp(path: Path) -> tuple[int, int] | None:
         try:
             st = path.stat()
-            return (st.st_mtime_ns, st.st_size)
         except OSError:
             return None
+        return (st.st_mtime_ns, st.st_size)
 
     return (
         str(config.GO2RTC_CONFIG),
@@ -220,16 +237,23 @@ def refresh_go2rtc_credentials() -> None:
     Called from request handlers, so it must not wait: the sync rewrites a
     file and talks to go2rtc with multi-second timeouts.
     """
-    global _credentials_task
-    if _credentials_signature() == _credentials_synced:
+    if _credentials_signature() == state.credentials_synced:
         return
-    if _credentials_task is not None and not _credentials_task.done():
+    if state.credentials_task is not None and not state.credentials_task.done():
         return
     # The reference is kept so the task cannot be garbage-collected mid-run.
-    _credentials_task = asyncio.create_task(asyncio.to_thread(sync_go2rtc_credentials))
+    state.credentials_task = asyncio.create_task(asyncio.to_thread(sync_go2rtc_credentials))
 
 
-def apply_camera_selection(selections: list) -> dict:
+class CameraChoice(Protocol):
+    """One camera from the setup wizard or the settings sheet."""
+
+    device_id: str
+    name: str
+    enabled: bool
+
+
+def apply_camera_selection(selections: Sequence[CameraChoice]) -> dict[str, int]:
     """Write the user's camera choices to go2rtc.yaml and the running go2rtc.
 
     Only entries for the given devices are touched — comments and hand-written
@@ -237,90 +261,111 @@ def apply_camera_selection(selections: list) -> dict:
     """
     # The lock keeps auto-discovery on the MQTT thread from inserting a line
     # between this read and write. go2rtc is told afterwards, outside it.
-    global _go2rtc_runtime
-    with discovery._discovery_lock:
+    with discovery.discovery_lock:
         registered, removed, disabled_count = _rewrite_camera_selection(selections)
     for name in removed:
-        _go2rtc_delete_stream(name)
+        delete_stream(name)
     for slug, src in registered:
-        _go2rtc_put_stream(slug, src)
+        put_stream(slug, src)
     # The remembered go2rtc listing still names the streams just removed.
-    _go2rtc_runtime = None
+    state.runtime_cache = None
     return {"enabled": len(registered), "disabled": disabled_count}
 
 
-def _rewrite_camera_selection(selections: list) -> tuple[list, list, int]:
+@dataclass
+class _StreamEdit:
+    """go2rtc.yaml's lines, and the changes a camera selection makes to them."""
+
+    lines: list[str]
+    pattern: re.Pattern[str]
+    existing: dict[str, int]  # device_id → index of its line
+    drop: set[int] = field(default_factory=set)
+    appended: list[str] = field(default_factory=list)
+    registered: list[tuple[str, str]] = field(default_factory=list)  # (name, src)
+    removed: list[str] = field(default_factory=list)  # names go2rtc must forget
+
+    @classmethod
+    def read(cls) -> "_StreamEdit":
+        lines = config.GO2RTC_CONFIG.read_text().splitlines(keepends=True)
+        pattern = _stream_line_pattern()
+        existing: dict[str, int] = {}
+        for i, line in enumerate(lines):
+            m = pattern.match(line.rstrip("\n"))
+            if m:
+                existing[m.group(3)] = i
+        return cls(lines, pattern, existing)
+
+    def _name_at(self, index: int) -> str | None:
+        match = self.pattern.match(self.lines[index].rstrip("\n"))
+        return match.group(1).strip().rstrip(":") if match else None
+
+    def disable(self, device_id: str) -> None:
+        index = self.existing.get(device_id)
+        if index is None:
+            return
+        self.drop.add(index)
+        name = self._name_at(index)
+        if name is not None:
+            self.removed.append(name)
+
+    def enable(self, device_id: str, slug: str) -> None:
+        src = ring_mqtt.rtsp_url(device_id, config.GO2RTC_RTSP_HOST)
+        entry = f"  {slug}: {src}\n"
+        self.registered.append((slug, src))
+        index = self.existing.get(device_id)
+        if index is None:
+            self.appended.append(entry)
+            return
+        old_name = self._name_at(index)
+        if old_name is not None and old_name != slug:
+            self.removed.append(old_name)
+        self.lines[index] = entry
+
+    def text(self) -> str:
+        # Rebuilt in one pass so removals cannot shift the indices of replacements.
+        out = [line for i, line in enumerate(self.lines) if i not in self.drop]
+        if self.appended:
+            anchor = next((i for i, line in enumerate(out) if line.strip() == "streams:"), None)
+            if anchor is None:
+                out.append("streams:\n")
+                anchor = len(out) - 1
+            out[anchor + 1 : anchor + 1] = self.appended
+        return "".join(out)
+
+
+def _rewrite_camera_selection(
+    selections: Sequence[CameraChoice],
+) -> tuple[list[tuple[str, str]], list[str], int]:
     ensure_go2rtc_config()
     settings = settings_store.load_settings()
     names: dict[str, str] = dict(settings.get("camera_names") or {})
     disabled: set[str] = set(settings.get("disabled_cameras") or [])
 
-    lines = config.GO2RTC_CONFIG.read_text().splitlines(keepends=True)
-    pattern = _stream_line_pattern()
-    existing: dict[str, int] = {}
-    for i, line in enumerate(lines):
-        m = pattern.match(line.rstrip("\n"))
-        if m:
-            existing[m.group(3)] = i
-
+    edit = _StreamEdit.read()
     chosen_ids = {s.device_id for s in selections}
     taken = {n for n, d in go2rtc_streams().items() if d not in chosen_ids}
 
-    drop: set[int] = set()
-    appended: list[str] = []
-    registered: list[tuple[str, str]] = []
-    removed: list[str] = []
-
     for sel in selections:
-        index = existing.get(sel.device_id)
-
         if not sel.enabled:
             disabled.add(sel.device_id)
             names.pop(sel.device_id, None)
             event_store.forget_device(sel.device_id)
-            if index is not None:
-                drop.add(index)
-                match = pattern.match(lines[index].rstrip("\n"))
-                if match:
-                    removed.append(match.group(1).strip().rstrip(":"))
+            edit.disable(sel.device_id)
             continue
 
         disabled.discard(sel.device_id)
         friendly = sel.name.strip() or f"Camera {sel.device_id[-6:].upper()}"
         names[sel.device_id] = friendly
+        edit.enable(sel.device_id, _stream_slug(friendly, sel.device_id, taken))
 
-        slug = _stream_slug(friendly, sel.device_id, taken)
-        src = ring_mqtt.rtsp_url(sel.device_id, config.GO2RTC_RTSP_HOST)
-        entry = f"  {slug}: {src}\n"
-        registered.append((slug, src))
-
-        if index is not None:
-            previous = pattern.match(lines[index].rstrip("\n"))
-            if previous:
-                old_name = previous.group(1).strip().rstrip(":")
-                if old_name != slug:
-                    removed.append(old_name)
-            lines[index] = entry
-        else:
-            appended.append(entry)
-
-    # Rebuild in one pass so removals cannot shift the indices of replacements.
-    out = [line for i, line in enumerate(lines) if i not in drop]
-    if appended:
-        anchor = next((i for i, l in enumerate(out) if l.strip() == "streams:"), None)
-        if anchor is None:
-            out.append("streams:\n")
-            anchor = len(out) - 1
-        out[anchor + 1 : anchor + 1] = appended
-
-    _write_go2rtc_config("".join(out))
+    write_config(edit.text())
 
     settings["camera_names"] = names
     settings["disabled_cameras"] = sorted(disabled)
     settings_store.save_settings(settings)
 
-    discovery._discovered_devices.update(s.device_id for s in selections if s.enabled)
-    return registered, removed, len(disabled)
+    discovery.discovered_devices.update(s.device_id for s in selections if s.enabled)
+    return edit.registered, edit.removed, len(disabled)
 
 
 # How long the camera list may wait for go2rtc, and how long its answer is
@@ -331,34 +376,42 @@ GO2RTC_LIST_TIMEOUT = 1.5
 GO2RTC_LIST_TTL = 15
 
 
-# (monotonic time of the last attempt, stream name → device_id or None)
-_go2rtc_runtime: tuple[float, dict[str, str | None]] | None = None
+def _runtime_device_ids(listing: dict[str, Any]) -> dict[str, str | None]:
+    """go2rtc's /api/streams answer → stream name → device_id or None."""
+    found: dict[str, str | None] = {}
+    for name, info in listing.items():
+        device_id = None
+        # go2rtc reports `"producers": null` for an idle stream.
+        for p in (info.get("producers") or []) if isinstance(info, dict) else []:
+            url = p.get("url", "") if isinstance(p, dict) else None
+            m = re.search(r"/([^/]+)_live", url) if isinstance(url, str) else None
+            if m:
+                device_id = m.group(1)
+                break
+        found[name] = device_id
+    return found
 
 
-_go2rtc_runtime_task: asyncio.Task | None = None
-
-
-async def _query_go2rtc_streams(timeout: float | None = None) -> None:
+async def query_streams() -> None:
     """Ask the running go2rtc which streams it has; keep the last answer if
-    it does not reply."""
-    global _go2rtc_runtime
+    it does not reply.
+
+    Waits as long as the HTTP client lets it; callers bound that with
+    asyncio.timeout().
+    """
     try:
-        resp = await asyncio.wait_for(
-            httpclient.http_client().get(f"{config.GO2RTC_URL}/api/streams"), timeout or GO2RTC_LIST_TIMEOUT
-        )
-        found: dict[str, str | None] = {}
-        for name, info in resp.json().items():
-            device_id = None
-            # go2rtc reports `"producers": null` for an idle stream.
-            for p in (info.get("producers") or []) if isinstance(info, dict) else []:
-                m = re.search(r"/([^/]+)_live", p.get("url", "")) if isinstance(p, dict) else None
-                if m:
-                    device_id = m.group(1)
-                    break
-            found[name] = device_id
-        _go2rtc_runtime = (time.monotonic(), found)
-    except Exception:
-        pass
+        resp = await httpclient.http_client().get(f"{config.GO2RTC_URL}/api/streams")
+        listing = resp.json()
+    except (httpx.HTTPError, OSError, ValueError):  # unreachable, or not JSON
+        return
+    if isinstance(listing, dict):
+        state.runtime_cache = (time.monotonic(), _runtime_device_ids(listing))
+
+
+async def _query_streams_briefly() -> None:
+    with contextlib.suppress(TimeoutError):
+        async with asyncio.timeout(GO2RTC_LIST_TIMEOUT):
+            await query_streams()
 
 
 async def go2rtc_runtime_streams(wait: bool) -> dict[str, str | None]:
@@ -368,16 +421,15 @@ async def go2rtc_runtime_streams(wait: bool) -> dict[str, str | None]:
     the background and shows up in the next listing. With `wait`, the very
     first call gives go2rtc a brief chance to reply.
     """
-    global _go2rtc_runtime, _go2rtc_runtime_task
-    cached = _go2rtc_runtime
+    cached = state.runtime_cache
     now = time.monotonic()
     if cached is None or now - cached[0] > GO2RTC_LIST_TTL:
         # Recorded before asking, so requests arriving meanwhile neither
         # queue up behind an unanswered call nor start one of their own.
-        _go2rtc_runtime = (now, cached[1] if cached else {})
+        state.runtime_cache = (now, cached[1] if cached else {})
         if cached is None and wait:
-            await _query_go2rtc_streams()
-        elif _go2rtc_runtime_task is None or _go2rtc_runtime_task.done():
-            _go2rtc_runtime_task = asyncio.create_task(_query_go2rtc_streams())
-    current = _go2rtc_runtime
+            await _query_streams_briefly()
+        elif state.runtime_task is None or state.runtime_task.done():
+            state.runtime_task = asyncio.create_task(_query_streams_briefly())
+    current = state.runtime_cache
     return current[1] if current else {}

@@ -1,12 +1,13 @@
+import asyncio
+import json
 import socket
+
 import websockets as ws_lib
-from openring import config
-from openring import discovery
-from openring import go2rtc
-from openring import ring_mqtt
+
+from openring import config, discovery, go2rtc, ring_mqtt, wizard
 from openring import webrtc as webrtc_mod
-from openring import wizard
 from openring.routes import setup as setup_routes
+
 """RTSP URL construction, go2rtc config handling and camera auto-discovery."""
 
 
@@ -29,7 +30,9 @@ def test_env_fallback_encodes_the_at_sign(app, monkeypatch):
     """An unescaped '@' put a second one in the URL, making it unparseable."""
     monkeypatch.setattr(config, "RTSP_USER", "me@example.com")
     monkeypatch.setattr(config, "RTSP_PASS", "hunter2")
-    assert ring_mqtt.rtsp_url("abc123") == ("rtsp://me%40example.com:hunter2@ring-mqtt:8554/abc123_live")
+    assert ring_mqtt.rtsp_url("abc123") == (
+        "rtsp://me%40example.com:hunter2@ring-mqtt:8554/abc123_live"
+    )
 
 
 def test_go2rtc_host_can_differ_from_the_webapp_host(app, monkeypatch):
@@ -107,16 +110,16 @@ def test_foreign_streams_are_left_alone(app):
 
 
 def test_new_camera_is_added(app):
-    discovery._check_auto_discovery("ddeeff112233")
+    discovery.check_auto_discovery("ddeeff112233")
     assert go2rtc.go2rtc_streams() == {"camera_112233": "ddeeff112233"}
     assert "${RTSP_USER}" not in config.GO2RTC_CONFIG.read_text()
 
 
 def test_known_camera_is_not_added_twice(app):
-    discovery._check_auto_discovery("ddeeff112233")
+    discovery.check_auto_discovery("ddeeff112233")
     before = config.GO2RTC_CONFIG.read_text()
-    discovery._discovered_devices.clear()  # forget the in-memory shortcut
-    discovery._check_auto_discovery("ddeeff112233")
+    discovery.discovered_devices.clear()  # forget the in-memory shortcut
+    discovery.check_auto_discovery("ddeeff112233")
     assert config.GO2RTC_CONFIG.read_text() == before
 
 
@@ -124,8 +127,8 @@ def test_a_camera_go2rtc_refuses_still_reaches_its_config(app, monkeypatch):
     """go2rtc loads go2rtc.yaml when it next starts, so nothing is lost."""
     import threading
 
-    monkeypatch.setattr(go2rtc, "_go2rtc_put_stream", lambda name, src: False)
-    discovery._check_auto_discovery("aabbccddeeff")
+    monkeypatch.setattr(go2rtc, "put_stream", lambda name, src: False)
+    discovery.check_auto_discovery("aabbccddeeff")
     for t in threading.enumerate():  # registration runs on a thread
         if t is not threading.current_thread():
             t.join(timeout=2)
@@ -133,9 +136,6 @@ def test_a_camera_go2rtc_refuses_still_reaches_its_config(app, monkeypatch):
 
 
 # ── WebRTC candidates and video proxy lifecycle ──────────────────────────────
-
-import asyncio as _asyncio
-import json as _json
 
 
 def test_candidates_use_the_host_the_browser_used(app):
@@ -178,7 +178,10 @@ def test_several_candidate_hosts_can_be_configured(app, monkeypatch):
 
 def test_the_browsers_host_is_added_to_the_configured_ones(app, monkeypatch):
     monkeypatch.setattr(config, "WEBRTC_CANDIDATE_HOST", "100.64.0.7")
-    assert addresses(webrtc_mod.webrtc_candidates("192.168.1.20:8080")) == ["100.64.0.7", "192.168.1.20"]
+    assert addresses(webrtc_mod.webrtc_candidates("192.168.1.20:8080")) == [
+        "100.64.0.7",
+        "192.168.1.20",
+    ]
     assert addresses(webrtc_mod.webrtc_candidates("localhost:8080"))[0] == "100.64.0.7"
     assert "127.0.0.1" in addresses(webrtc_mod.webrtc_candidates("localhost:8080"))
 
@@ -193,13 +196,13 @@ def test_configured_hostnames_are_resolved(app, monkeypatch):
     assert "127.0.0.1" in addresses(webrtc_mod.webrtc_candidates(""))
 
 
-def test_an_unresolvable_host_is_reported_by_the_preflight(app, monkeypatch, capsys):
+def test_an_unresolvable_host_is_reported_by_the_preflight(app, monkeypatch, caplog):
     """It was a log line only; the user just saw a player that never used
     WebRTC and fell back to something far heavier."""
-    monkeypatch.setattr(wizard, "_tcp_open", lambda host, port, timeout=2.0: True)
+    monkeypatch.setattr(wizard, "tcp_open", lambda host, port, timeout=2.0: True)
 
     def check():
-        result = _asyncio.run(setup_routes.setup_preflight())
+        result = asyncio.run(setup_routes.setup_preflight())
         return result, next(c for c in result["checks"] if c["key"] == "webrtc")
 
     assert check()[1]["ok"] is True, "nothing to report before anyone has connected"
@@ -207,11 +210,12 @@ def test_an_unresolvable_host_is_reported_by_the_preflight(app, monkeypatch, cap
     assert webrtc_mod.webrtc_candidates("pi.does-not-exist.invalid:8080") == []
     assert webrtc_mod.webrtc_candidates("pi.does-not-exist.invalid:8080") == []
     result, webrtc = check()
-    assert webrtc["ok"] is False and webrtc["required"] is False
+    assert webrtc["ok"] is False
+    assert webrtc["required"] is False
     assert "pi.does-not-exist.invalid" in webrtc["hint"]
     assert "WEBRTC_CANDIDATE_HOST" in webrtc["hint"]
     assert result["ok"] is True, "it must not block setup"
-    assert capsys.readouterr().out.count("cannot resolve") == 1, "logged once, not per viewer"
+    assert caplog.text.count("cannot resolve") == 1, "logged once, not per viewer"
 
     webrtc_mod.webrtc_candidates("192.168.1.20:8080")
     assert check()[1] == {
@@ -226,7 +230,7 @@ def test_an_unresolvable_host_is_reported_by_the_preflight(app, monkeypatch, cap
 def test_a_configured_host_silences_the_report(app, monkeypatch):
     monkeypatch.setattr(config, "WEBRTC_CANDIDATE_HOST", "192.168.1.20")
     assert webrtc_mod.webrtc_candidates("pi.does-not-exist.invalid:8080") != []
-    assert webrtc_mod._webrtc_unresolved is None
+    assert webrtc_mod.state.unresolved_hosts is None
 
 
 def test_mdns_names_are_left_to_the_browser(app, monkeypatch):
@@ -235,11 +239,13 @@ def test_mdns_names_are_left_to_the_browser(app, monkeypatch):
 
     monkeypatch.setattr(socket, "getaddrinfo", no_mdns)
     assert addresses(webrtc_mod.webrtc_candidates("ringpi.local:8080")) == ["ringpi.local"]
-    assert webrtc_mod._webrtc_unresolved is None
+    assert webrtc_mod.state.unresolved_hosts is None
 
 
 class FakeUpstream:
     """go2rtc after the WebRTC handshake: answers once, then stays silent."""
+
+    last: "FakeUpstream | None" = None
 
     def __init__(self, url):
         self.sent = []
@@ -261,9 +267,9 @@ class FakeUpstream:
 
     async def _messages(self):
         while not self.sent:
-            await _asyncio.sleep(0.01)
-        yield _json.dumps({"type": "webrtc/answer", "value": "v=0"})
-        await _asyncio.Event().wait()  # silent forever, like go2rtc
+            await asyncio.sleep(0.01)
+        yield json.dumps({"type": "webrtc/answer", "value": "v=0"})
+        await asyncio.Event().wait()  # silent forever, like go2rtc
 
 
 def test_proxy_adds_candidates_after_the_answer(app, monkeypatch):
@@ -275,7 +281,7 @@ def test_proxy_adds_candidates_after_the_answer(app, monkeypatch):
     with TestClient(app).websocket_connect(
         "/ws/video?src=front", headers={"x-forwarded-host": "192.168.1.20:8080"}
     ) as ws:
-        ws.send_text(_json.dumps({"type": "webrtc/offer", "value": "v=0"}))
+        ws.send_text(json.dumps({"type": "webrtc/offer", "value": "v=0"}))
         assert ws.receive_json()["type"] == "webrtc/answer"
         candidate = ws.receive_json()
         assert candidate["type"] == "webrtc/candidate"
@@ -284,15 +290,18 @@ def test_proxy_adds_candidates_after_the_answer(app, monkeypatch):
 
 def test_leaving_closes_the_go2rtc_session(app, monkeypatch):
     """Otherwise the Ring livestream keeps running with nobody watching."""
-    from fastapi.testclient import TestClient
     import time
+
+    from fastapi.testclient import TestClient
 
     monkeypatch.setattr(ws_lib, "connect", FakeUpstream)
     with TestClient(app).websocket_connect("/ws/video?src=front") as ws:
-        ws.send_text(_json.dumps({"type": "webrtc/offer", "value": "v=0"}))
+        ws.send_text(json.dumps({"type": "webrtc/offer", "value": "v=0"}))
         ws.receive_json()
+    upstream = FakeUpstream.last
+    assert upstream is not None
     for _ in range(100):
-        if FakeUpstream.last.closed:
+        if upstream.closed:
             break
         time.sleep(0.02)
-    assert FakeUpstream.last.closed
+    assert upstream.closed

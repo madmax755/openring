@@ -1,6 +1,9 @@
 """The shared outbound HTTP client."""
 
 import asyncio
+import contextlib
+from dataclasses import dataclass
+
 import httpx
 
 HTTP_TIMEOUT = 10
@@ -9,7 +12,13 @@ HTTP_TIMEOUT = 10
 HTTP_CONNECT_TIMEOUT = 5
 
 
-_http_client: tuple[asyncio.AbstractEventLoop, httpx.AsyncClient] | None = None
+@dataclass
+class _State:
+    # The shared client and the loop it was created on.
+    client: tuple[asyncio.AbstractEventLoop, httpx.AsyncClient] | None = None
+
+
+_state = _State()
 
 
 def http_client() -> httpx.AsyncClient:
@@ -23,10 +32,10 @@ def http_client() -> httpx.AsyncClient:
     It is bound to the loop it was created on; a different loop (only ever the
     case in tests) gets a fresh one.
     """
-    global _http_client
     loop = asyncio.get_running_loop()
-    if _http_client is None or _http_client[0] is not loop:
-        _http_client = (
+    current = _state.client
+    if current is None or current[0] is not loop:
+        current = _state.client = (
             loop,
             httpx.AsyncClient(
                 # A host that is down should fail the connect quickly rather
@@ -37,14 +46,11 @@ def http_client() -> httpx.AsyncClient:
                 ),
             ),
         )
-    return _http_client[1]
+    return current[1]
 
 
 async def close_http_client() -> None:
-    global _http_client
-    if _http_client is not None:
-        client, _http_client = _http_client[1], None
-        try:
+    if _state.client is not None:
+        client, _state.client = _state.client[1], None
+        with contextlib.suppress(Exception):
             await client.aclose()
-        except Exception:
-            pass
