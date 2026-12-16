@@ -30,7 +30,7 @@ import uuid
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import quote, unquote, urlsplit
 
 import bcrypt
@@ -45,6 +45,8 @@ import paho.mqtt.client as mqtt
 from ring_doorbell import Auth, Requires2FAError
 from starlette.middleware.gzip import GZipMiddleware
 from starlette.requests import HTTPConnection
+
+import talk
 
 # ── Config ────────────────────────────────────────────────────────────────────
 
@@ -1302,6 +1304,8 @@ app = FastAPI(lifespan=lifespan)
 # Added first so that authentication stays the outermost layer.
 app.add_middleware(CompressionMiddleware, minimum_size=1024, compresslevel=5)
 app.add_middleware(AuthMiddleware)
+# Two-way talk through go2rtc's Ring source (webapp/talk.py).
+app.include_router(talk.router)
 
 
 def json_route(path: str):
@@ -1326,6 +1330,9 @@ def json_route(path: str):
 class RingLoginRequest(BaseModel):
     email: str
     password: str
+    # Who the token is for: ring-mqtt (the default, used by setup) or
+    # go2rtc's talk stream, which gets a sign-in of its own (webapp/talk.py).
+    target: Literal["ring-mqtt", "talk"] = "ring-mqtt"
 
 class RingVerifyRequest(BaseModel):
     session_id: str
@@ -1801,16 +1808,29 @@ async def setup_reset():
 
 # ── Ring auth ─────────────────────────────────────────────────────────────────
 
-def _capture_token() -> tuple[Auth, dict]:
+def _capture_token(hardware_id: str | None = None) -> tuple[Auth, dict]:
     """An Auth that records its token through the public updater callback.
 
     python-ring-doorbell's third constructor argument exists exactly for this.
     Reading `auth._token` instead worked but depended on a private attribute, so
     a routine dependency bump could have broken Ring sign-in silently.
+
+    `hardware_id` is only given for the talk sign-in: Ring keys its authorized
+    client devices by it, and talk must not share ring-mqtt's.
     """
     captured: dict = {}
-    auth = Auth(USER_AGENT, None, captured.update)
+    auth = Auth(USER_AGENT, None, captured.update, hardware_id)
     return auth, captured
+
+
+async def _finish_ring_sign_in(target: str, token: str, hardware_id: str | None) -> dict:
+    """Hand a fresh refresh token to whoever the sign-in was for."""
+    if target == "talk":
+        return await talk.enable(token, hardware_id or talk.hardware_id())
+    save_ring_token(token)
+    # The Docker client is synchronous and a restart takes seconds.
+    await asyncio.to_thread(restart_ring_mqtt)
+    return {"success": True}
 
 
 def _refresh_token_from(auth: Auth, captured: dict) -> str:
@@ -1826,20 +1846,22 @@ def _refresh_token_from(auth: Auth, captured: dict) -> str:
 
 @app.post("/api/auth/ring")
 async def ring_login(req: RingLoginRequest):
-    auth, captured = _capture_token()
+    hardware_id = talk.hardware_id() if req.target == "talk" else None
+    auth, captured = _capture_token(hardware_id) if hardware_id else _capture_token()
     try:
         await auth.async_fetch_token(req.email, req.password)
-        save_ring_token(_refresh_token_from(auth, captured))
+        token = _refresh_token_from(auth, captured)
         await auth.async_close()
-        # The Docker client is synchronous and a restart takes seconds.
-        await asyncio.to_thread(restart_ring_mqtt)
-        return {"success": True}
+        return await _finish_ring_sign_in(req.target, token, hardware_id)
     except Requires2FAError:
         sid = str(uuid.uuid4())
         prune_pending_auth()
         pending_auth[sid] = {"auth": auth, "captured": captured, "email": req.email,
-                             "password": req.password, "created": time.time()}
+                             "password": req.password, "created": time.time(),
+                             "target": req.target, "hardware_id": hardware_id}
         return {"needs_2fa": True, "session_id": sid}
+    except HTTPException:
+        raise
     except Exception as e:
         # Nothing will use this Auth again; left open, every failed sign-in
         # leaked its HTTP session.
@@ -1859,11 +1881,13 @@ async def ring_verify(req: RingVerifyRequest):
     auth: Auth = session["auth"]
     try:
         await auth.async_fetch_token(session["email"], session["password"], req.code)
-        save_ring_token(_refresh_token_from(auth, session.get("captured", {})))
+        token = _refresh_token_from(auth, session.get("captured", {}))
         await auth.async_close()
         pending_auth.pop(req.session_id, None)
-        await asyncio.to_thread(restart_ring_mqtt)
-        return {"success": True}
+        return await _finish_ring_sign_in(session.get("target", "ring-mqtt"), token,
+                                          session.get("hardware_id"))
+    except HTTPException:
+        raise
     except Exception as e:
         # The session is deliberately kept: a mistyped code, or a failure while
         # saving the token, should not force the user back through email and
@@ -1950,9 +1974,12 @@ async def get_cameras():
             "stream": name,
             "device_id": device_id,
             "has_snapshot": device_id in snapshots if device_id else False,
+            "talk": talk.available(device_id),
         }
-        # By name, which is the order go2rtc's own listing had.
+        # By name, which is the order go2rtc's own listing had. Talk streams
+        # exist in go2rtc only while someone talks and are not cameras.
         for name, device_id in sorted(streams.items())
+        if not talk.is_talk_stream(name)
     ]
 
 # ── Snapshot ──────────────────────────────────────────────────────────────────

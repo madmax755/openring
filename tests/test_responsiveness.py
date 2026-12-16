@@ -180,7 +180,7 @@ def test_foreign_yaml_streams_are_listed_without_go2rtc(app, monkeypatch):
     cameras = {c["id"]: c for c in asyncio.run(app.get_cameras())}
 
     assert cameras["garage"] == {"id": "garage", "name": "Garage", "stream": "garage",
-                                 "device_id": None, "has_snapshot": False}
+                                 "device_id": None, "has_snapshot": False, "talk": False}
     assert app.go2rtc_streams() == {"front": "abc"}, "only Ring cameras have a device id"
 
 
