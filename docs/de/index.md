@@ -29,6 +29,10 @@ openring ist ein selbst gehostetes Dashboard für Ring-Türklingeln und -Kameras
 | [Fehlerbehebung](/de/troubleshooting) | Symptome, Ursachen und Lösungen für die häufigsten Probleme |
 | [Entwicklung](/de/development) | Branches, aus dem Quellcode bauen, Tests |
 
+::: tip Neue englische Anleitungen
+Phone setup, Exposing (HTTPS/Proxy), FAQ und erweiterte Backups stehen vorerst auf Englisch: [Phone](/guide/phone), [Exposing](/guide/exposing), [FAQ](/faq), [Updating & backups](/guide/updating).
+:::
+
 ## Getestete Geräte
 
 | Gerät | Status |

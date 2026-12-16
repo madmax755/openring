@@ -1,53 +1,56 @@
 # Settings in the web UI
 
-Open **Settings** with the gear icon in the dashboard. Settings are stored in `data/webapp/settings.json` and take effect immediately — no restart needed.
+Open **Settings** (gear). Stored in `data/webapp/settings.json` — applies immediately, no restart.
 
-## Ring Account
+## Ring account
 
-Shows whether ring-mqtt is signed in to Ring. **Run setup again** replays the [setup wizard](/guide/installation#the-setup-wizard) — useful to re-check the services or sign in to a different Ring account.
+Shows whether ring-mqtt is signed in. **Run setup again** replays the [wizard](/guide/installation#first-run--setup-wizard) (re-check services or sign in to another account).
 
 ## Cameras
 
-Rename cameras or hide them from the dashboard. All cameras are shown by default.
+Rename or hide cameras. Hidden IDs are stored in `disabled_cameras`; names in `camera_names`.
 
-## Video Recording {#recording}
+## Video recording {#recording}
 
-| Setting | Default | Description |
+| Setting | Default | Notes |
 |---|---|---|
-| Record on Motion | on | Save a clip when motion is detected |
-| Record on Doorbell | on | Save a clip when the doorbell is pressed |
-| Clip Duration (seconds) | 60 | Length of each clip (10–300) |
-| Clip Retention (days) | 30 | Auto-delete recordings older than this (0 = keep forever) |
+| Record on Motion | on | |
+| Record on Doorbell | on | |
+| Clip Duration | 60 s | Clamped 10–300 |
+| Clip Retention | 30 days | `0` = keep forever |
 
-See [Recording & NAS](/guides/recording).
+Clips: `data/videos/<device_id>/`. See [Recording & NAS](/guides/recording).
 
-## Push Notifications {#notifications}
+## Notifications {#notifications}
 
-| Setting | Default | Description |
+| Setting | Default | Notes |
 |---|---|---|
-| Notification URL | — | ntfy.sh topic URL or Gotify `/message?token=TOKEN` URL |
-| Notify on Motion | on | Push on motion events |
-| Notify on Doorbell | on | Push when the doorbell rings |
-| Notify on Low Battery | on | Alert when a battery drops below the threshold |
-| Low Battery Threshold (%) | 20 | Battery level that triggers the alert |
-| Notify on Connection Lost | on | Alert when a device goes offline |
+| This device (Web Push) | — | Needs HTTPS / PWA — [Phone](/guide/phone) |
+| Dashboard address | empty | HTTPS URL for deep links + VAPID `sub` |
+| Notification URL | empty | ntfy or Gotify |
+| Notify on Motion / Doorbell / Person / Low battery / Connection lost | on (person on) | |
+| Low battery threshold | 20% | |
+| Motion cooldown | 5 min | Per camera between motion alerts |
+| Quiet hours | off | Local start/end, optional “allow ding” |
+| Muted cameras | none | Never alert |
+| Snooze | off | Pause all alerts for a while — [Phone](/guide/phone#snooze) |
 
-See [Push notifications](/guides/notifications).
+## Two-way talk
+
+Separate Ring sign-in stored in `data/webapp/talk-auth.json` (not the ring-mqtt token). Requires HTTPS for the mic. See [Phone](/guide/phone#two-way-talk-microphone) and [two-way talk notes](/development/two-way-talk).
 
 ## Home Assistant
 
-| Setting | Default | Description |
+| Setting | Default | Notes |
 |---|---|---|
-| URL | — | Your Home Assistant address, e.g. `http://homeassistant.local:8123` |
-| Long-Lived Access Token | — | Token created in HA under Profile → Security |
-| Entity Filter | `ring, doorbell` | Comma-separated terms matched against entity IDs and friendly names |
+| URL | empty | e.g. `http://homeassistant.local:8123` |
+| Long-lived access token | empty | HA → Profile → Security |
+| Entity filter | blank → `ring,doorbell` | Comma-separated match terms |
 
-See [Home Assistant](/guides/home-assistant).
+## App access {#access}
 
-## App Access {#access}
-
-| Setting | Default | Description |
+| Setting | Default | Notes |
 |---|---|---|
-| Password Protection | off | Puts a login screen in front of the dashboard. The password is stored as a bcrypt hash. |
+| Password protection | off | bcrypt hash in settings; cookie sessions ~30 days |
 
-To change it later you need the **Current Password**.
+One shared password; many concurrent sessions. Changing the password clears existing sessions. Use this if the UI is reachable beyond your LAN — plus HTTPS ([Exposing](/guide/exposing)).

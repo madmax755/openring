@@ -12,8 +12,11 @@ function sidebarEn(): DefaultTheme.SidebarItem[] {
       items: [
         { text: 'Introduction', link: '/' },
         { text: 'Installation', link: '/guide/installation' },
-        { text: 'Updating', link: '/guide/updating' },
+        { text: 'Phone setup', link: '/guide/phone' },
+        { text: 'Exposing openring', link: '/guide/exposing' },
+        { text: 'Updating & backups', link: '/guide/updating' },
         { text: 'Architecture', link: '/guide/architecture' },
+        { text: 'FAQ', link: '/faq' },
       ],
     },
     {
@@ -133,7 +136,9 @@ export default defineConfig({
       themeConfig: {
         nav: [
           { text: 'Home', link: SITE, target: '_self', rel: '', noIcon: true },
-          { text: 'Guide', link: '/guide/installation', activeMatch: '^/(guide|configuration|guides)/' },
+          { text: 'Install', link: '/guide/installation', activeMatch: '^/guide/' },
+          { text: 'Phone', link: '/guide/phone' },
+          { text: 'FAQ', link: '/faq' },
           { text: 'Troubleshooting', link: '/troubleshooting' },
           { text: 'Changelog', link: REPO + '/blob/main/CHANGELOG.md' },
         ],
