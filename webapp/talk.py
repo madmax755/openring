@@ -71,6 +71,9 @@ GO2RTC_RTSP_URL = os.getenv("GO2RTC_RTSP_URL", "")
 # Sent to the browser with errors that a sign-in fixes, so the camera card can
 # offer one instead of a "Try again" that would fail the same way.
 SETUP_NEEDED = "setup"
+# Sent with an error that a new attempt fixes by itself (go2rtc no longer had
+# the Ring client for the key; the next registration rolls over).
+RETRY = "retry"
 
 
 def _main():
@@ -664,6 +667,13 @@ async def talk_disable():
     return {"success": True}
 
 
+def _error_value(text: str) -> str:
+    try:
+        return str(json.loads(text).get("value") or text)
+    except Exception:
+        return text
+
+
 async def _send_error(websocket: WebSocket, text: str, code: str | None = None) -> None:
     message = {"type": "error", "value": text}
     if code:
@@ -779,6 +789,17 @@ async def _live_session(websocket: WebSocket, src: str) -> None:
                         if isinstance(message, bytes):
                             continue
                         text = redact(message, entry.key)
+                        if ('"type":"error"' in message.replace(" ", "")
+                                and _AUTH_FAILURE.search(message)):
+                            # Not proof that the stored token is dead (it was
+                            # never given to a dial): go2rtc lost or refused its
+                            # cached client — after a go2rtc restart, typically.
+                            # The next viewer rolls over, which says for sure;
+                            # "retry" lets this one be that viewer at once.
+                            print(f"Ring live view on {src}: go2rtc reported {text[:300]}")
+                            invalidate_key()
+                            await _send_error(websocket, _error_value(text), RETRY)
+                            continue
                         await websocket.send_text(text)
                         if '"webrtc/answer"' in message:
                             # Ring's session is up (go2rtc answers only after
@@ -792,12 +813,6 @@ async def _live_session(websocket: WebSocket, src: str) -> None:
                                     {"type": "webrtc/candidate", "value": candidate}))
                         elif '"type":"error"' in message.replace(" ", ""):
                             print(f"Ring live view on {src}: go2rtc reported {text[:300]}")
-                            if _AUTH_FAILURE.search(message):
-                                # Not proof that the stored token is dead (it was
-                                # never given to a dial): go2rtc lost or refused its
-                                # cached client. The next viewer rolls over, which
-                                # says for sure.
-                                invalidate_key()
                 except Exception:
                     pass
 

@@ -93,7 +93,18 @@ function VideoPlayer({ streamName, label, snapshotUrl, onPictureChange, onTalkLi
     setStage(0)
   }, [streamName, attempt])
 
+  // go2rtc no longer had the Ring client the backend registered the stream
+  // with (go2rtc restarted): the backend has noticed, and a new attempt rolls
+  // the sign-in over. Done once without bothering the viewer.
+  const retried = useRef(false)
+
   const fail = useCallback((why: string, code?: string) => {
+    if (code === 'retry' && !retried.current) {
+      retried.current = true
+      console.info(`Live view of ${label}: ${why}; trying again`)
+      setAttempt(n => n + 1)
+      return
+    }
     console.warn(`Live view of ${label}: ${why}`)
     setReason(why)
     setHasPicture(false)

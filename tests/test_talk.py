@@ -887,6 +887,8 @@ def test_go2rtc_errors_reach_the_browser_redacted(app, talk, front_door, go2rtc,
     assert key not in message and "stored-rt" not in message
     assert talk.load_state()["token"] not in message
     assert json.loads(message)["type"] == "error"
+    # The browser may try once more at once: that attempt rolls the key over.
+    assert json.loads(message)["code"] == "retry"
     # go2rtc lost or refused its client for the key: the next viewer rolls
     # over, but the stored token is not declared dead on that alone.
     assert not talk.key_is_fresh()
@@ -901,6 +903,20 @@ def test_a_live_view_is_refused_for_an_unknown_stream(app, talk, front_door, go2
         message = ws.receive_json()
     assert message["type"] == "error" and "code" not in message
     assert go2rtc.calls == []
+
+
+def test_other_go2rtc_errors_are_relayed_as_they_are(app, talk, front_door, go2rtc, no_hold,
+                                                    monkeypatch):
+    from fastapi.testclient import TestClient
+    monkeypatch.setattr(app, "STREAM_LINGER_SECONDS", 0)
+    enable_directly(talk)
+    error = {"type": "error", "value": "webrtc/offer: codecs not matched"}
+    monkeypatch.setattr(talk.ws_lib, "connect", lambda url: FakeUpstream(url, error))
+    with TestClient(app.app).websocket_connect("/ws/ring?src=front_door") as ws:
+        ws.receive_json()                                  # stage
+        ws.send_text(offer())
+        assert ws.receive_json() == error
+    assert talk.key_is_fresh()
 
 
 def test_the_live_view_has_no_time_limit_of_its_own(app, talk, front_door, go2rtc, upstream,
