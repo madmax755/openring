@@ -1,11 +1,11 @@
 # Home Assistant
 
-Ring Off can show your Ring-related Home Assistant entities in its own **HA** panel.
+openring can show your Ring-related Home Assistant entities in its own **HA** panel.
 
 ## Connect Home Assistant
 
 1. In Home Assistant, open your **Profile → Security** and create a **Long-Lived Access Token**.
-2. In Ring Off, open **Settings** and enter your HA address under **Home Assistant → URL**, e.g. `http://homeassistant.local:8123`.
+2. In openring, open **Settings** and enter your HA address under **Home Assistant → URL**, e.g. `http://homeassistant.local:8123`.
 3. Paste the token into **Long-Lived Access Token** and save.
 
 The **HA** panel in the sidebar (bottom bar on phones) then lists matching entities.
@@ -23,4 +23,4 @@ ring, doorbell, klingel, haustür
 Home Assistant can also read ring-mqtt's devices directly over MQTT. You have two options:
 
 - **Use Home Assistant's broker for everything** — see [Existing MQTT broker](/guides/mqtt-broker).
-- **Publish Ring Off's bundled broker** to Home Assistant — add a password first, then publish port 1883. See [Securing Mosquitto](/configuration/ports#securing-mosquitto).
+- **Publish openring's bundled broker** to Home Assistant — add a password first, then publish port 1883. See [Securing Mosquitto](/configuration/ports#securing-mosquitto).

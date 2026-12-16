@@ -3,7 +3,7 @@
 Öffne **Settings** über das Zahnrad im Dashboard. Die Einstellungen werden in `data/webapp/settings.json` gespeichert und gelten sofort – ein Neustart ist nicht nötig.
 
 ::: info Oberfläche auf Englisch
-Ring Off selbst ist auf Englisch. Die Namen der Einstellungen stehen hier deshalb so, wie du sie in der App siehst.
+openring selbst ist auf Englisch. Die Namen der Einstellungen stehen hier deshalb so, wie du sie in der App siehst.
 :::
 
 ## Ring Account {#ring-account}

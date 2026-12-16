@@ -5,7 +5,7 @@ Das Live-Bild liefert **go2rtc**, das die internen RTSP-Streams von ring-mqtt an
 ## So startet ein Stream {#how-a-stream-starts}
 
 1. Du öffnest eine Kamerakarte. Sie zeigt zuerst das letzte Vorschaubild.
-2. Startest du den Stream, weckt Ring Off die Kamera und wartet, bis sie wirklich Bild liefert – bis zu [`STREAM_WAKE_TIMEOUT`](/de/configuration/environment#commonly-changed) Sekunden (standardmäßig 60).
+2. Startest du den Stream, weckt openring die Kamera und wartet, bis sie wirklich Bild liefert – bis zu [`STREAM_WAKE_TIMEOUT`](/de/configuration/environment#commonly-changed) Sekunden (standardmäßig 60).
 3. Der Player von go2rtc handelt die beste Übertragung aus, die Browser und Netz erlauben: **WebRTC**, dann **MSE**, dann **MJPEG**.
 
 WebRTC-Video geht direkt vom Browser zu go2rtc auf Port **8555** (TCP und UDP). Signalisierung und Player-Skript laufen über die Webapp auf Port 8080. Siehe [Ports & Sicherheit](/de/configuration/ports).
@@ -16,13 +16,13 @@ Jede Kamerakarte hat einen **MJPEG**-Knopf. MJPEG wird von der Webapp mit ffmpeg
 
 ## Automatische Erkennung {#auto-discovery}
 
-Normalerweise musst du nichts einrichten. Ring Off beobachtet MQTT und trägt jede Kamera automatisch in `config/go2rtc.yaml` ein. Stack starten, anmelden – nach wenigen Sekunden sind die Kameras da.
+Normalerweise musst du nichts einrichten. openring beobachtet MQTT und trägt jede Kamera automatisch in `config/go2rtc.yaml` ein. Stack starten, anmelden – nach wenigen Sekunden sind die Kameras da.
 
 Umbenennen oder ausblenden geht unter **Settings → Cameras**, ganz ohne Dateien zu bearbeiten.
 
 ## Akku-Kameras {#battery-cameras}
 
-Akku-Klingeln schlafen, um Strom zu sparen, und brauchen teils 20 Sekunden oder mehr bis zum ersten Bild. Ring Off wartet auf die Kamera, bevor es den Stream an go2rtc übergibt; im Log der Webapp steht dann `Camera <id> awake after …s`.
+Akku-Klingeln schlafen, um Strom zu sparen, und brauchen teils 20 Sekunden oder mehr bis zum ersten Bild. openring wartet auf die Kamera, bevor es den Stream an go2rtc übergibt; im Log der Webapp steht dann `Camera <id> awake after …s`.
 
 Braucht eine Kamera regelmäßig länger als eine Minute, erhöhe den Wert für **Webapp und Recorder**:
 
@@ -52,7 +52,7 @@ Port 8555 muss vom Browser direkt erreichbar sein; er wird nicht über HTTP weit
 
 ## go2rtc-Einträge von Hand {#manual-go2rtc-entries}
 
-`config/go2rtc.yaml` von Hand zu bearbeiten ist nur für Sonderfälle gedacht, etwa Streams, die auf andere Hardware zeigen. Einträge, die Ring Off nicht selbst angelegt hat, lässt es in Ruhe.
+`config/go2rtc.yaml` von Hand zu bearbeiten ist nur für Sonderfälle gedacht, etwa Streams, die auf andere Hardware zeigen. Einträge, die openring nicht selbst angelegt hat, lässt es in Ruhe.
 
 ### Geräte-IDs finden {#finding-device-ids}
 
@@ -83,7 +83,7 @@ docker compose restart go2rtc webapp
 ```
 
 ::: info Zugangsdaten
-Lass sie weg. Der interne RTSP-Server von ring-mqtt läuft ohne Anmeldung, solange in `data/ring-mqtt/config.json` kein `livestream_user` / `livestream_pass` gesetzt ist – und wenn doch, trägt Ring Off sie automatisch (URL-kodiert) in deine Stream-URLs ein und hält sie aktuell. Es sind **nicht** deine Ring-Zugangsdaten.
+Lass sie weg. Der interne RTSP-Server von ring-mqtt läuft ohne Anmeldung, solange in `data/ring-mqtt/config.json` kein `livestream_user` / `livestream_pass` gesetzt ist – und wenn doch, trägt openring sie automatisch (URL-kodiert) in deine Stream-URLs ein und hält sie aktuell. Es sind **nicht** deine Ring-Zugangsdaten.
 :::
 
 Kein Bild? Siehe [Kein Live-Bild / schwarzer Bildschirm](/de/troubleshooting#no-live-stream-black-screen).

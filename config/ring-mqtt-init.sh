@@ -58,7 +58,7 @@ console.log('ring-mqtt-init: patched config.json with missing MQTT defaults');
 "
 fi
 
-# ── Pick up a token written by the Ring Off setup wizard ─────────────────────
+# ── Pick up a token written by the openring setup wizard ─────────────────────
 # When ring-mqtt starts without a token it serves its web UI and then waits
 # only for a token submitted through that UI. It never re-reads ring-state.json
 # (lib/main.js → handleNoToken), and its 60-second retry applies only to a token

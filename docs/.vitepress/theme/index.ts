@@ -3,7 +3,7 @@ import DefaultTheme from 'vitepress/theme'
 import { useData } from 'vitepress'
 import './custom.css'
 
-const SITE = 'https://m4rcelnoel.github.io/ring-off/'
+const SITE = 'https://madmax755.github.io/ring-off/'
 
 // The default footer is hidden on pages with a sidebar, which is every docs
 // page here, so the privacy link goes under the content instead.

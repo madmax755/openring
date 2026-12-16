@@ -1,8 +1,8 @@
 # Introduction
 
-Ring Off is a self-hosted dashboard for Ring doorbells and cameras. It gives you live streams, motion and doorbell recordings stored on your own disk, push notifications and battery/WiFi status — without a Ring Protect subscription.
+openring is a self-hosted dashboard for Ring doorbells and cameras. It gives you live streams, motion and doorbell recordings stored on your own disk, push notifications and battery/WiFi status — without a Ring Protect subscription.
 
-![Ring Off dashboard](https://m4rcelnoel.github.io/ring-off/webinterface.png)
+![openring dashboard](https://madmax755.github.io/ring-off/webinterface.png)
 
 ## What you get
 
@@ -36,8 +36,8 @@ Ring Off is a self-hosted dashboard for Ring doorbells and cameras. It gives you
 | Ring Video Doorbell 3 | ✅ Tested |
 | Ring Video Doorbell (2nd Gen) | ✅ Reported working |
 
-Other Ring cameras that work with [ring-mqtt](https://github.com/tsightler/ring-mqtt) should work too — battery cameras, wired doorbells, indoor and outdoor cameras. If you've tested another model, please [open a pull request](https://github.com/m4rcelnoel/ring-off/pulls).
+Other Ring cameras that work with [ring-mqtt](https://github.com/tsightler/ring-mqtt) should work too — battery cameras, wired doorbells, indoor and outdoor cameras. If you've tested another model, please [open a pull request](https://github.com/madmax755/ring-off/pulls).
 
 ::: info Does my camera still talk to Ring?
-Yes. Ring cameras always connect through the Ring cloud; there is no way around that. Ring Off fetches video and events through ring-mqtt and stores clips, events and settings only on your machine.
+Yes. Ring cameras always connect through the Ring cloud; there is no way around that. openring fetches video and events through ring-mqtt and stores clips, events and settings only on your machine.
 :::

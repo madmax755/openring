@@ -14,7 +14,7 @@ import { ThemeSegmented } from '@/components/ThemeToggle'
 import { api, errorMessage } from '@/lib/api'
 import { isIos, isStandalone, promptInstall, usePwa } from '@/lib/pwa'
 import { seedSnooze } from '@/lib/snooze'
-import { APP_AUTHOR, APP_REPO, APP_VERSION, APP_YEAR } from '@/version'
+import { APP_AUTHOR, APP_NAME, APP_REPO, APP_VERSION, APP_YEAR } from '@/version'
 import type { Camera, Settings } from '@/types'
 
 interface Props {
@@ -279,7 +279,7 @@ export default function SettingsSheet({ open, onOpenChange, onCamerasChanged, ca
 
             <Section icon={Info} title="About">
               <div className="px-4 py-3.5 text-[13px] text-muted-foreground">
-                <p><span className="font-medium text-foreground">Ring Off {APP_VERSION}</span> · © {APP_YEAR} {APP_AUTHOR}</p>
+                <p><span className="font-medium text-foreground">{APP_NAME} {APP_VERSION}</span> · © {APP_YEAR} {APP_AUTHOR}</p>
                 <p className="mt-1">Powered by ring-mqtt, go2rtc, FastAPI and React.</p>
                 <a href={APP_REPO} target="_blank" rel="noopener noreferrer"
                   className="mt-2 inline-block font-medium text-primary underline-offset-4 hover:underline">
@@ -325,11 +325,11 @@ function InstallSection() {
   const ios = isIos()
   if (!installPrompt && !ios) return null
   return (
-    <Section icon={Smartphone} title="App" description="Open Ring Off from your home screen, full screen, like any app.">
+    <Section icon={Smartphone} title="App" description={`Open ${APP_NAME} from your home screen, full screen, like any app.`}>
       {installPrompt ? (
         <div className="p-3">
           <Button className="h-11 w-full rounded-xl" onClick={() => { void promptInstall() }}>
-            <Download className="h-4 w-4" /> Install Ring Off
+            <Download className="h-4 w-4" /> Install {APP_NAME}
           </Button>
         </div>
       ) : (

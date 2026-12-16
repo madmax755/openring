@@ -2,8 +2,8 @@ import { defineConfig, type DefaultTheme } from 'vitepress'
 
 // The landing page (site/) lives at /ring-off/, these docs at /ring-off/docs/.
 // See .github/workflows/pages.yml for how both are put together.
-const SITE = 'https://m4rcelnoel.github.io/ring-off/'
-const REPO = 'https://github.com/m4rcelnoel/ring-off'
+const SITE = 'https://madmax755.github.io/ring-off/'
+const REPO = 'https://github.com/madmax755/ring-off'
 
 function sidebarEn(): DefaultTheme.SidebarItem[] {
   return [
@@ -85,7 +85,7 @@ function sidebarDe(): DefaultTheme.SidebarItem[] {
 
 export default defineConfig({
   base: '/ring-off/docs/',
-  title: 'Ring Off',
+  title: 'openring',
   cleanUrls: true,
   lastUpdated: true,
   srcExclude: ['README.md'],
@@ -129,7 +129,7 @@ export default defineConfig({
     root: {
       label: 'English',
       lang: 'en',
-      description: 'Documentation for Ring Off – self-hosted Ring doorbell management without a subscription.',
+      description: 'Documentation for openring – self-hosted Ring doorbell management without a subscription.',
       themeConfig: {
         nav: [
           { text: 'Home', link: SITE, target: '_self', rel: '', noIcon: true },
@@ -149,7 +149,7 @@ export default defineConfig({
       label: 'Deutsch',
       lang: 'de',
       link: '/de/',
-      description: 'Dokumentation für Ring Off – Ring-Klingel selbst gehostet, ohne Abo.',
+      description: 'Dokumentation für openring – Ring-Klingel selbst gehostet, ohne Abo.',
       themeConfig: {
         nav: [
           { text: 'Startseite', link: SITE, target: '_self', rel: '', noIcon: true },

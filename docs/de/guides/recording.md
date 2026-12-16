@@ -59,7 +59,7 @@ Die NAS-Freigabe muss auf dem Docker-Host eingehängt sein (z. B. über `/etc/fs
 
 ## Aufnahmen abschalten {#turning-recording-off}
 
-Um Ring Off ganz ohne Aufnahmen zu betreiben, deaktiviere den Recorder in `docker-compose.override.yml`:
+Um openring ganz ohne Aufnahmen zu betreiben, deaktiviere den Recorder in `docker-compose.override.yml`:
 
 ```yaml
 services:

@@ -59,7 +59,7 @@ The NAS share must be mounted on the Docker host (e.g. via `/etc/fstab`) before 
 
 ## Turning recording off
 
-To run Ring Off without recording at all, disable the recorder service in `docker-compose.override.yml`:
+To run openring without recording at all, disable the recorder service in `docker-compose.override.yml`:
 
 ```yaml
 services:

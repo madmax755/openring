@@ -81,5 +81,5 @@ docker compose up -d
 | `APP_VERSION` | webapp | from the image | Overrides the version shown in the UI and sent to Ring. Normally written into the image at build time. |
 
 ::: info ring-mqtt itself
-ring-mqtt is configured through `data/ring-mqtt/config.json`, not through these variables. Ring Off's init script (`config/ring-mqtt-init.sh`) fills in missing fields on every start. To point ring-mqtt at another broker, see [Existing MQTT broker](/guides/mqtt-broker).
+ring-mqtt is configured through `data/ring-mqtt/config.json`, not through these variables. openring's init script (`config/ring-mqtt-init.sh`) fills in missing fields on every start. To point ring-mqtt at another broker, see [Existing MQTT broker](/guides/mqtt-broker).
 :::

@@ -1,6 +1,6 @@
 # Push notifications
 
-Ring Off can push alerts to your phone through **ntfy** or **Gotify**. Paste the endpoint URL into **Settings → Notification URL** and choose which events should notify you.
+openring can push alerts to your phone through **ntfy** or **Gotify**. Paste the endpoint URL into **Settings → Notification URL** and choose which events should notify you.
 
 ## ntfy
 
@@ -38,6 +38,6 @@ https://gotify.yourhost.com/message?token=YOUR_APP_TOKEN
 
 The setup wizard's **Alerts** step has a **Send a test notification** button that reports the exact HTTP status. Open it via **Settings → Run setup again**.
 
-The request is sent from the **server**, not your browser — the notification service must be reachable from the machine running Ring Off.
+The request is sent from the **server**, not your browser — the notification service must be reachable from the machine running openring.
 
 Nothing arriving? See [Push notifications are not delivered](/troubleshooting#push-notifications-are-not-delivered).

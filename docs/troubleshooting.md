@@ -35,7 +35,7 @@ The setup wizard's **Checks** step runs the same health checks from the browser:
    ```bash
    docker compose logs go2rtc | grep -i "error\|rtsp"
    ```
-2. **Check the stream URLs in `config/go2rtc.yaml`.** They must match `livestream_user` / `livestream_pass` in `data/ring-mqtt/config.json` (no credentials at all if those keys are absent). Ring Off rewrites them automatically on start and whenever the dashboard loads. Literal `${RTSP_USER}` placeholders mean you're on a version older than 1.3.0.
+2. **Check the stream URLs in `config/go2rtc.yaml`.** They must match `livestream_user` / `livestream_pass` in `data/ring-mqtt/config.json` (no credentials at all if those keys are absent). openring rewrites them automatically on start and whenever the dashboard loads. Literal `${RTSP_USER}` placeholders mean you're on a version older than 1.3.0.
 3. **Check the device IDs.** Run the MQTT subscriber above and compare the IDs with `config/go2rtc.yaml`.
 4. **Check the stream host.** Entries must name a host go2rtc itself can resolve — normally `ring-mqtt`. `localhost` there means the file was written by a backend running outside Docker; set `GO2RTC_RTSP_HOST=ring-mqtt` (the default) and restart the webapp, which repairs existing entries.
 5. **Check go2rtc kept its WebRTC listener.** `docker compose logs go2rtc` should show **both**:
@@ -49,7 +49,7 @@ The setup wizard's **Checks** step runs the same health checks from the browser:
 8. **Battery cameras that wake slowly** can take 20 s or more for the first frame. The webapp log shows `Camera <id> awake after …s`. If a camera regularly needs longer, raise [`STREAM_WAKE_TIMEOUT`](/guides/streaming#battery-cameras) for the webapp and the recorder.
 
 ::: details Upgrading from 1.2.5 or older
-The `${RTSP_USER}` placeholders came from `.env`, and your Ring account email/password were never the right credentials — an unescaped `@` also made the URL unparseable. Ring Off now repairs existing entries on start, and `.env` is no longer used.
+The `${RTSP_USER}` placeholders came from `.env`, and your Ring account email/password were never the right credentials — an unescaped `@` also made the URL unparseable. openring now repairs existing entries on start, and `.env` is no longer used.
 :::
 
 ## No motion or ding events
@@ -91,7 +91,7 @@ The `${RTSP_USER}` placeholders came from `.env`, and your Ring account email/pa
 
 **Cause:** ring-mqtt has never been authenticated. This is expected on a fresh install.
 
-**Fix:** Sign in through the Ring Off web UI on port 8080. It performs the OAuth exchange (including 2FA), writes the refresh token to `data/ring-mqtt/ring-state.json`, and `config/ring-mqtt-init.sh` restarts ring-mqtt within a few seconds so it loads the token. You only need to do this once.
+**Fix:** Sign in through the openring web UI on port 8080. It performs the OAuth exchange (including 2FA), writes the refresh token to `data/ring-mqtt/ring-state.json`, and `config/ring-mqtt-init.sh` restarts ring-mqtt within a few seconds so it loads the token. You only need to do this once.
 
 ::: info `ring-state.json`, not `config.json`
 ring-mqtt reads the token from the state file; `config.json` has no `ring_token` field. Before 1.3.0 the web UI wrote it to the wrong file, so signing in appeared to succeed while ring-mqtt stayed unauthenticated.
@@ -150,4 +150,4 @@ docker compose restart mosquitto
 
 ## Still stuck?
 
-[Open an issue](https://github.com/m4rcelnoel/ring-off/issues) with your Ring Off version, the camera model and the relevant lines from `docker compose logs`.
+[Open an issue](https://github.com/madmax755/ring-off/issues) with your openring version, the camera model and the relevant lines from `docker compose logs`.

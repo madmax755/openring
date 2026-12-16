@@ -10,7 +10,7 @@ webrtc:
 # ── Streams ───────────────────────────────────────────────────────────────────
 # You do not normally need to touch this file.
 #
-# Ring Off creates config/go2rtc.yaml on first start and adds one entry per
+# openring creates config/go2rtc.yaml on first start and adds one entry per
 # camera as it is discovered via MQTT, using the RTSP credentials that ring-mqtt
 # generates for its own internal RTSP server. Those credentials are read from
 # data/ring-mqtt/config.json — they are NOT your Ring account login, and they no
@@ -25,6 +25,6 @@ webrtc:
 #
 #   front_door: rtsp://ring-mqtt:8554/DEVICE_ID_live
 #
-# Ring Off keeps the credentials in existing entries up to date automatically.
+# openring keeps the credentials in existing entries up to date automatically.
 
 streams:

@@ -1,8 +1,8 @@
 # Einführung
 
-Ring Off ist ein selbst gehostetes Dashboard für Ring-Türklingeln und -Kameras. Du bekommst Live-Bild, Aufnahmen bei Bewegung und Klingeln auf deiner eigenen Festplatte, Push-Benachrichtigungen sowie Akku- und WLAN-Status – ohne Ring-Protect-Abo.
+openring ist ein selbst gehostetes Dashboard für Ring-Türklingeln und -Kameras. Du bekommst Live-Bild, Aufnahmen bei Bewegung und Klingeln auf deiner eigenen Festplatte, Push-Benachrichtigungen sowie Akku- und WLAN-Status – ohne Ring-Protect-Abo.
 
-![Ring-Off-Dashboard](https://m4rcelnoel.github.io/ring-off/webinterface.png)
+![openring-Dashboard](https://madmax755.github.io/ring-off/webinterface.png)
 
 ## Was du bekommst
 
@@ -36,8 +36,8 @@ Ring Off ist ein selbst gehostetes Dashboard für Ring-Türklingeln und -Kameras
 | Ring Video Doorbell 3 | ✅ getestet |
 | Ring Video Doorbell (2nd Gen) | ✅ läuft laut Nutzer |
 
-Andere Ring-Kameras, die mit [ring-mqtt](https://github.com/tsightler/ring-mqtt) funktionieren, sollten ebenfalls laufen – Akku-Kameras, kabelgebundene Klingeln, Innen- und Außenkameras. Wenn du ein weiteres Modell getestet hast, freue ich mich über einen [Pull Request](https://github.com/m4rcelnoel/ring-off/pulls).
+Andere Ring-Kameras, die mit [ring-mqtt](https://github.com/tsightler/ring-mqtt) funktionieren, sollten ebenfalls laufen – Akku-Kameras, kabelgebundene Klingeln, Innen- und Außenkameras. Wenn du ein weiteres Modell getestet hast, freue ich mich über einen [Pull Request](https://github.com/madmax755/ring-off/pulls).
 
 ::: info Spricht meine Kamera noch mit Ring?
-Ja. Ring-Kameras verbinden sich immer über die Ring-Cloud, das lässt sich nicht umgehen. Ring Off holt Bild und Ereignisse über ring-mqtt ab und speichert Clips, Ereignisse und Einstellungen ausschließlich bei dir.
+Ja. Ring-Kameras verbinden sich immer über die Ring-Cloud, das lässt sich nicht umgehen. openring holt Bild und Ereignisse über ring-mqtt ab und speichert Clips, Ereignisse und Einstellungen ausschließlich bei dir.
 :::

@@ -14,13 +14,13 @@ Work lands on `staging` first; `main` only ever receives merges from it.
 
 ```yaml
 services:
-  webapp:   { image: ghcr.io/m4rcelnoel/ring-off-webapp:staging }
-  recorder: { image: ghcr.io/m4rcelnoel/ring-off-recorder:staging }
+  webapp:   { image: ghcr.io/madmax755/ring-off-webapp:staging }
+  recorder: { image: ghcr.io/madmax755/ring-off-recorder:staging }
 ```
 
 ## Build from source
 
-`docker-compose.yml` uses pre-built images from GHCR. Use the dev override to build locally instead:
+`docker-compose.yml` still lists historical upstream GHCR image names. For openring, build locally (recommended) with the dev override:
 
 ```bash
 docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d
@@ -90,4 +90,4 @@ English pages live in `docs/`, German translations in `docs/de/` with the same f
 | [ffmpeg](https://ffmpeg.org) | LGPL/GPL | Transcoding and recording |
 | [React](https://react.dev), [Vite](https://vitejs.dev), [Tailwind CSS](https://tailwindcss.com), [Radix UI](https://www.radix-ui.com) | MIT | Frontend |
 
-The full list is in the [README](https://github.com/m4rcelnoel/ring-off#credits--open-source-libraries).
+The full list is in the [README](https://github.com/madmax755/ring-off#credits--open-source-libraries).

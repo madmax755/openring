@@ -27,7 +27,7 @@ services:
     entrypoint: ["/bin/sh", "/ring-mqtt-init.sh"]
     # Neither port is published. 8554 is the RTSP server, reached over the Docker
     # network by go2rtc and the recorder. 55123 is ring-mqtt's own token setup
-    # UI, which has no authentication and is no longer needed — the Ring Off
+    # UI, which has no authentication and is no longer needed — the openring
     # setup wizard does the sign-in. To use it as a fallback, temporarily
     # publish 55123 in docker-compose.override.yml.
     volumes:
@@ -109,7 +109,7 @@ services:
       - VIDEO_PATH=/videos
       - TZ=${TZ:-UTC}
       # Address browsers use to reach port 8555 for WebRTC. Leave unset: it
-      # defaults to the host name you open Ring Off with. Only needed behind a
+      # defaults to the host name you open openring with. Only needed behind a
       # reverse proxy that runs on a different machine than this stack.
       # - WEBRTC_CANDIDATE_HOST=192.168.1.20
     depends_on:

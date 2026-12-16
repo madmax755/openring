@@ -16,14 +16,33 @@ Any machine that stays on works: a home server, a NAS with Docker, or a Raspberr
 ### 1. Clone the repository
 
 ```bash
-git clone https://github.com/m4rcelnoel/ring-off.git
+git clone https://github.com/madmax755/ring-off.git
 cd ring-off
 ```
 
-### 2. Start the stack
+### 2. Build and start the stack
+
+`docker-compose.yml` still lists historical upstream image names for deploy compatibility. **Build the webapp and recorder from this repository** instead of pulling those images as if they were openring releases:
 
 ```bash
+docker build -t ring-off-webapp:local ./webapp
+docker build -t ring-off-recorder:local ./recorder
+
+cat > docker-compose.override.yml <<'EOF'
+services:
+  webapp:
+    image: ring-off-webapp:local
+  recorder:
+    image: ring-off-recorder:local
+EOF
+
 docker compose up -d
+```
+
+For a local/dev machine you can instead use the dev override (it also publishes internal ports on localhost):
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --build
 ```
 
 ::: tip No config files to copy

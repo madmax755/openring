@@ -17,7 +17,7 @@ Only two ports are published. Everything else talks over the Docker network.
 WebRTC prefers UDP and falls back to TCP. Mapping only one leaves browsers unable to connect on networks that block the other.
 :::
 
-Ring Off tells the browser to reach 8555 on the same host name you opened the dashboard with. If you use a reverse proxy on a **different** machine, set [`WEBRTC_CANDIDATE_HOST`](/configuration/environment#commonly-changed) on the webapp to the Docker host's IP.
+openring tells the browser to reach 8555 on the same host name you opened the dashboard with. If you use a reverse proxy on a **different** machine, set [`WEBRTC_CANDIDATE_HOST`](/configuration/environment#commonly-changed) on the webapp to the Docker host's IP.
 
 ### Why the others stay closed
 
@@ -50,7 +50,7 @@ Then put the same user and password into ring-mqtt's `mqtt_url` (see [Existing M
 
 ## Dashboard password
 
-Switch on **Password Protection** in [Settings](/configuration/settings#access) to put a login screen in front of the dashboard. If you make Ring Off reachable from outside your home network, use it — and put a reverse proxy with HTTPS in front.
+Switch on **Password Protection** in [Settings](/configuration/settings#access) to put a login screen in front of the dashboard. If you make openring reachable from outside your home network, use it — and put a reverse proxy with HTTPS in front.
 
 ## Docker socket
 
