@@ -12,13 +12,15 @@ On a real phone (not `localhost`), **install**, **Web Push**, and **microphone**
 
 ## iPhone / iPad (Safari)
 
-1. Open openring in **Safari** over **https://…** (not Chrome’s share sheet for “Add to Home Screen”).
+1. Open openring in **Safari** over **https://…**.
 2. Tap **Share** → **Add to Home Screen** → Add.  
-3. Open openring **from the Home Screen icon** (standalone). The browser tab alone is not enough for reliable Web Push.
-4. **Web Push needs iOS 16.4 or later**, and the app must be installed as above.
-5. In the installed app: **Settings → Notifications → Enable on this device**, allow the system permission prompt, then **Send test**.
+3. Open openring **from the Home Screen icon**. iOS only delivers Web Push to the installed app, not a Safari tab.
+4. **Web Push needs iOS 16.4 or later.**
+5. In the installed app: **Settings → Notifications → Enable on this device**, tap **Allow** on the system prompt, then **Send test**.
 
-If Settings shows an “Add to Home Screen” guide instead of Enable, you are still in the browser tab — install first, then reopen from the icon.
+If Settings shows the “Add to Home Screen” steps instead of **Enable on this device**, you are still in the Safari tab. Install first, then reopen from the icon.
+
+If you tapped **Don’t Allow**, the button stays disabled. Re-allow in iOS **Settings → Notifications → openring**.
 
 ## Android (Chrome)
 
@@ -28,18 +30,22 @@ If Settings shows an “Add to Home Screen” guide instead of Enable, you are s
 
 ## Dashboard address
 
-Under **Settings → Notifications**, set **Dashboard address** to the HTTPS URL you use on the phone (there is a “Use this address” button when it matches the current origin).
+Under **Settings → Notifications → Links and other services**, set **Dashboard address** to the HTTPS URL you use on the phone. Open openring at that address and tap **Use this address (…)** to fill it in.
 
-That URL is used for notification deep links and, when it is `https://…`, as the VAPID JWT `sub` claim. See [Push notifications](/guides/notifications) and [Environment — VAPID](/configuration/environment#vapid-and-push-files).
+- It is where a tap on an **ntfy/Gotify** alert opens.  
+- When it is `https://…`, it is also the VAPID `sub` claim for Web Push.  
+- Web Push taps always open inside the app, whatever this is set to.
+
+On plain HTTP, the Notifications screen shows an **Open the secure address** button when this field holds an `https://` URL.
 
 ## Two-way talk (microphone)
 
-1. Complete **Settings → Two-way talk** (a separate Ring sign-in for go2rtc’s talk connection).  
-2. Open a camera’s large live view and use **Talk** (hold on phone, click on desktop).  
-3. The browser will ask for **microphone** permission.  
-4. If you see a message about needing a secure connection, you are on plain HTTP — switch to HTTPS.
+1. Turn on **Settings → Two-way talk**. It asks for one more Ring sign-in, because talk uses go2rtc’s own Ring connection.  
+2. Open a camera’s large live view and use the talk button: **Hold to talk** on a touch screen (let go to listen), **Click to talk** with a mouse.  
+3. Allow **microphone** access when the browser asks.  
+4. Limits: the mic is released after 1 minute of speaking, and a session ends after 4 minutes. Press again to carry on.
 
-Talk uses `window.isSecureContext`; there is no workaround in the app.
+A message about needing a secure connection means the page is on plain HTTP (`window.isSecureContext` is false). Switch to HTTPS; the app has no workaround.
 
 ## Snooze
 

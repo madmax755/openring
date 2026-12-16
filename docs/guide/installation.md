@@ -61,7 +61,7 @@ http://<server-ip>:8080
 
 <!-- TODO: screenshot — setup wizard Checks step -->
 
-## First run — setup wizard
+## First run — setup wizard {#setup-wizard}
 
 The wizard runs once (or again from **Settings → Run setup again**).
 
@@ -103,7 +103,7 @@ Settings for record-on-motion/ding, clip length, and retention live in **`data/w
 
 Full table and hardening: [Ports & security](/configuration/ports). Reaching openring from outside your LAN: [Exposing openring](/guide/exposing).
 
-## Optional: turn off live video or recording
+## Optional: turn off live video or recording {#optional-services}
 
 ```yaml
 # docker-compose.override.yml
@@ -114,7 +114,7 @@ services:
 
 Same pattern works for `go2rtc` if you only want events without live view.
 
-## Keep local edits out of `docker-compose.yml`
+## Keep local edits out of `docker-compose.yml` {#local-edits}
 
 Put NAS paths, ports, and env vars in **`docker-compose.override.yml`** (gitignored). Copy the example:
 

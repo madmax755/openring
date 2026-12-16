@@ -23,7 +23,7 @@ Do **not** publish Mosquitto (1883), go2rtc’s API (1984), or ring-mqtt’s tok
 
 Over `http://lan-ip:8080` everything else still works; Settings explains what is missing.
 
-## WebRTC candidate host (LAN / Tailscale / public)
+## WebRTC candidate host (LAN / Tailscale / public) {#webrtc-candidate-host}
 
 Live video ICE candidates always include the host from the browser’s request. Set **`WEBRTC_CANDIDATE_HOST`** on the **webapp** when that hostname is not a usable address for port 8555 (MagicDNS, reverse proxy on another machine, etc.). Comma-separated hosts/IPs are allowed — the browser ignores ones it cannot reach.
 
@@ -111,13 +111,26 @@ After HTTPS works: set **Dashboard address** in Settings, install the PWA, enabl
 
 1. Prefer Tailscale or another VPN over a raw public port.  
 2. Enable **Password protection** in Settings (bcrypt; one shared password; multiple browser sessions OK).  
-3. Use HTTPS for anything beyond your LAN.  
+3. Use HTTPS for anything beyond your LAN. The login cookie (`ring_session`, 30 days, `HttpOnly`, `SameSite=Lax`) is **not** flagged `Secure`, so over plain HTTP it travels unencrypted.  
 4. Do not mount the Docker socket on the webapp unless you understand the risk ([Ports](/configuration/ports#docker-socket)).  
 5. Do not publish the MQTT broker without a password.  
 6. Keep `data/` (tokens, VAPID keys, settings) off public shares.
+
+### Login lockout behind a proxy
+
+After **10 wrong passwords in 5 minutes** from one client address, logins from that address are refused (HTTP 429) until the window passes. The address is the TCP peer the webapp sees. With the stock image, uvicorn only trusts `X-Forwarded-For` from `127.0.0.1`, so behind a reverse proxy in another container or on another host **every visitor shares the proxy's address**. Someone hammering the login can then lock everyone out for up to five minutes.
+
+If that matters to you, uvicorn reads `FORWARDED_ALLOW_IPS` from the environment. Set it on the webapp to your proxy's IP so real client IPs are used. This is a uvicorn setting, not an openring one.
+
+```yaml
+services:
+  webapp:
+    environment:
+      - FORWARDED_ALLOW_IPS=172.18.0.5   # your proxy's address as the webapp sees it
+```
 
 ## Related
 
 - [Phone setup](/guide/phone)  
 - [Environment variables — WebRTC](/configuration/environment#webrtc)  
-- [Troubleshooting — live view](/troubleshooting#no-live-stream--black-screen)
+- [Troubleshooting — live view](/troubleshooting#no-live-stream-black-screen)

@@ -4,7 +4,7 @@ Open **Settings** (gear). Stored in `data/webapp/settings.json` — applies imme
 
 ## Ring account
 
-Shows whether ring-mqtt is signed in. **Run setup again** replays the [wizard](/guide/installation#first-run--setup-wizard) (re-check services or sign in to another account).
+Shows whether ring-mqtt is signed in. **Run setup again** replays the [wizard](/guide/installation#setup-wizard) (re-check services or sign in to another account).
 
 ## Cameras
 
@@ -25,9 +25,9 @@ Clips: `data/videos/<device_id>/`. See [Recording & NAS](/guides/recording).
 
 | Setting | Default | Notes |
 |---|---|---|
-| This device (Web Push) | — | Needs HTTPS / PWA — [Phone](/guide/phone) |
-| Dashboard address | empty | HTTPS URL for deep links + VAPID `sub` |
-| Notification URL | empty | ntfy or Gotify |
+| This device (Web Push) | Off | **Enable on this device** / **Send test** / **Disable on this device**. Needs HTTPS (and Home Screen install on iOS) — [Phone](/guide/phone) |
+| Dashboard address | empty | Under *Links and other services*. Where a tap on an **ntfy/Gotify** alert opens. If it is `https://…` it is also the VAPID `sub` claim. Web Push taps open in the app regardless. |
+| ntfy or Gotify URL | empty | Optional server-side channel, with **Send a test to this URL** |
 | Notify on Motion / Doorbell / Person / Low battery / Connection lost | on (person on) | |
 | Low battery threshold | 20% | |
 | Motion cooldown | 5 min | Per camera between motion alerts |
