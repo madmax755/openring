@@ -106,7 +106,7 @@ export default function Timeline({ events, cameras, lastEventAt, stickyClass = '
       return sig
     } catch (err) {
       if (seq !== loadSeq.current) return null
-      setLoadError(errorMessage(err, 'Could not load the recordings.'))
+      setLoadError(`Could not load the recordings: ${errorMessage(err, 'unknown error')}`)
       setClips(prev => prev ?? [])
       return null
     } finally {

@@ -122,7 +122,7 @@ export default function Dashboard({ onConnectionRefused }: Props) {
       setCamError(null)
     } catch (err) {
       if (seq !== loadSeq.current) return
-      setCamError(errorMessage(err, 'Could not load the cameras.'))
+      setCamError(`Could not load the cameras: ${errorMessage(err, 'unknown error')}`)
     } finally {
       if (seq === loadSeq.current) {
         setRefreshing(false)
