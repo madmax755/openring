@@ -372,7 +372,7 @@ export default function Dashboard({ onConnectionRefused }: Props) {
             <div role="alert"
               className="mb-4 flex items-center justify-between gap-3 rounded-2xl bg-destructive/10 px-4 py-3 text-sm text-destructive">
               <span>{camError}</span>
-              <Button size="sm" variant="outline" className="h-9 shrink-0 rounded-full" disabled={refreshing}
+              <Button size="sm" variant="outline" className="h-11 shrink-0 rounded-full px-4" disabled={refreshing}
                 onClick={() => loadCameras()}>
                 Retry
               </Button>

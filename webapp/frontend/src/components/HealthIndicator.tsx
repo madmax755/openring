@@ -114,7 +114,7 @@ export default function HealthIndicator({ connected, everConnected, cameraCount 
               </ul>
             )}
             {checkError && <p className="mb-3 text-xs text-destructive" role="alert">{checkError}</p>}
-            <Button variant="outline" size="sm" className="h-10 w-full rounded-xl" disabled={checking} onClick={runCheck}>
+            <Button variant="outline" size="sm" className="h-11 w-full rounded-xl" disabled={checking} onClick={runCheck}>
               {checking ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
               {check ? 'Check again' : 'Check all services'}
             </Button>

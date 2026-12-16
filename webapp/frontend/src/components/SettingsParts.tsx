@@ -70,7 +70,7 @@ export function NumberField({ id, value, min, max, suffix, onChange }: {
   return (
     <div className="flex shrink-0 items-center gap-2">
       <Input id={id} type="number" inputMode="numeric" min={min} max={max}
-        className="h-10 w-20 text-right tabular-nums" value={value} onChange={onChange} />
+        className="h-11 w-20 text-right tabular-nums" value={value} onChange={onChange} />
       <span className="w-9 text-[13px] text-muted-foreground">{suffix}</span>
     </div>
   )

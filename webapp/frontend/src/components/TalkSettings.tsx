@@ -92,7 +92,7 @@ export default function TalkSettings({ onChanged }: { onChanged?: () => void }) 
                 Client Devices.
               </p>
               <RingAuthForm target="talk" onSuccess={() => { setSigningIn(false); load(); onChanged?.() }} />
-              <Button variant="ghost" className="w-full text-muted-foreground" onClick={() => setSigningIn(false)}>
+              <Button variant="ghost" className="h-11 w-full rounded-xl text-muted-foreground" onClick={() => setSigningIn(false)}>
                 Cancel
               </Button>
             </div>

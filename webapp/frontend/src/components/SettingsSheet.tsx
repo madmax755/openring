@@ -287,7 +287,7 @@ export default function SettingsSheet({ open, onOpenChange, onCamerasChanged, ca
                 <p><span className="font-medium text-foreground">Ring Off {APP_VERSION}</span> · © {APP_YEAR} {APP_AUTHOR}</p>
                 <p className="mt-1">Powered by ring-mqtt, go2rtc, FastAPI and React.</p>
                 <a href={APP_REPO} target="_blank" rel="noopener noreferrer"
-                  className="mt-2 inline-block font-medium text-primary underline-offset-4 hover:underline">
+                  className="-mb-2 mt-1 inline-flex min-h-[44px] items-center font-medium text-primary underline-offset-4 hover:underline">
                   Source on GitHub
                 </a>
               </div>

@@ -134,7 +134,7 @@ function PreflightStep({ onNext }: { onNext: () => void }) {
     return (
       <div className="space-y-4">
         <p role="alert" className="text-sm text-destructive bg-destructive/10 rounded-md px-3 py-2">{error}</p>
-        <Button variant="outline" onClick={run} disabled={checking} className="w-full">
+        <Button variant="outline" onClick={run} disabled={checking} className="h-11 rounded-xl w-full">
           {checking ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
           Try again
         </Button>
@@ -163,11 +163,11 @@ function PreflightStep({ onNext }: { onNext: () => void }) {
       </div>
       {error && <p role="alert" className="text-sm text-destructive bg-destructive/10 rounded-md px-3 py-2">{error}</p>}
       <div className="flex gap-2">
-        <Button variant="outline" onClick={run} disabled={checking} className="flex-1">
+        <Button variant="outline" onClick={run} disabled={checking} className="h-11 rounded-xl flex-1">
           {checking ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
           Re-check
         </Button>
-        <Button onClick={onNext} disabled={!result.ok} className="flex-1">Continue</Button>
+        <Button onClick={onNext} disabled={!result.ok} className="h-11 rounded-xl flex-1">Continue</Button>
       </div>
       {!result.ok && (
         <p className="text-xs text-muted-foreground text-center">
@@ -265,7 +265,7 @@ function DiscoveryStep({ onNext }: { onNext: () => void }) {
         </div>
       )}
 
-      <Button onClick={onNext} className="w-full" disabled={nothingYet}>Continue</Button>
+      <Button onClick={onNext} className="h-11 rounded-xl w-full" disabled={nothingYet}>Continue</Button>
     </div>
   )
 }
@@ -350,7 +350,7 @@ function AlertsStep({ onNext }: { onNext: () => void }) {
     return (
       <div className="space-y-4">
         <p role="alert" className="text-sm text-destructive bg-destructive/10 rounded-md px-3 py-2">{error}</p>
-        <Button variant="outline" className="w-full" onClick={() => setLoadAttempt(n => n + 1)}>Try again</Button>
+        <Button variant="outline" className="h-11 rounded-xl w-full" onClick={() => setLoadAttempt(n => n + 1)}>Try again</Button>
       </div>
     )
   }
@@ -394,13 +394,13 @@ function AlertsStep({ onNext }: { onNext: () => void }) {
       <div className="grid grid-cols-2 gap-3">
         <div className="space-y-1.5">
           <Label htmlFor="w-duration" className="text-xs">Clip length (s)</Label>
-          <Input id="w-duration" type="number" min={10} max={300} className="h-8"
+          <Input id="w-duration" type="number" min={10} max={300} className="h-11"
             value={settings.record_duration}
             onChange={e => patch({ record_duration: parseInt(e.target.value) || 60 })} />
         </div>
         <div className="space-y-1.5">
           <Label htmlFor="w-retention" className="text-xs">Keep for (days)</Label>
-          <Input id="w-retention" type="number" min={0} className="h-8"
+          <Input id="w-retention" type="number" min={0} className="h-11"
             value={settings.retention_days}
             onChange={e => patch({ retention_days: parseInt(e.target.value) || 0 })} />
         </div>
@@ -408,13 +408,13 @@ function AlertsStep({ onNext }: { onNext: () => void }) {
 
       <div className="space-y-1.5">
         <Label htmlFor="w-notify" className="text-xs">Notification URL (optional)</Label>
-        <Input id="w-notify" type="url" placeholder="https://ntfy.sh/your-topic" className="h-8"
+        <Input id="w-notify" type="url" placeholder="https://ntfy.sh/your-topic" className="h-11"
           value={settings.notify_url}
           onChange={e => { patch({ notify_url: e.target.value }); setTestResult(null) }} />
         <p className="text-[10px] text-muted-foreground">
           ntfy.sh or Gotify. Push alerts for motion, doorbell, low battery and devices going offline.
         </p>
-        <Button type="button" variant="outline" size="sm" className="w-full"
+        <Button type="button" variant="outline" size="sm" className="h-11 w-full rounded-xl"
           disabled={testing || !settings.notify_url} onClick={test}>
           {testing && <Loader2 className="h-4 w-4 animate-spin" />}
           Send a test notification
@@ -430,7 +430,7 @@ function AlertsStep({ onNext }: { onNext: () => void }) {
 
       {error && <p role="alert" className="text-sm text-destructive bg-destructive/10 rounded-md px-3 py-2">{error}</p>}
 
-      <Button onClick={save} disabled={saving} className="w-full">
+      <Button onClick={save} disabled={saving} className="h-11 rounded-xl w-full">
         {saving && <Loader2 className="h-4 w-4 animate-spin" />}
         Continue
       </Button>
@@ -472,14 +472,14 @@ function DoneStep({ onFinish }: { onFinish: (password: string) => Promise<void> 
 
       <div className="space-y-1.5">
         <Label htmlFor="w-password" className="text-xs">Dashboard password (optional)</Label>
-        <Input id="w-password" type="password" placeholder="Leave blank to skip" className="h-8"
+        <Input id="w-password" type="password" placeholder="Leave blank to skip" className="h-11"
           autoComplete="new-password"
           value={password} onChange={e => setPassword(e.target.value)} />
       </div>
 
       {error && <p className="text-sm text-destructive bg-destructive/10 rounded-md px-3 py-2">{error}</p>}
 
-      <Button className="w-full" disabled={saving} onClick={done}>
+      <Button className="h-11 rounded-xl w-full" disabled={saving} onClick={done}>
         {saving && <Loader2 className="h-4 w-4 animate-spin" />}
         {password ? 'Set password and open the dashboard' : 'Open the dashboard'}
       </Button>

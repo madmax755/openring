@@ -104,7 +104,7 @@ export default function CameraEditor({ onSaved, confirmInline = false }: Props) 
                 disabled={!on}
                 onChange={e => update(cam.device_id, { name: e.target.value })}
                 placeholder="Front door"
-                className="h-10"
+                className="h-11"
               />
               <p className="text-[10px] text-muted-foreground truncate">
                 {cam.device_id}

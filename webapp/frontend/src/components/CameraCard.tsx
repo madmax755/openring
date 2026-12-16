@@ -209,7 +209,7 @@ function VideoPlayer({ streamName, label, status, snapshotUrl, onPictureChange }
         {hasPicture && (
           <button
             type="button"
-            className="absolute bottom-3 left-3 z-10 flex h-10 w-10 items-center justify-center rounded-full bg-black/55 text-white/90 ring-1 ring-white/10 transition-colors hover:bg-black/70 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="absolute bottom-[var(--ctl-b,0.75rem)] left-3 z-10 flex h-11 w-11 items-center justify-center rounded-full bg-black/55 text-white/90 ring-1 ring-white/10 transition-colors hover:bg-black/70 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             aria-label={muted ? `Turn sound on: ${label}` : `Turn sound off: ${label}`}
             aria-pressed={!muted}
             title={muted ? 'Sound on' : 'Sound off'}
@@ -254,7 +254,7 @@ function TransportSwitch({ label, title, onClick }: {
       type="button"
       // Bottom right: top right holds Stop and the expand button, bottom left
       // the sound button, and the Talk button sits in the middle.
-      className="absolute bottom-3 right-3 z-10 rounded-full bg-black/55 px-2.5 py-1 text-[11px] font-medium text-white/75 ring-1 ring-white/10 transition-colors hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      className="absolute bottom-[var(--ctl-b,0.75rem)] right-3 z-10 rounded-full bg-black/55 px-2.5 py-1 text-[11px] after:absolute after:-inset-x-1 after:-inset-y-[10px] after:content-[''] font-medium text-white/75 ring-1 ring-white/10 transition-colors hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       title={title}
       aria-label={title}
       onClick={onClick}
@@ -317,7 +317,7 @@ function StreamStatus({ phase, status, startedAt, snapshotUrl, onRetry }: {
             <p className="text-sm font-medium leading-snug">
               {status === 'failed' ? 'Ring could not start the stream.' : 'The camera did not respond.'}
             </p>
-            <Button size="sm" className="pointer-events-auto h-9 rounded-full px-4" onClick={onRetry}>
+            <Button size="sm" className="pointer-events-auto h-11 rounded-full px-4" onClick={onRetry}>
               Try again
             </Button>
           </>
@@ -691,7 +691,7 @@ function CameraCard({ camera, deviceState, snapshot, streamStatus, expandRequest
               {active && hasPicture && liveBadge}
               <span className="flex-1" />
               {active && (
-                <Button size="sm" variant="glass" className="h-10 rounded-full px-4" onClick={() => stop()}>
+                <Button size="sm" variant="glass" className="h-11 rounded-full px-4" onClick={() => stop()}>
                   <Square className="h-3.5 w-3.5 fill-current" /> Stop
                 </Button>
               )}
@@ -754,7 +754,7 @@ function CameraCard({ camera, deviceState, snapshot, streamStatus, expandRequest
             {!expanded && (
               <div className="absolute right-3 top-3 flex items-center gap-2">
                 {active && (
-                  <Button size="sm" variant="glass" className="h-10 rounded-full px-3.5" onClick={() => stop()}>
+                  <Button size="sm" variant="glass" className="h-11 rounded-full px-3.5" onClick={() => stop()}>
                     <Square className="h-3 w-3 fill-current" /> Stop
                   </Button>
                 )}
@@ -764,7 +764,7 @@ function CameraCard({ camera, deviceState, snapshot, streamStatus, expandRequest
                   ref={expandButtonRef}
                   size="icon"
                   variant="glass"
-                  className="h-10 w-10 rounded-full opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100"
+                  className="h-11 w-11 rounded-full opacity-0 transition-opacity group-hover:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100"
                   aria-label={`Open large view: ${camera.name}`}
                   title="Large view"
                   onClick={expand}

@@ -32,7 +32,7 @@ export function ThemeSegmented() {
           <button key={option} type="button" role="radio" aria-checked={pref === option}
             onClick={() => setThemePreference(option)}
             className={cn(
-              'flex h-10 flex-1 items-center justify-center gap-2 rounded-lg text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+              'relative flex h-10 flex-1 items-center after:absolute after:-inset-y-1 after:inset-x-0 after:content-[\'\'] justify-center gap-2 rounded-lg text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
               pref === option ? 'bg-card text-foreground shadow-card' : 'text-muted-foreground hover:text-foreground')}>
             <Icon className="h-4 w-4" />
             {option[0].toUpperCase() + option.slice(1)}
