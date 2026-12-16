@@ -1,10 +1,16 @@
 import * as React from 'react'
 import * as DialogPrimitive from '@radix-ui/react-dialog'
 import { X } from 'lucide-react'
+import { useBackToClose } from '@/hooks/useBackToClose'
 import { useReturnFocus } from '@/hooks/useModal'
 import { cn } from '@/lib/utils'
 
-const Sheet = DialogPrimitive.Root
+/** A Radix dialog whose open state is also one step of the browser history,
+ *  so the phone's Back button closes it (see useBackToClose). */
+function Sheet({ open = false, onOpenChange, ...props }: React.ComponentProps<typeof DialogPrimitive.Root>) {
+  useBackToClose(open, () => onOpenChange?.(false))
+  return <DialogPrimitive.Root open={open} onOpenChange={onOpenChange} {...props} />
+}
 const SheetTrigger = DialogPrimitive.Trigger
 const SheetClose = DialogPrimitive.Close
 

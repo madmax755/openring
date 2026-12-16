@@ -231,7 +231,13 @@ export default function Dashboard({ onConnectionRefused }: Props) {
       const camera = findCamera(cameras, route.id)
       // Opening the live view starts the stream — that is what the tap on
       // "View live" asked for. Nothing starts without such a tap.
-      if (camera) setExpandRequest({ cameraId: camera.id, token: Date.now() })
+      if (camera) {
+        // A notification tapped while a sheet was open: the live view goes on
+        // top, not underneath it (the sheets are later in the page).
+        setSettingsOpen(false)
+        setHaSheetOpen(false)
+        setExpandRequest({ cameraId: camera.id, token: Date.now() })
+      }
       else showNotice('That camera is no longer available')
     } else {
       if (!historyLoaded) return  // wait for the event history

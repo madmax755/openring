@@ -2,6 +2,7 @@ import { memo, useCallback, useEffect, useRef, useState } from 'react'
 import { Battery, BatteryFull, BatteryLow, BatteryMedium, Loader2, Maximize2, Play, Square, VideoOff, Volume2, VolumeX, Wifi, WifiLow, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import TalkButton from '@/components/TalkButton'
+import { useBackToClose } from '@/hooks/useBackToClose'
 import { useModal } from '@/hooks/useModal'
 import { useVideoRtc } from '@/hooks/useVideoRtc'
 import { reportAspect, useAspect } from '@/lib/aspect'
@@ -542,6 +543,8 @@ function CameraCard({ camera, deviceState, snapshot, streamStatus, expandRequest
   }, [stop])
 
   useModal(dialogRef, expanded, collapse)
+  // The phone's Back closes the large view rather than leaving the app.
+  useBackToClose(expanded, collapse)
 
   // The page behind the large view must not scroll under a finger.
   useEffect(() => {
