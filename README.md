@@ -23,6 +23,7 @@ openring is Max Kendall's fork of [m4rcelnoel/ring-off](https://github.com/m4rce
 - **Live streams** — WebRTC, MSE or MJPEG via go2rtc
 - **Snapshot previews** on camera cards before you open a stream
 - **Person detection** badges in the event feed
+- **One event per visit** — motion walking up and the ring seconds later are one event (and usually one clip); `EVENT_MERGE_WINDOW` (default 60 s)
 - **Motion & ding recording** — clips on disk, per-type toggles and retention
 - **Recordings browser** — play and delete clips from the UI
 - **Push notifications** — Web Push, plus optional ntfy / Gotify. A tap opens that camera live (Talk ready); **See event** opens the clip
@@ -115,6 +116,7 @@ Nothing is required for the default compose stack. Override variables under a se
 | `WEBRTC_PORT` | `8555` | Published WebRTC port if remapped on the host |
 | `STREAM_WAKE_TIMEOUT` | `60` | Seconds to wait for a battery camera to wake |
 | `STREAM_LINGER_SECONDS` | `20` | Keep a stream warm after the last viewer leaves (`0` = stop immediately) |
+| `EVENT_MERGE_WINDOW` | `60` | Seconds from the start of an event within which further motion or a ring on the same camera joins it: one doorbell visit is one event and, where possible, one clip. Set on webapp and recorder; `0` keeps them separate |
 | `MQTT_HOST` / `MQTT_PORT` | `mosquitto` / `1883` | Broker for webapp and recorder |
 | `VIDEO_PATH` | `/videos` | Recordings folder inside the containers |
 | `RTSP_HOST` | `ring-mqtt` | How the webapp reaches ring-mqtt RTSP |

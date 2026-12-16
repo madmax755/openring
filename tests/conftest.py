@@ -58,6 +58,9 @@ def app(tmp_path, monkeypatch):
     main._snapshot_etags.clear()
     main._snapshot_times.clear()
     main._last_motion_alert.clear()
+    main._alert_rank.clear()
+    main._push_seq.clear()
+    main._thumb_tasks.clear()
     main._frame_errors_logged.clear()
     main._secret = None
     main._vapid = None

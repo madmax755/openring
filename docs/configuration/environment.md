@@ -78,6 +78,7 @@ docker compose up -d
 |---|---|---|---|
 | `RING_CONTAINER` | webapp | `ring-mqtt` | Container to restart after a Ring sign-in — only used if you mount the Docker socket. See [Docker socket](/configuration/ports#docker-socket). |
 | `GO2RTC_CONTAINER` | webapp | `ring-go2rtc` | Container to restart when a camera appears — only used if you mount the Docker socket. |
+| `EVENT_MERGE_WINDOW` | webapp, recorder | `60` | Seconds from the start of an event within which further motion or a ring on the same camera joins it, so one doorbell visit is one event, one alert per kind and, where possible, one clip. `0` keeps every motion and ring separate. |
 | `APP_VERSION` | webapp | from the image | Overrides the version shown in the UI and sent to Ring. Normally written into the image at build time. |
 
 ::: info ring-mqtt itself

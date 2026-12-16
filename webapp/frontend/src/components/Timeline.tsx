@@ -6,7 +6,7 @@ import { cameraName } from '@/lib/cameras'
 import {
   formatAbsoluteTime, formatClockTime, formatDayLabel, useDocumentVisible, useNow,
 } from '@/lib/time'
-import { buildTimeline, clipSeconds, countToday, type ActivityKind, type TimelineItem } from '@/lib/timeline'
+import { buildTimeline, clipSeconds, clipStart, countToday, type ActivityKind, type TimelineItem } from '@/lib/timeline'
 import { cn } from '@/lib/utils'
 import type { Camera, Clip, RingEvent } from '@/types'
 
@@ -186,10 +186,12 @@ export default function Timeline({ events, cameras, lastEventAt, stickyClass = '
   const pendingScroll = useRef<string | null>(null)
   useEffect(() => {
     if (!focusEvent) return
-    const key = `e:${focusEvent.id}`
     setKindFilter('all')
     setCameraFilter('all')
-    const index = itemsRef.current.findIndex(i => i.key === key)
+    // Any event of a visit opens the visit's row (older ring/motion pairs
+    // are merged on display, under the first one's key).
+    const index = itemsRef.current.findIndex(i => i.eventIds.includes(focusEvent.id))
+    const key = index >= 0 ? itemsRef.current[index].key : `e:${focusEvent.id}`
     if (index >= 0) setLimit(l => Math.max(l, Math.ceil((index + 1) / PAGE_SIZE) * PAGE_SIZE))
     setOpenKey(key)
     pendingScroll.current = key
@@ -329,7 +331,7 @@ export default function Timeline({ events, cameras, lastEventAt, stickyClass = '
                     item={item}
                     name={showCameraName ? cameraName(cameras, item.device_id) : null}
                     open={openKey === item.key}
-                    deleting={!!item.clip && deleting === item.clip.path}
+                    deleting={deleting}
                     onToggle={() => setOpenKey(k => (k === item.key ? null : item.key))}
                     onDelete={deleteClip}
                   />
@@ -377,14 +379,22 @@ const TimelineRow = memo(function TimelineRow({ item, name, open, deleting, onTo
   item: TimelineItem
   name: string | null
   open: boolean
-  deleting: boolean
+  /** Path of the clip being deleted, if any. */
+  deleting: string | null
   onToggle: () => void
   onDelete: (clip: Clip) => void
 }) {
   const meta = KIND_META[item.kind]
   const Icon = meta.icon
-  const clip = item.clip
-  const seconds = clip ? clipSeconds(clip) : null
+  const clips = item.clips
+  // A visit can have a follow-up clip: they play one after the other.
+  const [clipIndex, setClipIndex] = useState(0)
+  const index = Math.min(clipIndex, Math.max(clips.length - 1, 0))
+  const clip: Clip | undefined = clips[index]
+  const lengths = clips.map(clipSeconds)
+  const seconds = lengths.every(l => l != null) && lengths.length
+    ? lengths.reduce<number>((sum, l) => sum + (l ?? 0), 0)
+    : null
   const [failed, setFailed] = useState(false)
   const [thumbFailed, setThumbFailed] = useState(false)
   // The event's own picture, taken once the camera was awake (backend §1).
@@ -418,14 +428,20 @@ const TimelineRow = memo(function TimelineRow({ item, name, open, deleting, onTo
               {time}
             </time>
             {name && <> · {name}</>}
+            {item.rangAfter != null && (
+              <span title={`Motion ${item.rangAfter} s before the ring`}> · motion first</span>
+            )}
+            {clips.length > 1 && <> · {clips.length} clips</>}
             {!item.event && <> · recording</>}
           </p>
         </div>
         {openable && (
           <Button variant={open ? 'secondary' : 'soft'} className="h-11 shrink-0 rounded-full px-3.5"
             aria-expanded={open}
-            aria-label={open ? 'Close' : clip ? `Play clip from ${time}` : `Show picture from ${time}`}
-            onClick={() => { setFailed(false); onToggle() }}>
+            aria-label={open ? 'Close'
+              : clips.length > 1 ? `Play ${clips.length} clips from ${time}`
+              : clip ? `Play clip from ${time}` : `Show picture from ${time}`}
+            onClick={() => { setFailed(false); if (!open) setClipIndex(0); onToggle() }}>
             {open ? <X className="h-4 w-4" />
               : clip ? <Play className="h-3.5 w-3.5 fill-current" /> : <ImageIcon className="h-4 w-4" />}
             <span className="tabular-nums">
@@ -446,20 +462,35 @@ const TimelineRow = memo(function TimelineRow({ item, name, open, deleting, onTo
             </p>
           ) : (
             <video
+              key={clip.path}
               src={clipUrl(clip)}
-              poster={thumb ?? undefined}
+              poster={index === 0 ? thumb ?? undefined : undefined}
               controls
               autoPlay
               playsInline
               onError={() => setFailed(true)}
+              onEnded={() => { if (index + 1 < clips.length) setClipIndex(index + 1) }}
               // Any clip shape letterboxes instead of being forced into 16:9 (PR #3).
               className="max-h-[70vh] w-full rounded-xl bg-black object-contain"
             />
           )}
+          {clips.length > 1 && (
+            <div role="group" aria-label="Clips of this visit" className="mt-2 flex gap-1 rounded-xl bg-muted p-1">
+              {clips.map((c, i) => (
+                <button key={c.path} type="button" aria-pressed={i === index}
+                  onClick={() => { setFailed(false); setClipIndex(i) }}
+                  className={cn(
+                    'h-9 min-w-0 flex-1 rounded-lg px-2 text-[13px] font-medium tabular-nums transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                    i === index ? 'bg-card text-foreground shadow-card' : 'text-muted-foreground hover:text-foreground')}>
+                  Clip {i + 1}{lengths[i] != null && <span className="text-muted-foreground"> · {formatDuration(lengths[i]!)}</span>}
+                </button>
+              ))}
+            </div>
+          )}
           {clip && (
             <div className="mt-2 flex items-center gap-1">
               <span className="flex-1 truncate pl-1 text-xs text-muted-foreground tabular-nums">
-                {formatAbsoluteTime(item.time)} · {formatBytes(clip.size)}
+                {formatAbsoluteTime(clips.length > 1 ? clipStart(clip) || item.time : item.time)} · {formatBytes(clip.size)}
               </span>
               <a href={clipUrl(clip)} download={clip.filename}
                 className={cn(buttonVariants({ variant: 'ghost', size: 'icon' }), 'h-11 w-11 rounded-full')}
@@ -469,8 +500,8 @@ const TimelineRow = memo(function TimelineRow({ item, name, open, deleting, onTo
               <Button size="icon" variant="ghost"
                 className="h-11 w-11 rounded-full text-destructive hover:bg-destructive/10 hover:text-destructive"
                 title="Delete recording" aria-label={`Delete ${clip.filename}`}
-                disabled={deleting} onClick={() => onDelete(clip)}>
-                {deleting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Trash2 className="h-4 w-4" />}
+                disabled={deleting === clip.path} onClick={() => onDelete(clip)}>
+                {deleting === clip.path ? <Loader2 className="h-4 w-4 animate-spin" /> : <Trash2 className="h-4 w-4" />}
               </Button>
             </div>
           )}
