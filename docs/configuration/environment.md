@@ -116,8 +116,6 @@ The browser has its own, shorter limits: the mic is released after 1 minute of s
 
 | Variable | Service | Default | Meaning |
 |---|---|---|---|
-| `RING_CONTAINER` | webapp | `ring-mqtt` | Docker restart target if socket mounted |
-| `GO2RTC_CONTAINER` | webapp | `ring-go2rtc` | Same for go2rtc |
 | `APP_VERSION` | webapp | from image / package.json | Version shown in UI and Ring User-Agent |
 
 ::: info ring-mqtt

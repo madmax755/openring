@@ -80,8 +80,6 @@ docker compose up -d
 
 | Variable | Dienst | Standard | Beschreibung |
 |---|---|---|---|
-| `RING_CONTAINER` | webapp | `ring-mqtt` | Container, der nach einer Ring-Anmeldung neu gestartet wird – nur, wenn du den Docker-Socket einbindest. Siehe [Docker-Socket](/de/configuration/ports#docker-socket). |
-| `GO2RTC_CONTAINER` | webapp | `ring-go2rtc` | Container, der bei einer neuen Kamera neu gestartet wird – nur mit eingebundenem Docker-Socket. |
 | `APP_VERSION` | webapp | aus dem Image | Überschreibt die Version, die in der Oberfläche angezeigt und an Ring gesendet wird. Wird normalerweise beim Bauen ins Image geschrieben. |
 
 ::: info ring-mqtt selbst

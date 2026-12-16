@@ -19,6 +19,22 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
 import pytest
+from pathlib import Path
+import httpx
+import uuid
+from openring import alert_rules
+from openring import alerts
+from openring import background
+from openring import config
+from openring import event_store
+from openring import push as push_mod
+from openring import settings_store
+from openring import storage
+from openring import stream_holds
+from openring import thumbnails
+from openring import webhooks
+from openring import ws_hub
+from openring.routes import auth as auth_routes
 
 JPEG = b"\xff\xd8\xff\xe0" + b"event picture" * 20
 OLD_JPEG = b"\xff\xd8\xff\xe0" + b"minutes old" * 20
@@ -28,20 +44,20 @@ STREAMS = "streams:\n  front: rtsp://ring-mqtt:8554/abc_live\n"
 def client(app):
     from fastapi.testclient import TestClient
 
-    return TestClient(app.app)  # no context manager: skips lifespan/MQTT
+    return TestClient(app)  # no context manager: skips lifespan/MQTT
 
 
 def lock(app):
-    asyncio.run(app.set_password(app.SetPasswordRequest(password="hunter22")))
+    asyncio.run(auth_routes.set_password(auth_routes.SetPasswordRequest(password="hunter22")))
 
 
 def settings(app, **values):
-    app.save_settings({**app.load_settings(), **values})
+    settings_store.save_settings({**settings_store.load_settings(), **values})
 
 
 def streams(app, text=STREAMS):
-    app.GO2RTC_CONFIG.parent.mkdir(parents=True, exist_ok=True)
-    app.GO2RTC_CONFIG.write_text(text)
+    config.GO2RTC_CONFIG.parent.mkdir(parents=True, exist_ok=True)
+    config.GO2RTC_CONFIG.write_text(text)
 
 
 # ── Local fake servers ────────────────────────────────────────────────────────
@@ -102,7 +118,7 @@ class FakeServer:
 def server(app, monkeypatch):
     # The fake push service is plain http on loopback, which real
     # subscriptions are not allowed to be (see test_push_endpoints_*).
-    monkeypatch.setattr(app, "push_endpoint_allowed", lambda endpoint: True)
+    monkeypatch.setattr(push_mod, "push_endpoint_allowed", lambda endpoint: True)
     servers = []
 
     def make():
@@ -168,8 +184,8 @@ def at(hour, minute=0):
 
 
 def allowed(app, kind, device="cam1", now=None, last=None, **overrides):
-    rules = {**app.SETTINGS_DEFAULTS, **overrides}
-    return app.alert_allowed(kind, device, rules, now or at(12), last)
+    rules = {**settings_store.SETTINGS_DEFAULTS, **overrides}
+    return alert_rules.alert_allowed(kind, device, rules, now or at(12), last)
 
 
 @pytest.mark.parametrize("kind", ["ding", "motion", "person", "battery", "offline", "test"])
@@ -251,7 +267,7 @@ QUIET = {"quiet_hours_enabled": True, "quiet_hours_start": "22:00", "quiet_hours
 )
 def test_quiet_hours_wrap_midnight(app, hour, minute, quiet):
     assert allowed(app, "motion", now=at(hour, minute), **QUIET) is (not quiet)
-    assert app.in_quiet_hours({**app.SETTINGS_DEFAULTS, **QUIET}, at(hour, minute)) is quiet
+    assert alert_rules.in_quiet_hours({**settings_store.SETTINGS_DEFAULTS, **QUIET}, at(hour, minute)) is quiet
 
 
 @pytest.mark.parametrize("hour,quiet", [(12, False), (13, True), (14, True), (15, False)])
@@ -323,17 +339,17 @@ def test_a_broken_cooldown_setting_falls_back_to_the_default(app):
 
 def test_the_cooldown_is_per_camera_and_starts_only_when_alerting(app):
     now = at(12)
-    assert app.should_alert("motion", "cam1", now) is True
-    assert app.should_alert("motion", "cam1", now + timedelta(minutes=1)) is False
-    assert app.should_alert("person", "cam1", now + timedelta(minutes=2)) is False
-    assert app.should_alert("motion", "cam2", now + timedelta(minutes=1)) is True
-    assert app.should_alert("ding", "cam1", now + timedelta(minutes=1)) is True
-    assert app.should_alert("motion", "cam1", now + timedelta(minutes=5)) is True
+    assert alert_rules.should_alert("motion", "cam1", now) is True
+    assert alert_rules.should_alert("motion", "cam1", now + timedelta(minutes=1)) is False
+    assert alert_rules.should_alert("person", "cam1", now + timedelta(minutes=2)) is False
+    assert alert_rules.should_alert("motion", "cam2", now + timedelta(minutes=1)) is True
+    assert alert_rules.should_alert("ding", "cam1", now + timedelta(minutes=1)) is True
+    assert alert_rules.should_alert("motion", "cam1", now + timedelta(minutes=5)) is True
 
     # Held back by quiet hours: no alert, so no cooldown either.
     settings(app, **QUIET)
-    assert app.should_alert("motion", "cam3", at(23)) is False
-    assert "cam3" not in app._last_motion_alert
+    assert alert_rules.should_alert("motion", "cam3", at(23)) is False
+    assert "cam3" not in alert_rules._last_motion_alert
 
 
 # ── Settings and snooze ───────────────────────────────────────────────────────
@@ -431,11 +447,11 @@ def test_snooze_and_unsnooze(app):
     before = int(time.time())
     until = session.post("/api/notify/snooze", json={"minutes": 60}).json()["snooze_until"]
     assert before + 3600 <= until <= int(time.time()) + 3600
-    assert app.load_settings()["notify_snooze_until"] == until
-    assert app.should_alert("ding", "cam1") is False
+    assert settings_store.load_settings()["notify_snooze_until"] == until
+    assert alert_rules.should_alert("ding", "cam1") is False
 
     assert session.post("/api/notify/snooze", json={"minutes": 0}).json() == {"snooze_until": 0}
-    assert app.should_alert("ding", "cam1") is True
+    assert alert_rules.should_alert("ding", "cam1") is True
 
 
 def test_snooze_is_capped_at_a_week(app):
@@ -479,16 +495,16 @@ class Go2rtc:
             async def aclose(self):
                 pass
 
-        monkeypatch.setattr(app.httpx, "AsyncClient", lambda **kw: Client())
+        monkeypatch.setattr(httpx, "AsyncClient", lambda **kw: Client())
 
 
 @pytest.fixture
 def fast(app, monkeypatch):
     """Waits short enough for tests."""
-    monkeypatch.setattr(app, "STREAM_WAKE_TIMEOUT", 1.5)
-    monkeypatch.setattr(app, "THUMB_POLL", 0.02)
-    monkeypatch.setattr(app, "THUMB_SNAPSHOT_WAIT", 0.4)
-    monkeypatch.setattr(app, "THUMB_FRAME_TIMEOUT", 0.5)
+    monkeypatch.setattr(config, "STREAM_WAKE_TIMEOUT", 1.5)
+    monkeypatch.setattr(thumbnails, "THUMB_POLL", 0.02)
+    monkeypatch.setattr(thumbnails, "THUMB_SNAPSHOT_WAIT", 0.4)
+    monkeypatch.setattr(thumbnails, "THUMB_FRAME_TIMEOUT", 0.5)
 
 
 @pytest.fixture
@@ -498,13 +514,13 @@ def updates(app, monkeypatch):
     async def broadcast(message):
         sent.append(message)
 
-    monkeypatch.setattr(app, "broadcast", broadcast)
+    monkeypatch.setattr(ws_hub, "broadcast", broadcast)
     return sent
 
 
 def new_event(app, kind="motion", device_id="abc", seconds_ago=0, **extra):
     event = {
-        "id": app.uuid.uuid4().__str__(),
+        "id": uuid.uuid4().__str__(),
         "device_id": device_id,
         "location_id": "loc",
         "kind": kind,
@@ -513,15 +529,15 @@ def new_event(app, kind="motion", device_id="abc", seconds_ago=0, **extra):
         "timestamp": datetime.fromtimestamp(time.time() - seconds_ago, timezone.utc).isoformat(),
         **extra,
     }
-    app.events.insert(0, event)
+    event_store.events.insert(0, event)
     return event
 
 
 def test_a_new_event_starts_without_a_thumbnail(app, mqtt_handler, monkeypatch):
     scheduled = []
-    monkeypatch.setattr(app, "schedule", lambda coro: scheduled.append(coro) or coro.close())
+    monkeypatch.setattr(background, "schedule", lambda coro: scheduled.append(coro) or coro.close())
     mqtt_handler("ring/loc/camera/abc/ding/state", "ON")
-    assert app.events[0]["thumbnail"] is False
+    assert event_store.events[0]["thumbnail"] is False
     assert [c.__name__ for c in scheduled] == ["broadcast", "process_event"]
 
 
@@ -531,7 +547,7 @@ def test_a_frame_is_taken_once_the_stream_is_active(app, fast, updates, monkeypa
     event = new_event(app)
 
     async def run():
-        task = asyncio.create_task(app.capture_thumbnail(event))
+        task = asyncio.create_task(thumbnails.capture_thumbnail(event))
         await asyncio.sleep(0.2)
         assert go2rtc.calls == [], "no frame before the stream is up"
         mqtt_handler("ring/loc/camera/abc/stream/attributes", json.dumps({"status": "activating"}))
@@ -541,22 +557,22 @@ def test_a_frame_is_taken_once_the_stream_is_active(app, fast, updates, monkeypa
         return await task
 
     assert asyncio.run(run()) is True
-    assert go2rtc.calls == [(f"{app.GO2RTC_URL}/api/frame.jpeg", {"src": "front"})]
-    assert app.thumb_path(event["id"]).read_bytes() == JPEG
+    assert go2rtc.calls == [(f"{config.GO2RTC_URL}/api/frame.jpeg", {"src": "front"})]
+    assert thumbnails.thumb_path(event["id"]).read_bytes() == JPEG
     assert event["thumbnail"] is True
-    assert event["thumbnail_url"] == app.thumbnail_url(event["id"])
+    assert event["thumbnail_url"] == thumbnails.thumbnail_url(event["id"])
     assert updates == [{"type": "event_update", "data": event}]
-    app.flush_pending_writes()
-    assert json.loads(app.EVENTS_FILE.read_text())[0]["thumbnail"] is True
+    storage.flush_pending_writes()
+    assert json.loads(config.EVENTS_FILE.read_text())[0]["thumbnail"] is True
 
 
 def test_an_already_active_stream_is_used_at_once(app, fast, updates, monkeypatch):
     streams(app)
     settings(app, record_motion=False)  # a viewer is watching instead
-    app._stream_statuses["abc"] = "active"
+    stream_holds._stream_statuses["abc"] = "active"
     go2rtc = Go2rtc(app, monkeypatch)
     event = new_event(app)
-    assert asyncio.run(app.capture_thumbnail(event)) is True
+    assert asyncio.run(thumbnails.capture_thumbnail(event)) is True
     assert len(go2rtc.calls) == 1
 
 
@@ -568,7 +584,7 @@ def test_the_camera_is_not_woken_just_for_a_thumbnail(app, fast, updates, monkey
     go2rtc = Go2rtc(app, monkeypatch)
     event = new_event(app)
 
-    assert asyncio.run(app.capture_thumbnail(event)) is False
+    assert asyncio.run(thumbnails.capture_thumbnail(event)) is False
     assert go2rtc.calls == []
     assert event["thumbnail"] is False
     assert updates == []
@@ -577,10 +593,10 @@ def test_the_camera_is_not_woken_just_for_a_thumbnail(app, fast, updates, monkey
 def test_whether_to_wake_follows_the_events_kind(app):
     streams(app)
     settings(app, record_motion=True, record_ding=False)
-    assert app.stream_will_be_up("abc", "motion") is True
-    assert app.stream_will_be_up("abc", "ding") is False
-    app._stream_statuses["abc"] = "activating"
-    assert app.stream_will_be_up("abc", "ding") is True
+    assert thumbnails.stream_will_be_up("abc", "motion") is True
+    assert thumbnails.stream_will_be_up("abc", "ding") is False
+    stream_holds._stream_statuses["abc"] = "activating"
+    assert thumbnails.stream_will_be_up("abc", "ding") is True
 
 
 def test_a_lingering_viewer_hold_counts_as_awake(app, monkeypatch):
@@ -590,8 +606,8 @@ def test_a_lingering_viewer_hold_counts_as_awake(app, monkeypatch):
         def _alive(self):
             return True
 
-    monkeypatch.setitem(app._holds, "abc", Alive())
-    assert app.stream_will_be_up("abc", "ding") is True
+    monkeypatch.setitem(stream_holds._holds, "abc", Alive())
+    assert thumbnails.stream_will_be_up("abc", "ding") is True
 
 
 def test_without_a_wake_a_fresh_snapshot_is_used(app, fast, updates, monkeypatch, mqtt_handler):
@@ -601,30 +617,30 @@ def test_without_a_wake_a_fresh_snapshot_is_used(app, fast, updates, monkeypatch
     event = new_event(app)
 
     async def run():
-        task = asyncio.create_task(app.capture_thumbnail(event))
+        task = asyncio.create_task(thumbnails.capture_thumbnail(event))
         await asyncio.sleep(0.1)
         mqtt_handler("ring/loc/camera/abc/snapshot/image", JPEG)  # arrives after the event
         return await task
 
-    monkeypatch.setattr(app, "schedule", lambda coro: coro.close())
+    monkeypatch.setattr(background, "schedule", lambda coro: coro.close())
     assert asyncio.run(run()) is True
     assert go2rtc.calls == []
-    assert app.thumb_path(event["id"]).read_bytes() == JPEG
+    assert thumbnails.thumb_path(event["id"]).read_bytes() == JPEG
 
 
 def test_a_stale_snapshot_is_never_used(app, fast, updates):
-    app.snapshots["abc"] = OLD_JPEG
-    app._snapshot_times["abc"] = time.time() - 120
+    event_store.snapshots["abc"] = OLD_JPEG
+    thumbnails._snapshot_times["abc"] = time.time() - 120
     event = new_event(app)
-    assert asyncio.run(app.capture_thumbnail(event)) is False
-    assert not app.thumb_path(event["id"]).exists()
+    assert asyncio.run(thumbnails.capture_thumbnail(event)) is False
+    assert not thumbnails.thumb_path(event["id"]).exists()
 
 
 def test_a_snapshot_from_just_before_the_event_counts(app, fast, updates):
-    app.snapshots["abc"] = JPEG
-    app._snapshot_times["abc"] = time.time() - 8
+    event_store.snapshots["abc"] = JPEG
+    thumbnails._snapshot_times["abc"] = time.time() - 8
     event = new_event(app)
-    assert asyncio.run(app.capture_thumbnail(event)) is True
+    assert asyncio.run(thumbnails.capture_thumbnail(event)) is True
 
 
 def test_a_stream_that_never_comes_up_falls_back_to_a_fresh_snapshot(
@@ -632,12 +648,12 @@ def test_a_stream_that_never_comes_up_falls_back_to_a_fresh_snapshot(
 ):
     streams(app)
     go2rtc = Go2rtc(app, monkeypatch)
-    app.snapshots["abc"] = JPEG
-    app._snapshot_times["abc"] = time.time()
+    event_store.snapshots["abc"] = JPEG
+    thumbnails._snapshot_times["abc"] = time.time()
     event = new_event(app)
 
     started = time.monotonic()
-    assert asyncio.run(app.capture_thumbnail(event)) is True
+    assert asyncio.run(thumbnails.capture_thumbnail(event)) is True
     assert time.monotonic() - started >= 1.4, "it waits for the stream first"
     assert go2rtc.calls == []
 
@@ -648,7 +664,7 @@ def test_a_stream_that_never_comes_up_and_no_snapshot_means_no_thumbnail(
     streams(app)
     Go2rtc(app, monkeypatch)
     event = new_event(app)
-    assert asyncio.run(app.capture_thumbnail(event)) is False
+    assert asyncio.run(thumbnails.capture_thumbnail(event)) is False
     assert event["thumbnail"] is False
 
 
@@ -662,20 +678,20 @@ def test_a_stream_that_never_comes_up_and_no_snapshot_means_no_thumbnail(
 )
 def test_go2rtc_failures_fall_back_to_a_fresh_snapshot(app, fast, updates, monkeypatch, answer):
     streams(app)
-    app._stream_statuses["abc"] = "active"
+    stream_holds._stream_statuses["abc"] = "active"
     go2rtc = Go2rtc(app, monkeypatch, answer)
-    app.snapshots["abc"] = OLD_JPEG
-    app._snapshot_times["abc"] = time.time()
+    event_store.snapshots["abc"] = OLD_JPEG
+    thumbnails._snapshot_times["abc"] = time.time()
     event = new_event(app)
 
-    assert asyncio.run(app.capture_thumbnail(event)) is True
-    assert 1 <= len(go2rtc.calls) <= app.THUMB_FRAME_ATTEMPTS
-    assert app.thumb_path(event["id"]).read_bytes() == OLD_JPEG
+    assert asyncio.run(thumbnails.capture_thumbnail(event)) is True
+    assert 1 <= len(go2rtc.calls) <= thumbnails.THUMB_FRAME_ATTEMPTS
+    assert thumbnails.thumb_path(event["id"]).read_bytes() == OLD_JPEG
 
 
 def test_a_hanging_go2rtc_is_given_up_on(app, fast, updates, monkeypatch):
     streams(app)
-    app._stream_statuses["abc"] = "active"
+    stream_holds._stream_statuses["abc"] = "active"
 
     async def hang():
         await asyncio.sleep(30)
@@ -683,73 +699,73 @@ def test_a_hanging_go2rtc_is_given_up_on(app, fast, updates, monkeypatch):
     Go2rtc(app, monkeypatch, hang)
     event = new_event(app)
     started = time.monotonic()
-    assert asyncio.run(app.capture_thumbnail(event)) is False
+    assert asyncio.run(thumbnails.capture_thumbnail(event)) is False
     assert time.monotonic() - started < 5
 
 
 def test_a_second_try_can_succeed(app, fast, updates, monkeypatch):
     streams(app)
-    app._stream_statuses["abc"] = "active"
+    stream_holds._stream_statuses["abc"] = "active"
     answers = [(404, b""), (200, JPEG)]
     go2rtc = Go2rtc(app, monkeypatch, lambda: answers.pop(0))
-    monkeypatch.setattr(app, "STREAM_WAKE_TIMEOUT", 5)
-    assert asyncio.run(app.capture_thumbnail(new_event(app))) is True
+    monkeypatch.setattr(config, "STREAM_WAKE_TIMEOUT", 5)
+    assert asyncio.run(thumbnails.capture_thumbnail(new_event(app))) is True
     assert len(go2rtc.calls) == 2
 
 
 def test_an_event_that_left_the_feed_keeps_no_picture(app, fast, updates):
-    app.snapshots["abc"] = JPEG
-    app._snapshot_times["abc"] = time.time()
+    event_store.snapshots["abc"] = JPEG
+    thumbnails._snapshot_times["abc"] = time.time()
     event = new_event(app)
-    app.events.clear()  # pushed out meanwhile
-    assert asyncio.run(app.capture_thumbnail(event)) is False
-    assert not app.thumb_path(event["id"]).exists()
+    event_store.events.clear()  # pushed out meanwhile
+    assert asyncio.run(thumbnails.capture_thumbnail(event)) is False
+    assert not thumbnails.thumb_path(event["id"]).exists()
     assert updates == []
 
 
 def test_old_thumbnails_are_pruned_with_the_feed(app):
-    app.THUMB_DIR.mkdir(parents=True)
+    config.THUMB_DIR.mkdir(parents=True)
     kept, dropped = new_event(app), new_event(app)
-    app.thumb_path(kept["id"]).write_bytes(JPEG)
-    app.thumb_path(dropped["id"]).write_bytes(JPEG)
-    app.events.remove(dropped)
+    thumbnails.thumb_path(kept["id"]).write_bytes(JPEG)
+    thumbnails.thumb_path(dropped["id"]).write_bytes(JPEG)
+    event_store.events.remove(dropped)
 
-    app.save_events()
-    app.flush_pending_writes()
+    event_store.save_events()
+    storage.flush_pending_writes()
 
-    assert app.thumb_path(kept["id"]).exists()
-    assert not app.thumb_path(dropped["id"]).exists()
+    assert thumbnails.thumb_path(kept["id"]).exists()
+    assert not thumbnails.thumb_path(dropped["id"]).exists()
 
 
 def test_thumbnails_follow_the_event_cap(app, mqtt_handler, monkeypatch):
-    monkeypatch.setattr(app, "MAX_EVENTS", 3)
-    monkeypatch.setattr(app, "schedule", lambda coro: coro.close())
-    app.THUMB_DIR.mkdir(parents=True)
+    monkeypatch.setattr(event_store, "MAX_EVENTS", 3)
+    monkeypatch.setattr(background, "schedule", lambda coro: coro.close())
+    config.THUMB_DIR.mkdir(parents=True)
     for _ in range(5):
         mqtt_handler("ring/loc/camera/abc/motion/state", "ON")
-        app.thumb_path(app.events[0]["id"]).write_bytes(JPEG)
-    app.flush_pending_writes()
-    assert sorted(p.stem for p in app.THUMB_DIR.iterdir()) == sorted(e["id"] for e in app.events)
+        thumbnails.thumb_path(event_store.events[0]["id"]).write_bytes(JPEG)
+    storage.flush_pending_writes()
+    assert sorted(p.stem for p in config.THUMB_DIR.iterdir()) == sorted(e["id"] for e in event_store.events)
 
 
 def test_startup_removes_orphans_and_repairs_the_feed(app):
-    app.THUMB_DIR.mkdir(parents=True)
+    config.THUMB_DIR.mkdir(parents=True)
     with_file = new_event(app, thumbnail=True, thumbnail_url="/public/thumb/x.jpg?sig=stale")
     without_file = new_event(app, thumbnail=True, thumbnail_url="/public/thumb/y.jpg?sig=old")
-    app.thumb_path(with_file["id"]).write_bytes(JPEG)
-    (app.THUMB_DIR / "orphan.jpg").write_bytes(JPEG)
-    young_tmp = app.THUMB_DIR / ".young.jpg.1.tmp"
-    old_tmp = app.THUMB_DIR / ".old.jpg.1.tmp"
+    thumbnails.thumb_path(with_file["id"]).write_bytes(JPEG)
+    (config.THUMB_DIR / "orphan.jpg").write_bytes(JPEG)
+    young_tmp = config.THUMB_DIR / ".young.jpg.1.tmp"
+    old_tmp = config.THUMB_DIR / ".old.jpg.1.tmp"
     young_tmp.write_bytes(b"x")
     old_tmp.write_bytes(b"x")
     os.utime(old_tmp, (time.time() - 7200, time.time() - 7200))
 
-    app.init_notifications()
+    alerts.init_notifications()
 
-    assert sorted(p.name for p in app.THUMB_DIR.iterdir()) == sorted(
+    assert sorted(p.name for p in config.THUMB_DIR.iterdir()) == sorted(
         [f"{with_file['id']}.jpg", young_tmp.name]
     )
-    assert with_file["thumbnail_url"] == app.thumbnail_url(with_file["id"])
+    assert with_file["thumbnail_url"] == thumbnails.thumbnail_url(with_file["id"])
     assert without_file["thumbnail"] is False and "thumbnail_url" not in without_file
 
 
@@ -759,9 +775,9 @@ def test_startup_removes_orphans_and_repairs_the_feed(app):
 @pytest.fixture
 def picture(app):
     event = new_event(app, thumbnail=True)
-    app.THUMB_DIR.mkdir(parents=True, exist_ok=True)
-    app.thumb_path(event["id"]).write_bytes(JPEG)
-    event["thumbnail_url"] = app.thumbnail_url(event["id"])
+    config.THUMB_DIR.mkdir(parents=True, exist_ok=True)
+    thumbnails.thumb_path(event["id"]).write_bytes(JPEG)
+    event["thumbnail_url"] = thumbnails.thumbnail_url(event["id"])
     return event
 
 
@@ -804,7 +820,7 @@ def test_the_signature_has_the_specified_form(app, picture):
     import hmac
 
     expected = hmac.new(
-        app.SECRET_FILE.read_bytes(), picture["id"].encode(), hashlib.sha256
+        config.SECRET_FILE.read_bytes(), picture["id"].encode(), hashlib.sha256
     ).hexdigest()[:32]
     assert picture["thumbnail_url"] == f"/public/thumb/{picture['id']}.jpg?sig={expected}"
 
@@ -819,14 +835,14 @@ def test_a_bad_or_missing_signature_is_refused(app, picture, query):
 
 def test_one_events_signature_does_not_open_another(app, picture):
     other = new_event(app)
-    app.thumb_path(other["id"]).write_bytes(JPEG)
+    thumbnails.thumb_path(other["id"]).write_bytes(JPEG)
     sig = picture["thumbnail_url"].split("sig=")[1]
     assert client(app).get(f"/public/thumb/{other['id']}.jpg?sig={sig}").status_code == 403
 
 
 def test_a_signed_url_for_a_missing_picture_is_a_404(app):
     lock(app)
-    assert client(app).get(app.thumbnail_url("gone-event")).status_code == 404
+    assert client(app).get(thumbnails.thumbnail_url("gone-event")).status_code == 404
 
 
 @pytest.mark.parametrize("path", ["/public/thumb/x.png?sig=a", "/public/thumb/..%2Fsecret.key"])
@@ -850,18 +866,18 @@ def test_public_is_the_only_new_hole(app, picture):
 
 
 def test_the_secret_is_private_and_stable(app, picture):
-    assert len(app.SECRET_FILE.read_bytes()) == 32
-    assert stat.S_IMODE(app.SECRET_FILE.stat().st_mode) == 0o600
-    url = app.thumbnail_url(picture["id"])
-    app._secret = None  # a restart
-    assert app.thumbnail_url(picture["id"]) == url
+    assert len(config.SECRET_FILE.read_bytes()) == 32
+    assert stat.S_IMODE(config.SECRET_FILE.stat().st_mode) == 0o600
+    url = thumbnails.thumbnail_url(picture["id"])
+    thumbnails._secret = None  # a restart
+    assert thumbnails.thumbnail_url(picture["id"]) == url
 
 
 def test_a_damaged_secret_is_replaced(app):
-    app.SECRET_FILE.parent.mkdir(parents=True, exist_ok=True)
-    app.SECRET_FILE.write_bytes(b"short")
-    assert len(app.server_secret()) == 32
-    assert app.SECRET_FILE.read_bytes() == app.server_secret()
+    config.SECRET_FILE.parent.mkdir(parents=True, exist_ok=True)
+    config.SECRET_FILE.write_bytes(b"short")
+    assert len(thumbnails.server_secret()) == 32
+    assert config.SECRET_FILE.read_bytes() == thumbnails.server_secret()
 
 
 # ── Web Push: keys and subscriptions ──────────────────────────────────────────
@@ -872,18 +888,18 @@ def test_the_public_key_is_an_uncompressed_p256_point(app):
     assert "=" not in key
     raw = unb64url(key)
     assert len(raw) == 65 and raw[0] == 4
-    assert stat.S_IMODE(app.VAPID_FILE.stat().st_mode) == 0o600
+    assert stat.S_IMODE(config.VAPID_FILE.stat().st_mode) == 0o600
 
 
 def test_the_key_pair_survives_a_restart(app):
     first = client(app).get("/api/push/key").json()["public_key"]
-    app._vapid = None
+    push_mod._vapid = None
     assert client(app).get("/api/push/key").json()["public_key"] == first
 
 
 def test_a_damaged_key_file_is_regenerated(app):
-    app.VAPID_FILE.parent.mkdir(parents=True, exist_ok=True)
-    app.VAPID_FILE.write_text("{nope")
+    config.VAPID_FILE.parent.mkdir(parents=True, exist_ok=True)
+    config.VAPID_FILE.write_text("{nope")
     assert len(unb64url(client(app).get("/api/push/key").json()["public_key"])) == 65
 
 
@@ -902,8 +918,8 @@ def test_subscribing_lists_the_device_without_its_secrets(app):
         }
     ]
     assert "abc123" not in json.dumps(devices)
-    assert stat.S_IMODE(app.PUSH_FILE.stat().st_mode) == 0o600
-    assert json.loads(app.PUSH_FILE.read_text())[0]["keys"] == browser.subscription["keys"]
+    assert stat.S_IMODE(config.PUSH_FILE.stat().st_mode) == 0o600
+    assert json.loads(config.PUSH_FILE.read_text())[0]["keys"] == browser.subscription["keys"]
 
 
 def test_subscribing_again_updates_rather_than_duplicates(app):
@@ -913,12 +929,12 @@ def test_subscribing_again_updates_rather_than_duplicates(app):
     assert subscribe(app, browser, "New name") == first
     devices = client(app).get("/api/push/devices").json()
     assert [d["device_name"] for d in devices] == ["New name"]
-    assert app.push_subscriptions()[0]["keys"] == browser.subscription["keys"]
+    assert push_mod.push_subscriptions()[0]["keys"] == browser.subscription["keys"]
 
 
 def test_subscriptions_survive_a_restart(app):
     sub_id = subscribe(app, Browser("https://push.example/x"))
-    app._push_subs = None
+    push_mod._push_subs = None
     assert [d["id"] for d in client(app).get("/api/push/devices").json()] == [sub_id]
 
 
@@ -939,7 +955,7 @@ def test_subscriptions_survive_a_restart(app):
 def test_invalid_subscriptions_are_refused(app, subscription):
     r = client(app).post("/api/push/subscribe", json={"subscription": subscription})
     assert r.status_code == 400
-    assert app.push_subscriptions() == []
+    assert push_mod.push_subscriptions() == []
 
 
 def test_unsubscribe_and_delete(app):
@@ -964,9 +980,9 @@ def test_unsubscribe_and_delete(app):
 
 
 def test_subscriptions_are_capped(app, monkeypatch):
-    monkeypatch.setattr(app, "MAX_PUSH_SUBSCRIPTIONS", 3)
+    monkeypatch.setattr(push_mod, "MAX_PUSH_SUBSCRIPTIONS", 3)
     ids = [subscribe(app, Browser(f"https://push.example/{i}")) for i in range(5)]
-    assert {s["id"] for s in app.push_subscriptions()} == set(ids[2:])
+    assert {s["id"] for s in push_mod.push_subscriptions()} == set(ids[2:])
 
 
 # ── Web Push: delivery ────────────────────────────────────────────────────────
@@ -1000,7 +1016,7 @@ def test_a_test_push_arrives_encrypted_and_signed(app, server):
     assert fields["k"] == client(app).get("/api/push/key").json()["public_key"]
     claims = decode_jwt(fields["t"])
     assert claims["aud"] == push.url
-    assert claims["sub"] == app.DEFAULT_VAPID_SUB
+    assert claims["sub"] == push_mod.DEFAULT_VAPID_SUB
     assert claims["exp"] > time.time()
 
     device = client(app).get("/api/push/devices").json()[0]
@@ -1030,7 +1046,7 @@ def test_an_https_dashboard_url_is_the_contact(app, server):
 
 
 def test_a_plain_http_dashboard_url_is_not_used_as_contact(app):
-    assert app._vapid_sub({"dashboard_url": "http://pi:8080"}) == app.DEFAULT_VAPID_SUB
+    assert push_mod._vapid_sub({"dashboard_url": "http://pi:8080"}) == push_mod.DEFAULT_VAPID_SUB
 
 
 def test_a_test_push_can_target_one_device(app, server):
@@ -1058,8 +1074,8 @@ def test_a_gone_subscription_is_removed(app, server, status):
     result = client(app).post("/api/push/test", json={}).json()
 
     assert result["sent"] == 1 and result["failed"] == 1
-    assert [s["id"] for s in app.push_subscriptions()] == [keep]
-    assert [s["id"] for s in json.loads(app.PUSH_FILE.read_text())] == [keep]
+    assert [s["id"] for s in push_mod.push_subscriptions()] == [keep]
+    assert [s["id"] for s in json.loads(config.PUSH_FILE.read_text())] == [keep]
 
 
 def test_other_failures_are_reported_and_kept(app, server):
@@ -1076,42 +1092,42 @@ def test_other_failures_are_reported_and_kept(app, server):
 
 
 def test_an_unreachable_push_service_is_reported(app, monkeypatch):
-    monkeypatch.setattr(app, "push_endpoint_allowed", lambda endpoint: True)
+    monkeypatch.setattr(push_mod, "push_endpoint_allowed", lambda endpoint: True)
     subscribe(app, Browser("http://127.0.0.1:9/unreachable"))
     result = client(app).post("/api/push/test", json={}).json()
     assert result["failed"] == 1 and result["errors"]
-    assert len(app.push_subscriptions()) == 1
+    assert len(push_mod.push_subscriptions()) == 1
 
 
 def test_pushing_happens_off_the_event_loop(app, server, monkeypatch):
     push = server()
     subscribe(app, Browser(f"{push.url}/a"))
-    real = app._send_one_push
+    real = push_mod._send_one_push
     threads = []
 
     def probe(*args):
         threads.append(threading.current_thread() is threading.main_thread())
         return real(*args)
 
-    monkeypatch.setattr(app, "_send_one_push", probe)
+    monkeypatch.setattr(push_mod, "_send_one_push", probe)
     asyncio.run(
-        app.send_push(
-            app.push_payload(kind="test", title="t", body="b", tag="t", url="/", camera_id=None)
+        push_mod.send_push(
+            push_mod.push_payload(kind="test", title="t", body="b", tag="t", url="/", camera_id=None)
         )
     )
     assert threads == [False]
 
 
 def test_no_subscribers_means_no_work(app, monkeypatch):
-    monkeypatch.setattr(app, "_send_one_push", None)  # would raise if used
-    result = asyncio.run(app.send_push({"kind": "test"}))
+    monkeypatch.setattr(push_mod, "_send_one_push", None)  # would raise if used
+    result = asyncio.run(push_mod.send_push({"kind": "test"}))
     assert result == {"sent": 0, "failed": 0, "errors": []}
 
 
 def test_the_payload_stays_small(app):
     event = new_event(app, kind="ding", device_id="d" * 64)
     settings(app, camera_names={"d" * 64: "X" * 500})
-    payload = app.event_payload(event, image=app.thumbnail_url(event["id"]), update=True)
+    payload = push_mod.event_payload(event, image=thumbnails.thumbnail_url(event["id"]), update=True)
     assert len(json.dumps(payload)) < 3000
 
 
@@ -1139,13 +1155,13 @@ def test_a_ding_pushes_at_once_then_updates_with_its_picture(
     event = new_event(app, kind="ding")
 
     async def run():
-        task = asyncio.create_task(app.process_event(event))
+        task = asyncio.create_task(alerts.process_event(event))
         for _ in range(200):
             if push_service():
                 break
             await asyncio.sleep(0.02)
         first = push_service()
-        app._stream_statuses["abc"] = "active"
+        stream_holds._stream_statuses["abc"] = "active"
         await task
         return first
 
@@ -1179,7 +1195,7 @@ def test_a_ding_pushes_at_once_then_updates_with_its_picture(
 )
 def test_motion_and_person_payloads(app, fast, push_service, updates, person, kind, body):
     event = new_event(app, person_detected=person)
-    asyncio.run(app.process_event(event))
+    asyncio.run(alerts.process_event(event))
     (alert,) = push_service()  # no picture, so no update
     assert (alert["kind"], alert["body"]) == (kind, body)
     assert alert["require_interaction"] is False and alert["renotify"] is True
@@ -1187,10 +1203,10 @@ def test_motion_and_person_payloads(app, fast, push_service, updates, person, ki
 
 def test_no_alert_still_gets_a_thumbnail(app, fast, push_service, updates):
     settings(app, notify_snooze_until=int(time.time()) + 600)
-    app.snapshots["abc"] = JPEG
-    app._snapshot_times["abc"] = time.time()
+    event_store.snapshots["abc"] = JPEG
+    thumbnails._snapshot_times["abc"] = time.time()
     event = new_event(app)
-    asyncio.run(app.process_event(event))
+    asyncio.run(alerts.process_event(event))
     assert push_service() == []
     assert event["thumbnail"] is True
     assert [u["type"] for u in updates] == ["event_update"]
@@ -1198,13 +1214,13 @@ def test_no_alert_still_gets_a_thumbnail(app, fast, push_service, updates):
 
 def test_a_burst_of_motion_alerts_once(app, fast, push_service, updates):
     for _ in range(3):
-        asyncio.run(app.process_event(new_event(app)))
+        asyncio.run(alerts.process_event(new_event(app)))
     assert len(push_service()) == 1
 
 
 def test_device_alerts_are_pushed(app, push_service):
-    asyncio.run(app.send_device_alert("battery", "abc", "camera", 18))
-    asyncio.run(app.send_device_alert("offline", "abc", "camera"))
+    asyncio.run(alerts.send_device_alert("battery", "abc", "camera", 18))
+    asyncio.run(alerts.send_device_alert("offline", "abc", "camera"))
     battery, offline = push_service()
     assert battery["title"] == "Front Door" and battery["body"] == "Battery at 18%"
     assert battery["kind"] == "battery" and battery["tag"] == "device-abc-battery"
@@ -1214,7 +1230,7 @@ def test_device_alerts_are_pushed(app, push_service):
 
 def test_device_alerts_follow_the_rules(app, push_service):
     settings(app, notify_muted_cameras=["abc"])
-    asyncio.run(app.send_device_alert("battery", "abc", "camera", 18))
+    asyncio.run(alerts.send_device_alert("battery", "abc", "camera", 18))
     assert push_service() == []
 
 
@@ -1249,7 +1265,7 @@ def test_a_ding_goes_to_ntfy_at_once_with_links(app, ntfy):
     never = asyncio.Future  # a thumbnail that would never arrive
 
     async def run():
-        await app.notify_url_event(event, never())
+        await webhooks.notify_url_event(event, never())
 
     started = time.monotonic()
     asyncio.run(run())
@@ -1268,14 +1284,14 @@ def test_a_ding_goes_to_ntfy_at_once_with_links(app, ntfy):
 
 def motion_with_picture(app, monkeypatch):
     event = new_event(app)
-    app.snapshots["abc"] = JPEG
-    app._snapshot_times["abc"] = time.time()
+    event_store.snapshots["abc"] = JPEG
+    thumbnails._snapshot_times["abc"] = time.time()
 
     async def no_broadcast(message):
         pass
 
-    monkeypatch.setattr(app, "broadcast", no_broadcast)
-    asyncio.run(app.process_event(event))
+    monkeypatch.setattr(ws_hub, "broadcast", no_broadcast)
+    asyncio.run(alerts.process_event(event))
     return event
 
 
@@ -1288,7 +1304,7 @@ def test_motion_waits_for_its_picture_and_links_it(app, ntfy, fast, monkeypatch)
     assert request["method"] == "POST"
     assert request["body"] == b"Motion detected"
     assert header(request, "Attach") == (
-        "https://ringoff.tail1234.ts.net" + app.thumbnail_url(event["id"])
+        "https://ringoff.tail1234.ts.net" + thumbnails.thumbnail_url(event["id"])
     )
     assert header(request, "Filename") == f"{event['id']}.jpg"
     assert header(request, "Message") is None
@@ -1349,23 +1365,23 @@ def test_a_server_error_is_not_retried_as_text(app, ntfy, fast, monkeypatch, cap
 
 def test_a_text_alert_is_not_sent_twice_on_a_4xx(app, ntfy, capsys):
     ntfy.answers = [403]
-    asyncio.run(app.notify_url_event(new_event(app, kind="ding")))
+    asyncio.run(webhooks.notify_url_event(new_event(app, kind="ding")))
     assert len(ntfy.requests) == 1
     assert "Notification failed: HTTP 403" in capsys.readouterr().out
 
 
 def test_a_person_is_tagged_as_one(app, ntfy):
-    asyncio.run(app.notify_url_event(new_event(app, person_detected=True)))
+    asyncio.run(webhooks.notify_url_event(new_event(app, person_detected=True)))
     assert header(ntfy.requests[0], "Tags") == "bust_in_silhouette"
     assert ntfy.requests[0]["body"] == b"Person at the door"
 
 
 def test_motion_without_a_picture_in_time_is_sent_as_text(app, ntfy, monkeypatch):
-    monkeypatch.setattr(app, "NOTIFY_THUMB_WAIT", 0.2)
+    monkeypatch.setattr(webhooks, "NOTIFY_THUMB_WAIT", 0.2)
     event = new_event(app)
 
     async def run():
-        await app.notify_url_event(event, asyncio.get_running_loop().create_future())
+        await webhooks.notify_url_event(event, asyncio.get_running_loop().create_future())
 
     asyncio.run(run())
     (request,) = ntfy.requests
@@ -1374,21 +1390,21 @@ def test_motion_without_a_picture_in_time_is_sent_as_text(app, ntfy, monkeypatch
 
 def test_without_a_dashboard_url_there_are_no_links(app, ntfy):
     settings(app, dashboard_url="")
-    asyncio.run(app.notify_url_event(new_event(app, kind="ding")))
+    asyncio.run(webhooks.notify_url_event(new_event(app, kind="ding")))
     assert header(ntfy.requests[0], "Click") is None
     assert header(ntfy.requests[0], "Actions") is None
 
 
 def test_non_ascii_names_reach_ntfy_intact(app, ntfy):
     settings(app, camera_names={"abc": "Haustür 🚪"})
-    asyncio.run(app.notify_url_event(new_event(app, kind="ding")))
+    asyncio.run(webhooks.notify_url_event(new_event(app, kind="ding")))
     title = header(ntfy.requests[0], "Title")
     assert title.isascii()
     assert rfc2047(title) == "Haustür 🚪"
 
 
 def test_device_alerts_reach_ntfy(app, ntfy):
-    asyncio.run(app.send_device_alert("battery", "abc", "camera", 18))
+    asyncio.run(alerts.send_device_alert("battery", "abc", "camera", 18))
     (request,) = ntfy.requests
     assert header(request, "Title") == "Front Door"
     assert header(request, "Tags") == "battery"
@@ -1402,8 +1418,8 @@ def test_rules_apply_to_ntfy_too(app, ntfy, fast, monkeypatch):
     async def no_broadcast(message):
         pass
 
-    monkeypatch.setattr(app, "broadcast", no_broadcast)
-    asyncio.run(app.process_event(new_event(app, kind="ding")))
+    monkeypatch.setattr(ws_hub, "broadcast", no_broadcast)
+    asyncio.run(alerts.process_event(new_event(app, kind="ding")))
     assert ntfy.requests == []
 
 
@@ -1422,14 +1438,14 @@ def gotify(app, server):
 
 def test_gotify_gets_a_click_link_and_the_picture(app, gotify, fast, monkeypatch):
     event = new_event(app)
-    app.snapshots["abc"] = JPEG
-    app._snapshot_times["abc"] = time.time()
+    event_store.snapshots["abc"] = JPEG
+    thumbnails._snapshot_times["abc"] = time.time()
 
     async def no_broadcast(message):
         pass
 
-    monkeypatch.setattr(app, "broadcast", no_broadcast)
-    asyncio.run(app.process_event(event))
+    monkeypatch.setattr(ws_hub, "broadcast", no_broadcast)
+    asyncio.run(alerts.process_event(event))
 
     (request,) = gotify.requests
     message = json.loads(request["body"])
@@ -1437,12 +1453,12 @@ def test_gotify_gets_a_click_link_and_the_picture(app, gotify, fast, monkeypatch
     extras = message["extras"]["client::notification"]
     base = "https://ringoff.tail1234.ts.net"
     assert extras["click"] == {"url": f"{base}/#/live/abc"}
-    assert extras["bigImageUrl"] == base + app.thumbnail_url(event["id"])
+    assert extras["bigImageUrl"] == base + thumbnails.thumbnail_url(event["id"])
 
 
 def test_gotify_without_a_dashboard_url_stays_plain(app, gotify):
     settings(app, dashboard_url="")
-    asyncio.run(app.notify_url_event(new_event(app, kind="ding")))
+    asyncio.run(webhooks.notify_url_event(new_event(app, kind="ding")))
     message = json.loads(gotify.requests[0]["body"])
     assert "extras" not in message
     assert message["message"] == "Someone rang the doorbell"
@@ -1456,7 +1472,7 @@ def test_gotify_without_a_dashboard_url_stays_plain(app, gotify):
 def run_scheduled(app, monkeypatch):
     """Collects what the MQTT handler schedules; run() executes it."""
     pending = []
-    monkeypatch.setattr(app, "schedule", pending.append)
+    monkeypatch.setattr(background, "schedule", pending.append)
 
     def run():
         async def drain():
@@ -1482,13 +1498,13 @@ def test_a_held_back_battery_alert_follows_later(app, mqtt_handler, push_service
     mqtt_handler("ring/loc/camera/abc/info/state", low)
     assert "send_device_alert" in run()
     assert push_service() == []
-    assert "abc" not in app._low_battery_notified, "a snoozed alert must not count as sent"
+    assert "abc" not in alerts._low_battery_notified, "a snoozed alert must not count as sent"
 
     settings(app, notify_snooze_until=0)
     mqtt_handler("ring/loc/camera/abc/info/state", low)  # ring-mqtt republishes
     run()
     assert [p["body"] for p in push_service()] == ["Battery at 5%"]
-    assert "abc" in app._low_battery_notified
+    assert "abc" in alerts._low_battery_notified
 
     mqtt_handler("ring/loc/camera/abc/info/state", low)
     assert "send_device_alert" not in run(), "once is enough"
@@ -1504,18 +1520,18 @@ def test_a_held_back_battery_alert_follows_later(app, mqtt_handler, push_service
 )
 def test_quiet_hours_and_mute_do_not_use_up_the_battery_alert(app, push_service, block):
     settings(app, **block)
-    asyncio.run(app.send_device_alert("battery", "abc", "camera", 5))
-    assert "abc" not in app._low_battery_notified
+    asyncio.run(alerts.send_device_alert("battery", "abc", "camera", 5))
+    assert "abc" not in alerts._low_battery_notified
     settings(app, quiet_hours_enabled=False, notify_muted_cameras=[])
-    asyncio.run(app.send_device_alert("battery", "abc", "camera", 5))
-    assert len(push_service()) == 1 and "abc" in app._low_battery_notified
+    asyncio.run(alerts.send_device_alert("battery", "abc", "camera", 5))
+    assert len(push_service()) == 1 and "abc" in alerts._low_battery_notified
 
 
 def test_two_quick_battery_reports_alert_once(app, push_service):
     async def run():
         await asyncio.gather(
-            app.send_device_alert("battery", "abc", "camera", 5),
-            app.send_device_alert("battery", "abc", "camera", 5),
+            alerts.send_device_alert("battery", "abc", "camera", 5),
+            alerts.send_device_alert("battery", "abc", "camera", 5),
         )
 
     asyncio.run(run())
@@ -1565,39 +1581,39 @@ def utc(*args):
     ],
 )
 def test_quiet_hours_follow_berlin_through_dst(app, instant, quiet):
-    rules = {**app.SETTINGS_DEFAULTS, **BERLIN}
-    assert app.in_quiet_hours(rules, instant) is quiet
-    assert app.alert_allowed("motion", "cam1", rules, instant) is (not quiet)
+    rules = {**settings_store.SETTINGS_DEFAULTS, **BERLIN}
+    assert alert_rules.in_quiet_hours(rules, instant) is quiet
+    assert alert_rules.alert_allowed("motion", "cam1", rules, instant) is (not quiet)
 
 
 def test_a_window_inside_the_skipped_hour_never_starts(app):
     """02:00–02:30 does not exist on 29 Mar 2026 in Berlin."""
     rules = {
-        **app.SETTINGS_DEFAULTS,
+        **settings_store.SETTINGS_DEFAULTS,
         **BERLIN,
         "quiet_hours_start": "02:00",
         "quiet_hours_end": "02:30",
     }
     day = [utc(2026, 3, 28, 23, 0) + timedelta(minutes=10 * i) for i in range(12 * 6)]
-    assert not any(app.in_quiet_hours(rules, t) for t in day)
-    assert app.in_quiet_hours(rules, utc(2026, 3, 30, 0, 15))  # 02:15 CEST next night
+    assert not any(alert_rules.in_quiet_hours(rules, t) for t in day)
+    assert alert_rules.in_quiet_hours(rules, utc(2026, 3, 30, 0, 15))  # 02:15 CEST next night
 
 
 def test_without_a_zone_the_servers_time_applies(app):
-    rules = {**app.SETTINGS_DEFAULTS, **BERLIN, "quiet_hours_tz": ""}
-    assert app.in_quiet_hours(rules, at(23)) is True  # read as given
-    assert app.in_quiet_hours(rules, utc(2026, 7, 15, 21, 30)) is False  # 21:30 as given
+    rules = {**settings_store.SETTINGS_DEFAULTS, **BERLIN, "quiet_hours_tz": ""}
+    assert alert_rules.in_quiet_hours(rules, at(23)) is True  # read as given
+    assert alert_rules.in_quiet_hours(rules, utc(2026, 7, 15, 21, 30)) is False  # 21:30 as given
 
 
 def test_an_unknown_stored_zone_falls_back_to_server_time(app):
-    rules = {**app.SETTINGS_DEFAULTS, **BERLIN, "quiet_hours_tz": "Mars/Olympus"}
-    assert app.in_quiet_hours(rules, at(23)) is True
+    rules = {**settings_store.SETTINGS_DEFAULTS, **BERLIN, "quiet_hours_tz": "Mars/Olympus"}
+    assert alert_rules.in_quiet_hours(rules, at(23)) is True
 
 
 def test_should_alert_uses_the_zone(app):
     settings(app, **BERLIN)
-    assert app.should_alert("motion", "cam1", utc(2026, 7, 15, 20, 30)) is False  # 22:30
-    assert app.should_alert("motion", "cam1", utc(2026, 7, 15, 12, 0)) is True
+    assert alert_rules.should_alert("motion", "cam1", utc(2026, 7, 15, 20, 30)) is False  # 22:30
+    assert alert_rules.should_alert("motion", "cam1", utc(2026, 7, 15, 12, 0)) is True
 
 
 def test_the_zone_is_saved_and_validated(app):
@@ -1618,7 +1634,7 @@ def test_zone_data_does_not_depend_on_the_system(app):
     import importlib.util
 
     assert importlib.util.find_spec("tzdata") is not None
-    assert "tzdata" in (app.Path(app.__file__).parent / "requirements.txt").read_text()
+    assert "tzdata" in (config.WEBAPP_DIR / "requirements.txt").read_text()
 
 
 # Push sends: their own pool, timed from when they start.
@@ -1627,15 +1643,15 @@ def test_zone_data_does_not_depend_on_the_system(app):
 def test_sends_run_on_their_own_pool(app, server, monkeypatch):
     push = server()
     subscribe(app, Browser(f"{push.url}/a"))
-    real = app._send_one_push
+    real = push_mod._send_one_push
     names = []
 
     def probe(*args):
         names.append(threading.current_thread().name)
         return real(*args)
 
-    monkeypatch.setattr(app, "_send_one_push", probe)
-    assert asyncio.run(app.send_push({"kind": "test"}))["sent"] == 1
+    monkeypatch.setattr(push_mod, "_send_one_push", probe)
+    assert asyncio.run(push_mod.send_push({"kind": "test"}))["sent"] == 1
     assert names and names[0].startswith("webpush")
 
 
@@ -1644,33 +1660,33 @@ def fake_sends(app, monkeypatch, durations):
         time.sleep(durations[sub["endpoint"].rsplit("/", 1)[1]])
         return sub["id"], 201, None
 
-    monkeypatch.setattr(app, "_send_one_push", send)
+    monkeypatch.setattr(push_mod, "_send_one_push", send)
 
 
 def test_queued_sends_are_not_timed_out_while_waiting(app, server, monkeypatch):
     """Two 0.4 s sends on one worker: the second waits 0.4 s for its turn,
     longer than the whole allowance, and must still succeed."""
     push = server()
-    monkeypatch.setattr(app, "PUSH_WORKERS", 1)
-    monkeypatch.setattr(app, "PUSH_TIMEOUT", 0.1)
-    monkeypatch.setattr(app, "PUSH_SEND_MARGIN", 0.5)
+    monkeypatch.setattr(push_mod, "PUSH_WORKERS", 1)
+    monkeypatch.setattr(push_mod, "PUSH_TIMEOUT", 0.1)
+    monkeypatch.setattr(push_mod, "PUSH_SEND_MARGIN", 0.5)
     for name in ("a", "b"):
         subscribe(app, Browser(f"{push.url}/{name}"))
     fake_sends(app, monkeypatch, {"a": 0.4, "b": 0.4})
-    assert asyncio.run(app.send_push({"kind": "test"})) == {"sent": 2, "failed": 0, "errors": []}
+    assert asyncio.run(push_mod.send_push({"kind": "test"})) == {"sent": 2, "failed": 0, "errors": []}
 
 
 def test_a_hanging_send_fails_alone(app, server, monkeypatch):
     push = server()
-    monkeypatch.setattr(app, "PUSH_WORKERS", 2)
-    monkeypatch.setattr(app, "PUSH_TIMEOUT", 0.1)
-    monkeypatch.setattr(app, "PUSH_SEND_MARGIN", 0.3)
+    monkeypatch.setattr(push_mod, "PUSH_WORKERS", 2)
+    monkeypatch.setattr(push_mod, "PUSH_TIMEOUT", 0.1)
+    monkeypatch.setattr(push_mod, "PUSH_SEND_MARGIN", 0.3)
     for name in ("slow", "fast"):
         subscribe(app, Browser(f"{push.url}/{name}"), name)
     fake_sends(app, monkeypatch, {"slow": 1.5, "fast": 0.01})
 
     started = time.monotonic()
-    result = asyncio.run(app.send_push({"kind": "test"}))
+    result = asyncio.run(push_mod.send_push({"kind": "test"}))
     assert time.monotonic() - started < 1.4
     assert result["sent"] == 1 and result["failed"] == 1
     assert result["errors"][0].startswith("slow: TimeoutError")
@@ -1693,7 +1709,7 @@ def test_a_hanging_send_fails_alone(app, server, monkeypatch):
     ],
 )
 def test_push_endpoints_on_public_services_are_accepted(app, endpoint):
-    assert app.push_endpoint_allowed(endpoint) is True
+    assert push_mod.push_endpoint_allowed(endpoint) is True
     assert subscribe(app, Browser(endpoint))
 
 
@@ -1726,38 +1742,38 @@ def test_push_endpoints_on_public_services_are_accepted(app, endpoint):
     ],
 )
 def test_push_endpoints_into_the_lan_are_refused(app, endpoint):
-    assert app.push_endpoint_allowed(endpoint) is False
+    assert push_mod.push_endpoint_allowed(endpoint) is False
     r = client(app).post(
         "/api/push/subscribe", json={"subscription": Browser(endpoint).subscription}
     )
     assert r.status_code == 400
-    assert app.push_subscriptions() == []
+    assert push_mod.push_subscriptions() == []
 
 
 def test_stored_subscriptions_to_forbidden_endpoints_are_dropped(app):
     good = Browser("https://fcm.googleapis.com/fcm/send/abc").subscription
     bad = Browser("http://192.168.1.1/x").subscription
-    app.PUSH_FILE.parent.mkdir(parents=True, exist_ok=True)
-    app.PUSH_FILE.write_text(json.dumps([{"id": "g", **good}, {"id": "b", **bad}]))
-    assert [s["id"] for s in app.push_subscriptions()] == ["g"]
+    config.PUSH_FILE.parent.mkdir(parents=True, exist_ok=True)
+    config.PUSH_FILE.write_text(json.dumps([{"id": "g", **good}, {"id": "b", **bad}]))
+    assert [s["id"] for s in push_mod.push_subscriptions()] == ["g"]
 
 
 # A late picture does not update an alert nobody is looking at any more.
 
 
 def test_a_late_picture_does_not_update_the_alert(app, fast, push_service, updates, monkeypatch):
-    monkeypatch.setattr(app, "PUSH_UPDATE_WINDOW", 60)
-    app.snapshots["abc"] = JPEG
-    app._snapshot_times["abc"] = time.time()
+    monkeypatch.setattr(alerts, "PUSH_UPDATE_WINDOW", 60)
+    event_store.snapshots["abc"] = JPEG
+    thumbnails._snapshot_times["abc"] = time.time()
     event = new_event(app, kind="ding", seconds_ago=61)
-    asyncio.run(app.process_event(event))
+    asyncio.run(alerts.process_event(event))
     assert event["thumbnail"] is True
     assert [p["renotify"] for p in push_service()] == [True]
 
 
 def test_a_timely_picture_does_update_the_alert(app, fast, push_service, updates):
-    app.snapshots["abc"] = JPEG
-    app._snapshot_times["abc"] = time.time()
+    event_store.snapshots["abc"] = JPEG
+    thumbnails._snapshot_times["abc"] = time.time()
     event = new_event(app, kind="ding", seconds_ago=30)
-    asyncio.run(app.process_event(event))
+    asyncio.run(alerts.process_event(event))
     assert [p["renotify"] for p in push_service()] == [True, False]

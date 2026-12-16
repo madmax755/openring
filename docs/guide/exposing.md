@@ -112,7 +112,7 @@ After HTTPS works: set **Dashboard address** in Settings, install the PWA, enabl
 1. Prefer Tailscale or another VPN over a raw public port.  
 2. Enable **Password protection** in Settings (bcrypt; one shared password; multiple browser sessions OK).  
 3. Use HTTPS for anything beyond your LAN. The login cookie (`ring_session`, 30 days, `HttpOnly`, `SameSite=Lax`) is **not** flagged `Secure`, so over plain HTTP it travels unencrypted.  
-4. Do not mount the Docker socket on the webapp unless you understand the risk ([Ports](/configuration/ports#docker-socket)).  
+4. Never mount the Docker socket on the webapp: it is root-equivalent access to the host, and openring does not need it ([Ports](/configuration/ports#docker-socket)).  
 5. Do not publish the MQTT broker without a password.  
 6. Keep `data/` (tokens, VAPID keys, settings) off public shares.
 

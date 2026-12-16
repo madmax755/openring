@@ -11,6 +11,12 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 import pytest
 from fastapi import HTTPException
 from ring_doorbell import Requires2FAError
+from openring import config
+from openring import go2rtc as go2rtc_mod
+from openring import ring_auth as ring_auth_mod
+from openring.routes import auth as auth_routes
+from openring.routes import cameras as cameras_routes
+from openring.routes import ring as ring_routes
 
 DEVICE = "aabbcc112233"
 OTHER = "ffeedd998877"
@@ -18,7 +24,7 @@ OTHER = "ffeedd998877"
 
 @pytest.fixture
 def talk(app):
-    import talk as module
+    from openring import talk as module
 
     module._sessions = None
     return module
@@ -26,8 +32,8 @@ def talk(app):
 
 @pytest.fixture
 def front_door(app):
-    app.GO2RTC_CONFIG.parent.mkdir(parents=True, exist_ok=True)
-    app.GO2RTC_CONFIG.write_text(f"streams:\n  front_door: rtsp://ring-mqtt:8554/{DEVICE}_live\n")
+    config.GO2RTC_CONFIG.parent.mkdir(parents=True, exist_ok=True)
+    config.GO2RTC_CONFIG.write_text(f"streams:\n  front_door: rtsp://ring-mqtt:8554/{DEVICE}_live\n")
     return "front_door"
 
 
@@ -104,17 +110,17 @@ def ring_auth(app, monkeypatch):
         seen_hw.append(hardware_id)
         return FakeAuth(hardware_id), captured
 
-    monkeypatch.setattr(app, "_capture_token", capture)
+    monkeypatch.setattr(ring_auth_mod, "_capture_token", capture)
     return seen_hw
 
 
 def sign_in_for_talk(app):
     first = asyncio.run(
-        app.ring_login(app.RingLoginRequest(email="a@b.c", password="pw", target="talk"))
+        ring_routes.ring_login(ring_routes.RingLoginRequest(email="a@b.c", password="pw", target="talk"))
     )
     assert first["needs_2fa"] is True
     return asyncio.run(
-        app.ring_verify(app.RingVerifyRequest(session_id=first["session_id"], code="123456"))
+        ring_routes.ring_verify(ring_routes.RingVerifyRequest(session_id=first["session_id"], code="123456"))
     )
 
 
@@ -145,17 +151,14 @@ def test_talk_sign_in_uses_its_own_hardware_id(app, talk, front_door, go2rtc, ri
 
 
 def test_talk_sign_in_leaves_ring_mqtt_alone(app, talk, front_door, go2rtc, ring_auth, monkeypatch):
-    restarted = []
-    monkeypatch.setattr(app, "restart_ring_mqtt", lambda: restarted.append(1))
     sign_in_for_talk(app)
-    assert not app.RING_MQTT_STATE.exists()
-    assert restarted == []
+    assert not config.RING_MQTT_STATE.exists()
 
 
 def test_default_sign_in_is_still_for_ring_mqtt(app, talk, go2rtc, ring_auth):
-    first = asyncio.run(app.ring_login(app.RingLoginRequest(email="a@b.c", password="pw")))
-    asyncio.run(app.ring_verify(app.RingVerifyRequest(session_id=first["session_id"], code="1")))
-    assert json.loads(app.RING_MQTT_STATE.read_text())["ring_token"] == "fresh-ring-token"
+    first = asyncio.run(ring_routes.ring_login(ring_routes.RingLoginRequest(email="a@b.c", password="pw")))
+    asyncio.run(ring_routes.ring_verify(ring_routes.RingVerifyRequest(session_id=first["session_id"], code="1")))
+    assert json.loads(config.RING_MQTT_STATE.read_text())["ring_token"] == "fresh-ring-token"
     assert ring_auth == [None], "ring-mqtt's sign-in keeps ring_doorbell's default id"
     assert not talk.auth_file().exists()
     assert go2rtc.calls == []
@@ -261,22 +264,22 @@ def enable_directly(talk, cameras=None):
 def test_cameras_report_talk_and_hide_talk_streams(app, talk, front_door, monkeypatch):
     enable_directly(talk)
     # go2rtc lists the talk stream while a session is running.
-    app._go2rtc_runtime = (time.monotonic(), {"front_door_talk": None})
-    cameras = asyncio.run(app.get_cameras())
+    go2rtc_mod._go2rtc_runtime = (time.monotonic(), {"front_door_talk": None})
+    cameras = asyncio.run(cameras_routes.get_cameras())
     assert [c["id"] for c in cameras] == ["front_door"]
     assert cameras[0]["talk"] is True
     assert "stored-rt" not in json.dumps(cameras)
 
 
 def test_cameras_without_talk_say_so(app, talk, front_door):
-    cameras = asyncio.run(app.get_cameras())
+    cameras = asyncio.run(cameras_routes.get_cameras())
     assert cameras[0]["talk"] is False
 
 
 def test_a_talk_sign_in_ring_rejects_turns_talk_off(app, talk, front_door):
     enable_directly(talk)
     talk._mark("reauth", "Ring no longer accepts the talk sign-in.")
-    assert asyncio.run(app.get_cameras())[0]["talk"] is False
+    assert asyncio.run(cameras_routes.get_cameras())[0]["talk"] is False
     assert talk.public_status()["status"] == "reauth"
 
 
@@ -284,7 +287,7 @@ def test_status_never_contains_the_token(app, talk, front_door):
     from fastapi.testclient import TestClient
 
     enable_directly(talk)
-    body = TestClient(app.app).get("/api/talk/status").text
+    body = TestClient(app).get("/api/talk/status").text
     assert "stored-rt" not in body
     assert talk.load_state()["token"] not in body
     status = json.loads(body)
@@ -296,8 +299,8 @@ def test_talk_endpoints_need_a_session(app, talk):
     from fastapi.testclient import TestClient
     from starlette.websockets import WebSocketDisconnect
 
-    asyncio.run(app.set_password(app.SetPasswordRequest(password="hunter22")))
-    client = TestClient(app.app)
+    asyncio.run(auth_routes.set_password(auth_routes.SetPasswordRequest(password="hunter22")))
+    client = TestClient(app)
     assert client.get("/api/talk/status").status_code == 401
     assert client.delete("/api/talk").status_code == 401
     with pytest.raises(WebSocketDisconnect) as exc:
@@ -313,14 +316,14 @@ def test_talk_endpoints_need_a_session(app, talk):
 def test_go2rtc_api_with_tokens_is_not_proxied(app, path):
     from fastapi.testclient import TestClient
 
-    assert TestClient(app.app).get(f"/proxy/go2rtc/{path}").status_code == 404
+    assert TestClient(app).get(f"/proxy/go2rtc/{path}").status_code == 404
 
 
 def test_disabling_forgets_the_token(app, talk, go2rtc):
     from fastapi.testclient import TestClient
 
     enable_directly(talk)
-    assert TestClient(app.app).delete("/api/talk").json() == {"success": True}
+    assert TestClient(app).delete("/api/talk").json() == {"success": True}
     assert not talk.auth_file().exists()
     assert talk.public_status()["enabled"] is False
 
@@ -409,7 +412,7 @@ def test_a_talk_session_registers_relays_and_cleans_up(app, talk, front_door, go
     enable_directly(talk)
     token = talk.load_state()["token"]
 
-    with TestClient(app.app).websocket_connect(
+    with TestClient(app).websocket_connect(
         "/ws/talk?src=front_door", headers={"x-forwarded-host": "192.168.1.20:8080"}
     ) as ws:
         ws.send_text(json.dumps({"type": "webrtc/offer", "value": "v=0"}))
@@ -442,7 +445,7 @@ def test_go2rtc_errors_reach_the_browser_redacted(app, talk, front_door, go2rtc,
     }
     monkeypatch.setattr(talk.ws_lib, "connect", lambda url: FakeUpstream(url, error))
 
-    with TestClient(app.app).websocket_connect("/ws/talk?src=front_door") as ws:
+    with TestClient(app).websocket_connect("/ws/talk?src=front_door") as ws:
         ws.send_text(json.dumps({"type": "webrtc/offer", "value": "v=0"}))
         message = ws.receive_text()
     assert token not in message and "stored-rt" not in message
@@ -456,7 +459,7 @@ def test_go2rtc_errors_reach_the_browser_redacted(app, talk, front_door, go2rtc,
 def test_talk_is_refused_for_a_camera_without_it(app, talk, front_door, go2rtc):
     from fastapi.testclient import TestClient
 
-    with TestClient(app.app).websocket_connect("/ws/talk?src=front_door") as ws:
+    with TestClient(app).websocket_connect("/ws/talk?src=front_door") as ws:
         message = ws.receive_json()
     assert message["type"] == "error" and "not enabled" in message["value"]
     assert go2rtc.calls == []
@@ -466,7 +469,7 @@ def test_talk_is_refused_for_an_unknown_stream(app, talk, front_door, go2rtc):
     from fastapi.testclient import TestClient
 
     enable_directly(talk)
-    with TestClient(app.app).websocket_connect("/ws/talk?src=exec:id") as ws:
+    with TestClient(app).websocket_connect("/ws/talk?src=exec:id") as ws:
         assert ws.receive_json()["type"] == "error"
     assert go2rtc.calls == []
 
@@ -478,7 +481,7 @@ def test_a_session_is_ended_at_the_time_limit(app, talk, front_door, go2rtc, mon
     monkeypatch.setattr(talk.ws_lib, "connect", FakeUpstream)
     monkeypatch.setattr(talk, "TALK_MAX_SECONDS", 0.3)
     enable_directly(talk)
-    with TestClient(app.app).websocket_connect("/ws/talk?src=front_door") as ws:
+    with TestClient(app).websocket_connect("/ws/talk?src=front_door") as ws:
         ws.send_text(json.dumps({"type": "webrtc/offer", "value": "v=0"}))
         messages = []
         with pytest.raises(WebSocketDisconnect):

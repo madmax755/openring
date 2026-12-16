@@ -5,16 +5,21 @@ import json
 
 import pytest
 from starlette.websockets import WebSocketDisconnect
+import websockets as ws_lib
+from openring import config
+from openring import settings_store
+from openring import wizard
+from openring.routes import auth as auth_routes
 
 
 def client(app):
     from fastapi.testclient import TestClient
 
-    return TestClient(app.app)  # no context manager: skips lifespan/MQTT
+    return TestClient(app)  # no context manager: skips lifespan/MQTT
 
 
 def lock(app):
-    asyncio.run(app.set_password(app.SetPasswordRequest(password="hunter22")))
+    asyncio.run(auth_routes.set_password(auth_routes.SetPasswordRequest(password="hunter22")))
 
 
 # ── WebSockets bypass BaseHTTPMiddleware, so they check auth themselves ───────
@@ -55,11 +60,11 @@ def test_video_proxy_encodes_the_source(app, monkeypatch):
         async def __aexit__(self, *a):
             return False
 
-    monkeypatch.setattr(app.ws_lib, "connect", Refuse)
+    monkeypatch.setattr(ws_lib, "connect", Refuse)
     with client(app).websocket_connect("/ws/video?src=a%26b%3Dc") as ws:
         with pytest.raises(WebSocketDisconnect):
             ws.receive_text()
-    assert seen == [f"{app.GO2RTC_WS}/api/ws?src=a%26b%3Dc"]
+    assert seen == [f"{config.GO2RTC_WS}/api/ws?src=a%26b%3Dc"]
 
 
 # ── go2rtc proxy ─────────────────────────────────────────────────────────────
@@ -84,7 +89,7 @@ def test_go2rtc_proxy_refuses_writes(app):
 
 @pytest.fixture
 def clip(app):
-    folder = app.VIDEO_PATH / "cam"
+    folder = config.VIDEO_PATH / "cam"
     folder.mkdir(parents=True)
     path = folder / "20260101_120000_motion.mp4"
     path.write_bytes(b"x" * 100)
@@ -116,22 +121,22 @@ def test_a_clip_can_be_deleted(app, clip):
 
 
 def test_the_video_root_itself_is_off_limits(app):
-    app.VIDEO_PATH.mkdir(parents=True)
-    (app.VIDEO_PATH / "x.mp4").write_bytes(b"x")
+    config.VIDEO_PATH.mkdir(parents=True)
+    (config.VIDEO_PATH / "x.mp4").write_bytes(b"x")
     assert client(app).delete("/api/recordings/./x.mp4").status_code in (400, 404)
-    assert (app.VIDEO_PATH / "x.mp4").exists()
+    assert (config.VIDEO_PATH / "x.mp4").exists()
 
 
 # ── Settings file ────────────────────────────────────────────────────────────
 
 
 def test_settings_are_written_atomically(app):
-    app.save_settings({**app.SETTINGS_DEFAULTS, "record_motion": False})
-    assert json.loads(app.SETTINGS_FILE.read_text())["record_motion"] is False
-    assert [p.name for p in app.SETTINGS_FILE.parent.iterdir()] == ["settings.json"]
+    settings_store.save_settings({**settings_store.SETTINGS_DEFAULTS, "record_motion": False})
+    assert json.loads(config.SETTINGS_FILE.read_text())["record_motion"] is False
+    assert [p.name for p in config.SETTINGS_FILE.parent.iterdir()] == ["settings.json"]
 
 
 def test_a_corrupt_settings_file_does_not_break_startup(app):
-    app.SETTINGS_FILE.parent.mkdir(parents=True)
-    app.SETTINGS_FILE.write_text("{not json")
-    app.adopt_existing_install()  # must not raise
+    config.SETTINGS_FILE.parent.mkdir(parents=True)
+    config.SETTINGS_FILE.write_text("{not json")
+    wizard.adopt_existing_install()  # must not raise

@@ -63,11 +63,4 @@ It used to be needed to restart go2rtc when a camera appeared and ring-mqtt afte
 - go2rtc is updated over its REST API.
 - ring-mqtt is restarted from inside its own container: `config/ring-mqtt-init.sh` watches for the token the wizard writes and restarts ring-mqtt within a few seconds. (ring-mqtt never re-reads its state file on its own once started without a token.)
 
-If you still want the webapp to restart containers itself, mount the socket in `docker-compose.override.yml`:
-
-```yaml
-services:
-  webapp:
-    volumes:
-      - /var/run/docker.sock:/var/run/docker.sock
-```
+openring does not use the socket, so there is no reason to mount it.

@@ -6,7 +6,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 
 WORKDIR /app
 COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+# Hash-pinned, exported from uv.lock (make lock).
+RUN pip install --no-cache-dir --require-hashes -r requirements.txt
 
 COPY recorder.py .
 CMD ["python", "-u", "recorder.py"]

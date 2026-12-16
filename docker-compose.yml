@@ -89,25 +89,15 @@ services:
       - ./data/ring-mqtt:/ring-mqtt-data
       - ./data/webapp:/app/data
       - ./data/videos:/videos                     # recordings browser
-      # The Docker socket is NOT mounted. It is root-equivalent access to the
-      # host, on the one container that parses input from a browser.
-      #
-      # It was used to restart ring-mqtt after a Ring sign-in and to restart
-      # go2rtc when a camera was discovered. Neither is required any more:
-      # go2rtc is updated over its REST API, and config/ring-mqtt-init.sh restarts
-      # ring-mqtt from inside its own container once a Ring token appears.
-      #
-      # Only if you want the webapp to restart containers itself, mount it in
-      # docker-compose.override.yml:
-      # - /var/run/docker.sock:/var/run/docker.sock
+      # The Docker socket is never mounted: it is root-equivalent access to the
+      # host. Nothing needs it; go2rtc is updated over its REST API and
+      # config/ring-mqtt-init.sh restarts ring-mqtt once a Ring token appears.
     environment:
       - MQTT_HOST=mosquitto
       - MQTT_PORT=1883
       - GO2RTC_URL=http://go2rtc:1984
       - GO2RTC_WS_URL=ws://go2rtc:1984
       - GO2RTC_CONFIG=/config/go2rtc.yaml
-      - GO2RTC_CONTAINER=ring-go2rtc
-      - RING_CONTAINER=ring-mqtt
       - RING_MQTT_CONFIG=/ring-mqtt-data/config.json
       - RTSP_HOST=ring-mqtt
       - RTSP_PORT=8554

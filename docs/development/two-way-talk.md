@@ -150,12 +150,12 @@ consistent option with an unmodified go2rtc.
 
 ### Pieces
 
-- `webapp/talk.py`: token format, `talk-auth.json`, `redact()`, go2rtc calls
+- `webapp/openring/talk.py`: token format, `talk-auth.json`, `redact()`, go2rtc calls
   (`/api/ring`, `PATCH`/`DELETE /api/streams`), the `/ws/talk` proxy, and
   `GET /api/talk/status` / `DELETE /api/talk`.
-- `webapp/main.py` (small changes): `target` on `RingLoginRequest`,
-  `_capture_token(hardware_id)`, `_finish_ring_sign_in()`, `talk` field and
-  `_talk` filtering in `/api/cameras`, `include_router`.
+- `webapp/openring/routes/ring.py` and `ring_auth.py`: `target` on
+  `RingLoginRequest`, `_capture_token(hardware_id)`, `_finish_ring_sign_in()`;
+  `routes/cameras.py`: the `talk` field and `_talk` filtering in `/api/cameras`.
 - Frontend: `hooks/useTalk.ts`, `components/TalkButton.tsx` (in the expanded
   `CameraCard`), `components/TalkSettings.tsx` (in `SettingsSheet`),
   `RingAuthForm` `target` prop.

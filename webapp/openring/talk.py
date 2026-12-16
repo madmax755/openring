@@ -42,6 +42,8 @@ from urllib.parse import parse_qs, quote, urlencode, urlsplit
 import websockets as ws_lib
 from fastapi import APIRouter, HTTPException, WebSocket
 
+from openring import config, event_store, go2rtc, httpclient, security, settings_store, storage, webrtc
+
 router = APIRouter()
 
 TALK_SUFFIX = "_talk"
@@ -53,13 +55,6 @@ TALK_MAX_SECONDS = float(os.getenv("TALK_MAX_SECONDS", "300"))
 # Ring source blocks until Ring's WebRTC session is connected, which includes
 # waking a battery doorbell.
 TALK_CONNECT_TIMEOUT = float(os.getenv("TALK_CONNECT_TIMEOUT", "90"))
-
-
-def _main():
-    """The webapp module. Imported lazily: main imports this module."""
-    import main
-
-    return main
 
 
 # ── Token format and redaction ────────────────────────────────────────────────
@@ -111,7 +106,7 @@ def _known_secrets() -> list[str]:
 
 def auth_file() -> Path:
     env = os.getenv("TALK_AUTH_FILE")
-    return Path(env) if env else _main().SETTINGS_FILE.parent / "talk-auth.json"
+    return Path(env) if env else config.SETTINGS_FILE.parent / "talk-auth.json"
 
 
 def load_state() -> dict:
@@ -124,7 +119,7 @@ def load_state() -> dict:
 
 def save_state(state: dict) -> None:
     # 0600: the file holds a credential for the Ring account.
-    _main()._atomic_write(auth_file(), json.dumps(state, indent=2), mode=0o600)
+    storage._atomic_write(auth_file(), json.dumps(state, indent=2), mode=0o600)
 
 
 def hardware_id() -> str:
@@ -167,7 +162,7 @@ def talk_source(device_id: str, camera_id: int, token: str) -> str:
 def public_status() -> dict:
     """Talk status for the settings sheet — never the token."""
     state = load_state()
-    names = _main().load_settings().get("camera_names") or {}
+    names = settings_store.load_settings().get("camera_names") or {}
     cameras = state.get("cameras") or {}
     return {
         "enabled": bool(state.get("token")),
@@ -195,8 +190,7 @@ class TalkError(Exception):
 
 async def _go2rtc(method: str, path: str, params: dict) -> tuple[int, str]:
     """One request to go2rtc's API. A seam for the tests."""
-    m = _main()
-    resp = await m.http_client().request(method, f"{m.GO2RTC_URL}{path}", params=params, timeout=60)
+    resp = await httpclient.http_client().request(method, f"{config.GO2RTC_URL}{path}", params=params, timeout=60)
     return resp.status_code, resp.text
 
 
@@ -280,8 +274,7 @@ def _match_cameras(found: list[dict]) -> tuple[dict, list[str]]:
     lookup. Cameras unknown to this dashboard are reported, not dropped
     silently.
     """
-    m = _main()
-    known = set(m.go2rtc_streams().values()) | set(m.device_states)
+    known = set(go2rtc.go2rtc_streams().values()) | set(event_store.device_states)
     matched, unmatched = {}, []
     for cam in found:
         if cam["device_id"] in known:
@@ -426,13 +419,12 @@ async def talk_proxy(websocket: WebSocket, src: str):
     """WebRTC signalling for one talk session, `src` being the camera's live
     stream name. Registers `<src>_talk` in go2rtc, relays the browser's offer,
     and cleans up (token read-back, stream removal) when the session ends."""
-    m = _main()
-    if not m.request_is_authorized(websocket.cookies):
+    if not security.request_is_authorized(websocket.cookies):
         await websocket.close(code=1008)
         return
     await websocket.accept()
 
-    device_id = m.go2rtc_streams().get(src)
+    device_id = go2rtc.go2rtc_streams().get(src)
     state = load_state()
     camera = (state.get("cameras") or {}).get(device_id or "")
     if not camera or not available(device_id):
@@ -468,7 +460,7 @@ async def talk_proxy(websocket: WebSocket, src: str):
             s.registered.add(name)
         print(f"Talk session started on {src}")
 
-        upstream_url = f"{m.GO2RTC_WS}/api/ws?src={quote(name, safe='')}"
+        upstream_url = f"{config.GO2RTC_WS}/api/ws?src={quote(name, safe='')}"
         async with ws_lib.connect(upstream_url) as upstream:
 
             async def to_upstream():
@@ -496,7 +488,7 @@ async def talk_proxy(websocket: WebSocket, src: str):
                                 s.dial_lock.release()
                         if '"webrtc/answer"' in message:
                             for candidate in await asyncio.to_thread(
-                                m.webrtc_candidates, host_header
+                                webrtc.webrtc_candidates, host_header
                             ):
                                 await websocket.send_text(
                                     json.dumps({"type": "webrtc/candidate", "value": candidate})

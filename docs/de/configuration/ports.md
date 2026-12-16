@@ -61,11 +61,4 @@ Früher war er nötig, um go2rtc bei einer neuen Kamera und ring-mqtt nach einer
 - go2rtc wird über seine REST-API aktualisiert.
 - ring-mqtt wird aus seinem eigenen Container heraus neu gestartet: `config/ring-mqtt-init.sh` wartet auf den Token, den der Assistent schreibt, und startet ring-mqtt innerhalb weniger Sekunden neu. (Einmal ohne Token gestartet, liest ring-mqtt seine Zustandsdatei nie von selbst neu ein.)
 
-Willst du trotzdem, dass die Webapp Container selbst neu startet, binde den Socket in `docker-compose.override.yml` ein:
-
-```yaml
-services:
-  webapp:
-    volumes:
-      - /var/run/docker.sock:/var/run/docker.sock
-```
+openring nutzt den Socket nicht; es gibt keinen Grund, ihn einzubinden.

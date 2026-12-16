@@ -32,7 +32,7 @@ pip install -r requirements.txt
 ./dev.sh
 ```
 
-`dev.sh` wraps `uvicorn main:app --reload --port 8080`. The defaults compiled into `main.py` are container paths (`/config`, `/videos`) and Docker host names (`mosquitto`, `go2rtc`) that don't resolve on a dev machine, so `dev.sh` points them at the repository's own `config/` and `data/` folders and at the ports `docker-compose.dev.yml` publishes on localhost.
+`dev.sh` wraps `uvicorn openring.app:app --reload --port 8080`. The defaults in `openring/config.py` are container paths (`/config`, `/videos`) and Docker host names (`mosquitto`, `go2rtc`) that don't resolve on a dev machine, so `dev.sh` points them at the repository's own `config/` and `data/` folders and at the ports `docker-compose.dev.yml` publishes on localhost.
 
 Override any variable by exporting it first, e.g. `PORT=8081 ./dev.sh`. See [Environment variables](/configuration/environment) for the full list.
 

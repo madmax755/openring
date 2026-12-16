@@ -2,6 +2,14 @@
 
 import asyncio
 import json
+from openring import alerts as alerts_mod
+from openring import background
+from openring import event_store
+from openring import go2rtc
+from openring import mqtt_bridge
+from openring import push as push_mod
+from openring import stream_holds
+from openring import ws_hub
 
 
 # ── Event topics ──────────────────────────────────────────────────────────────
@@ -9,8 +17,8 @@ import json
 
 def test_motion_event_is_recorded(app, mqtt_handler):
     mqtt_handler("ring/loc1/camera/abc123/motion/state", "ON")
-    assert len(app.events) == 1
-    event = app.events[0]
+    assert len(event_store.events) == 1
+    event = event_store.events[0]
     assert event["kind"] == "motion"
     assert event["device_id"] == "abc123"
     assert event["location_id"] == "loc1"
@@ -19,36 +27,36 @@ def test_motion_event_is_recorded(app, mqtt_handler):
 
 def test_ding_event_is_recorded(app, mqtt_handler):
     mqtt_handler("ring/loc1/camera/abc123/ding/state", "ON")
-    assert app.events[0]["kind"] == "ding"
+    assert event_store.events[0]["kind"] == "ding"
 
 
 def test_off_state_is_not_an_event(app, mqtt_handler):
     mqtt_handler("ring/loc1/camera/abc123/motion/state", "OFF")
-    assert app.events == []
+    assert event_store.events == []
 
 
 def test_person_detection_is_read_from_attributes(app, mqtt_handler):
     mqtt_handler("ring/loc1/camera/abc123/motion/attributes", json.dumps({"personDetected": True}))
     mqtt_handler("ring/loc1/camera/abc123/motion/state", "ON")
-    assert app.events[0]["person_detected"] is True
+    assert event_store.events[0]["person_detected"] is True
 
 
 def test_a_ding_is_never_marked_as_a_person(app, mqtt_handler):
     mqtt_handler("ring/loc1/camera/abc123/motion/attributes", json.dumps({"personDetected": True}))
     mqtt_handler("ring/loc1/camera/abc123/ding/state", "ON")
-    assert app.events[0]["person_detected"] is False
+    assert event_store.events[0]["person_detected"] is False
 
 
 def test_event_history_is_capped(app, mqtt_handler):
-    for i in range(app.MAX_EVENTS + 20):
+    for i in range(event_store.MAX_EVENTS + 20):
         mqtt_handler(f"ring/loc1/camera/cam{i}/motion/state", "ON")
-    assert len(app.events) == app.MAX_EVENTS
+    assert len(event_store.events) == event_store.MAX_EVENTS
 
 
 def test_newest_event_is_first(app, mqtt_handler):
     mqtt_handler("ring/loc1/camera/first/motion/state", "ON")
     mqtt_handler("ring/loc1/camera/second/motion/state", "ON")
-    assert app.events[0]["device_id"] == "second"
+    assert event_store.events[0]["device_id"] == "second"
 
 
 # ── Device state ──────────────────────────────────────────────────────────────
@@ -66,7 +74,7 @@ def test_info_state_populates_device_state(app, mqtt_handler):
             }
         ),
     )
-    state = app.device_states["abc123"]
+    state = event_store.device_states["abc123"]
     assert state["battery_level"] == 82
     assert state["wifi_signal"] == -55
     assert state["type"] == "camera"
@@ -75,20 +83,20 @@ def test_info_state_populates_device_state(app, mqtt_handler):
 def test_cameras_are_discovered_from_info_alone(app, mqtt_handler):
     """Discovery used to run only on motion, so cameras never appeared idle."""
     mqtt_handler("ring/loc1/camera/abc123/info/state", json.dumps({"batteryLevel": 50}))
-    assert app.go2rtc_streams() == {"camera_abc123": "abc123"}
+    assert go2rtc.go2rtc_streams() == {"camera_abc123": "abc123"}
 
 
 def test_chimes_are_not_added_as_streams(app, mqtt_handler):
     mqtt_handler("ring/loc1/chime/ch1/info/state", json.dumps({"wirelessSignal": -40}))
-    assert app.device_states["ch1"]["type"] == "chime"
-    assert app.go2rtc_streams() == {}
+    assert event_store.device_states["ch1"]["type"] == "chime"
+    assert go2rtc.go2rtc_streams() == {}
 
 
 def test_snapshot_payload_is_kept_as_bytes(app, mqtt_handler):
     """Decoding a JPEG as text would corrupt it."""
     jpeg = b"\xff\xd8\xff\xe0 not text \x00\x01"
     mqtt_handler("ring/loc1/camera/abc123/snapshot/image", jpeg)
-    assert app.snapshots["abc123"] == jpeg
+    assert event_store.snapshots["abc123"] == jpeg
 
 
 def test_availability_is_tracked(app, mqtt_handler):
@@ -96,25 +104,25 @@ def test_availability_is_tracked(app, mqtt_handler):
     segments ending in "status". Matching "availability" over six segments
     meant the connection-lost alert never fired once."""
     mqtt_handler("ring/loc1/camera/abc123/status", "offline")
-    assert app._device_availability["abc123"] == "offline"
+    assert alerts_mod._device_availability["abc123"] == "offline"
 
 
 def test_going_offline_is_reported_once(app, mqtt_handler, monkeypatch):
     alerts = []
     # monkeypatch, not assignment: a plain assignment leaked the stub into
     # every later test of the run.
-    monkeypatch.setattr(app, "send_device_alert", lambda *a: alerts.append(a))
-    monkeypatch.setattr(app, "schedule", lambda coro: None)
+    monkeypatch.setattr(alerts_mod, "send_device_alert", lambda *a: alerts.append(a))
+    monkeypatch.setattr(background, "schedule", lambda coro: None)
     mqtt_handler("ring/loc1/camera/abc123/status", "offline")
     mqtt_handler("ring/loc1/camera/abc123/status", "offline")
-    assert app._device_availability["abc123"] == "offline"
+    assert alerts_mod._device_availability["abc123"] == "offline"
     assert alerts == [("offline", "abc123", "camera")]
 
 
 def test_coming_back_online_is_tracked(app, mqtt_handler):
     mqtt_handler("ring/loc1/camera/abc123/status", "offline")
     mqtt_handler("ring/loc1/camera/abc123/status", "online")
-    assert app._device_availability["abc123"] == "online"
+    assert alerts_mod._device_availability["abc123"] == "online"
 
 
 def _run_alerts(app, monkeypatch, deliver):
@@ -126,9 +134,9 @@ def _run_alerts(app, monkeypatch, deliver):
         sent.append(payload["body"])
         return {"sent": 1, "failed": 0, "errors": []}
 
-    monkeypatch.setattr(app, "send_push", push)
+    monkeypatch.setattr(push_mod, "send_push", push)
     pending = []
-    monkeypatch.setattr(app, "schedule", pending.append)
+    monkeypatch.setattr(background, "schedule", pending.append)
 
     def handle(topic, payload):
         deliver(topic, payload)
@@ -146,7 +154,7 @@ def test_low_battery_alerts_only_once(app, mqtt_handler, monkeypatch):
     handle, sent = _run_alerts(app, monkeypatch, mqtt_handler)
     for _ in range(3):
         handle("ring/loc1/camera/abc123/info/state", json.dumps({"batteryLevel": 5}))
-    assert app._low_battery_notified == {"abc123"}
+    assert alerts_mod._low_battery_notified == {"abc123"}
     assert sent == ["Battery at 5%"]
 
 
@@ -154,7 +162,7 @@ def test_low_battery_rearms_after_recovery(app, mqtt_handler, monkeypatch):
     handle, sent = _run_alerts(app, monkeypatch, mqtt_handler)
     handle("ring/loc1/camera/abc/info/state", json.dumps({"batteryLevel": 5}))
     handle("ring/loc1/camera/abc/info/state", json.dumps({"batteryLevel": 90}))
-    assert app._low_battery_notified == set()
+    assert alerts_mod._low_battery_notified == set()
     handle("ring/loc1/camera/abc/info/state", json.dumps({"batteryLevel": 4}))
     assert sent == ["Battery at 5%", "Battery at 4%"]
 
@@ -181,16 +189,16 @@ def test_broadcast_delivers_and_prunes(app):
     on every call, swallowed by an unawaited future, so no live event ever
     reached a browser."""
     live, dead = FakeWS(), FakeWS(alive=False)
-    app.ws_clients.update({live, dead})
+    ws_hub.ws_clients.update({live, dead})
 
-    asyncio.run(app.broadcast({"type": "event", "data": {"id": "x"}}))
+    asyncio.run(ws_hub.broadcast({"type": "event", "data": {"id": "x"}}))
 
     assert live.sent == [{"type": "event", "data": {"id": "x"}}]
-    assert app.ws_clients == {live}
+    assert ws_hub.ws_clients == {live}
 
 
 def test_schedule_without_a_loop_is_safe(app):
-    app.schedule(app.broadcast({"type": "noop"}))
+    background.schedule(ws_hub.broadcast({"type": "noop"}))
 
 
 def test_schedule_reports_failures(app, capsys):
@@ -198,12 +206,12 @@ def test_schedule_reports_failures(app, capsys):
         raise ValueError("boom")
 
     async def drive():
-        app._loop = asyncio.get_running_loop()
-        app.schedule(boom())
+        background._loop = asyncio.get_running_loop()
+        background.schedule(boom())
         await asyncio.sleep(0.05)
 
     asyncio.run(drive())
-    app._loop = None
+    background._loop = None
     assert "Background task failed" in capsys.readouterr().out
 
 
@@ -220,7 +228,7 @@ def test_mqtt_keeps_retrying_when_the_broker_is_down_at_startup(app, monkeypatch
     )
     monkeypatch.setattr(mqtt.Client, "loop_start", lambda self: calls.append("loop_start"))
 
-    app.setup_mqtt()
+    mqtt_bridge.setup_mqtt()
 
     assert calls == ["connect_async", "loop_start"]
 
@@ -234,8 +242,8 @@ def _status(mqtt_handler, device_id, status):
 
 def test_stream_status_changes_are_broadcast(app, mqtt_handler, monkeypatch):
     sent = []
-    monkeypatch.setattr(app, "broadcast", lambda message: sent.append(message))
-    monkeypatch.setattr(app, "schedule", lambda coro: None)
+    monkeypatch.setattr(ws_hub, "broadcast", lambda message: sent.append(message))
+    monkeypatch.setattr(background, "schedule", lambda coro: None)
 
     for status in ("activating", "activating", "active", "inactive"):
         _status(mqtt_handler, "abc123", status)
@@ -245,14 +253,14 @@ def test_stream_status_changes_are_broadcast(app, mqtt_handler, monkeypatch):
         {"type": "stream_status", "device_id": "abc123", "status": "active"},
         {"type": "stream_status", "device_id": "abc123", "status": "inactive"},
     ]
-    assert app._stream_statuses == {"abc123": "inactive"}
+    assert stream_holds._stream_statuses == {"abc123": "inactive"}
 
 
 def test_malformed_stream_attributes_are_ignored(app, mqtt_handler):
     mqtt_handler("ring/loc1/camera/abc123/stream/attributes", "{not json")
     mqtt_handler("ring/loc1/camera/abc123/stream/attributes", json.dumps({"other": 1}))
     mqtt_handler("ring/loc1/camera/abc123/stream/attributes", json.dumps({"status": 5}))
-    assert app._stream_statuses == {}
+    assert stream_holds._stream_statuses == {}
 
 
 def test_stream_statuses_are_sent_to_new_browsers(app, mqtt_handler):
@@ -260,7 +268,7 @@ def test_stream_statuses_are_sent_to_new_browsers(app, mqtt_handler):
 
     _status(mqtt_handler, "abc123", "active")
     _status(mqtt_handler, "def456", "failed")
-    with TestClient(app.app).websocket_connect("/ws/events") as ws:
+    with TestClient(app).websocket_connect("/ws/events") as ws:
         assert ws.receive_json()["type"] == "history"
         assert ws.receive_json() == {
             "type": "stream_statuses",
@@ -272,19 +280,19 @@ def test_stream_statuses_are_sent_to_new_browsers(app, mqtt_handler):
 def test_stream_status_reaches_a_connected_browser(app, mqtt_handler):
     from fastapi.testclient import TestClient
 
-    with TestClient(app.app).websocket_connect("/ws/events") as ws:
+    with TestClient(app).websocket_connect("/ws/events") as ws:
         for _ in range(3):
             ws.receive_json()
-        app._loop = ws.portal.call(asyncio.get_running_loop)
+        background._loop = ws.portal.call(asyncio.get_running_loop)
         try:
             _status(mqtt_handler, "abc123", "activating")
             message = ws.receive_json()
         finally:
-            app._loop = None
+            background._loop = None
     assert message == {"type": "stream_status", "device_id": "abc123", "status": "activating"}
 
 
 def test_forgetting_a_device_drops_its_stream_status(app, mqtt_handler):
     _status(mqtt_handler, "abc123", "active")
-    app.forget_device("abc123")
-    assert app._stream_statuses == {}
+    event_store.forget_device("abc123")
+    assert stream_holds._stream_statuses == {}

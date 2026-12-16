@@ -1,0 +1,88 @@
+"""Listing, playing and deleting recordings."""
+
+import asyncio
+import re
+from fastapi import Request
+from fastapi.responses import Response, StreamingResponse
+from pathlib import Path
+from fastapi import APIRouter
+from openring import recordings, routing
+
+router = APIRouter()
+
+@routing.json_route(router, "/api/recordings")
+async def get_recordings():
+    # A directory walk with a stat per clip, possibly on a NAS mount: on a
+    # worker thread, or every viewer and WebSocket waits for the disk.
+    return await asyncio.to_thread(recordings.list_recordings)
+
+
+@router.get("/recordings/files/{device_id}/{filename}")
+async def serve_recording(device_id: str, filename: str, request: Request):
+    def locate() -> tuple[Path, int]:
+        path = recordings._clip_path(device_id, filename)
+        return path, path.stat().st_size
+
+    clip_path, file_size = await asyncio.to_thread(locate)
+    range_header = request.headers.get("range")
+
+    def make_iter(start: int = 0, end: int | None = None):
+        # Each chunk is a round trip to a worker thread and back. At 64 KB a
+        # 20 MB clip took over 300 of them; browsers ask for ranges anyway, so
+        # the larger buffer is rarely held for long.
+        chunk_size = recordings.CLIP_CHUNK_SIZE
+        with open(clip_path, "rb") as f:
+            f.seek(start)
+            remaining = (end - start + 1) if end is not None else None
+            while True:
+                to_read = min(chunk_size, remaining) if remaining is not None else chunk_size
+                chunk = f.read(to_read)
+                if not chunk:
+                    break
+                yield chunk
+                if remaining is not None:
+                    remaining -= len(chunk)
+                    if remaining <= 0:
+                        break
+
+    if range_header:
+        # Support Range requests for video scrubbing
+        match = re.match(r"bytes=(\d+)-(\d*)", range_header)
+        if match:
+            start = int(match.group(1))
+            end = int(match.group(2)) if match.group(2) else file_size - 1
+            end = min(end, file_size - 1)
+            if start >= file_size or start > end:
+                # Unsatisfiable: a negative length used to reach f.read() and 500.
+                return Response(status_code=416, headers={"Content-Range": f"bytes */{file_size}"})
+            return StreamingResponse(
+                make_iter(start, end),
+                status_code=206,
+                media_type="video/mp4",
+                headers={
+                    "Content-Range": f"bytes {start}-{end}/{file_size}",
+                    "Content-Length": str(end - start + 1),
+                    "Accept-Ranges": "bytes",
+                },
+            )
+
+    return StreamingResponse(
+        make_iter(),
+        media_type="video/mp4",
+        headers={
+            "Content-Length": str(file_size),
+            "Accept-Ranges": "bytes",
+            "Content-Disposition": f'inline; filename="{filename}"',
+        },
+    )
+
+
+@router.delete("/api/recordings/{device_id}/{filename}")
+async def delete_recording(device_id: str, filename: str):
+    # Same rules as serving: this used to delete any file in a camera folder.
+    def remove() -> None:
+        # missing_ok: the retention sweep may get there first.
+        recordings._clip_path(device_id, filename).unlink(missing_ok=True)
+
+    await asyncio.to_thread(remove)
+    return {"success": True}

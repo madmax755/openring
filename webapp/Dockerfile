@@ -14,14 +14,15 @@ RUN node -p "require('./package.json').version" > /version.txt
 
 # ── Stage 2: Python backend ───────────────────────────────────────────────────
 FROM python:3.11-slim
-# Unbuffered, so print() diagnostics reach `docker compose logs` as they happen
-# instead of sitting in a buffer until it fills or the process exits.
+# Unbuffered, so log lines reach `docker compose logs` as they happen instead
+# of sitting in a buffer until it fills or the process exits.
 ENV PYTHONUNBUFFERED=1
 RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
+# Hash-pinned, exported from uv.lock (make lock).
 COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
-COPY main.py talk.py ./
+RUN pip install --no-cache-dir --require-hashes -r requirements.txt
+COPY openring/ ./openring/
 COPY --from=frontend /version.txt ./version.txt
 COPY --from=frontend /frontend/dist ./static
-CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8080"]
+CMD ["uvicorn", "openring.app:app", "--host", "0.0.0.0", "--port", "8080"]

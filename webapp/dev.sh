@@ -1,7 +1,7 @@
 #!/bin/sh
 # Run the backend directly on the host for development.
 #
-# The defaults in main.py are container paths (/config, /videos) and Docker
+# The defaults in openring/config.py are container paths (/config, /videos) and Docker
 # network hostnames (mosquitto, go2rtc), none of which exist on a dev machine.
 # This points them at the repository's own config/ and data/ directories, and at
 # the ports the compose stack publishes on localhost.
@@ -25,4 +25,4 @@ export RTSP_HOST="${RTSP_HOST:-localhost}"
 
 mkdir -p ../data/webapp ../data/videos ../data/ring-mqtt
 
-exec uvicorn main:app --reload --port "${PORT:-8080}"
+exec uvicorn openring.app:app --reload --port "${PORT:-8080}"
