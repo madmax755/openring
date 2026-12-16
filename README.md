@@ -299,7 +299,7 @@ Each alert is titled with the camera name. Tapping it opens that camera live, wi
 
 Rules, all in the same settings section: doorbell, people and other motion separately; a per-camera motion cooldown; muted cameras; quiet hours in your own time zone, optionally letting the doorbell through; and **Snooze** (1 h or until morning), also reachable from the bottom bar.
 
-Two-way talk is turned on per installation under **Settings → Two-way talk**, with one more Ring sign-in for go2rtc's own Ring connection. A **Talk** button then appears in the large live view: hold to talk on a phone, click on a computer. See [docs/development/two-way-talk.md](docs/development/two-way-talk.md) for how it works, a test plan and how to turn it off again. Keep go2rtc's port 1984 unpublished: while someone talks, go2rtc's API and error logs can contain the talk sign-in token.
+Two-way talk is turned on per installation under **Settings → Two-way talk**, with one more Ring sign-in for go2rtc's own Ring connection. A **Talk** button then appears on the live view: hold to talk on a phone, click on a computer. The live view of those cameras then also plays through go2rtc's Ring connection, so video, sound and your microphone share one Ring session and Talk starts at once; if that fails, the view falls back to ring-mqtt by itself. **Live view source → ring-mqtt only** in the same section keeps the live view on ring-mqtt (go2rtc 1.10.0 or newer is needed for the Ring-connection live view). See [docs/development/two-way-talk.md](docs/development/two-way-talk.md) for how it works, a test plan and how to turn it off again. Keep go2rtc's port 1984 unpublished: while someone watches or talks, go2rtc's API and error logs can contain the talk sign-in token.
 
 ### Service ports
 
