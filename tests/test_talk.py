@@ -272,7 +272,7 @@ def test_status_never_contains_the_token(app, talk, front_door):
 def test_talk_endpoints_need_a_session(app, talk):
     from fastapi.testclient import TestClient
     from starlette.websockets import WebSocketDisconnect
-    asyncio.run(app.set_password(app.SetPasswordRequest(password="hunter2")))
+    asyncio.run(app.set_password(app.SetPasswordRequest(password="hunter22")))
     client = TestClient(app.app)
     assert client.get("/api/talk/status").status_code == 401
     assert client.delete("/api/talk").status_code == 401

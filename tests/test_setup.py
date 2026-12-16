@@ -266,10 +266,10 @@ def test_setting_a_password_would_lock_setup_completion(app):
     from fastapi.testclient import TestClient
     session = TestClient(app.app)
 
-    session.post("/api/app/set-password", json={"password": "hunter2"})
+    session.post("/api/app/set-password", json={"password": "hunter22"})
     assert session.post("/api/setup/complete", json={}).status_code == 401
 
-    session.post("/api/app/login", json={"password": "hunter2"})
+    session.post("/api/app/login", json={"password": "hunter22"})
     assert session.post("/api/setup/complete", json={}).status_code == 200
 
 

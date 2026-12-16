@@ -23,7 +23,7 @@ def client(app):
 
 
 def lock(app):
-    asyncio.run(app.set_password(app.SetPasswordRequest(password="hunter2")))
+    asyncio.run(app.set_password(app.SetPasswordRequest(password="hunter22")))
 
 
 def streams(app, text="streams:\n  front: rtsp://ring-mqtt:8554/abc_live\n"):
@@ -297,7 +297,7 @@ def test_password_checks_run_off_the_event_loop(app, monkeypatch):
         from starlette.requests import Request
         from starlette.responses import Response
         request = Request({"type": "http", "headers": [], "client": ("1.2.3.4", 1)})
-        return await app.app_login(app.AppLoginRequest(password="hunter2"),
+        return await app.app_login(app.AppLoginRequest(password="hunter22"),
                                    request, Response())
 
     assert asyncio.run(run()) == {"success": True}
@@ -315,7 +315,7 @@ def test_password_hashing_runs_off_the_event_loop(app, monkeypatch):
     monkeypatch.setattr(app.bcrypt, "hashpw", hashpw)
     lock(app)
     assert on_loop == [False]
-    assert app._password_matches("hunter2", app.load_settings()["app_password_hash"])
+    assert app._password_matches("hunter22", app.load_settings()["app_password_hash"])
 
 
 def test_an_overlong_password_is_refused_cleanly(app):
@@ -1008,7 +1008,7 @@ def restart(app):
 def test_a_login_survives_a_restart(app):
     lock(app)
     session = client(app)
-    session.post("/api/app/login", json={"password": "hunter2"})
+    session.post("/api/app/login", json={"password": "hunter22"})
 
     restart(app)
 
@@ -1018,7 +1018,7 @@ def test_a_login_survives_a_restart(app):
 def test_the_session_file_holds_no_usable_token(app):
     lock(app)
     session = client(app)
-    session.post("/api/app/login", json={"password": "hunter2"})
+    session.post("/api/app/login", json={"password": "hunter22"})
     token = session.cookies["ring_session"]
 
     stored = app.SESSIONS_FILE.read_text()
@@ -1037,7 +1037,7 @@ def test_the_session_file_holds_no_usable_token(app):
 
 def test_the_session_file_is_written_atomically(app):
     lock(app)
-    client(app).post("/api/app/login", json={"password": "hunter2"})
+    client(app).post("/api/app/login", json={"password": "hunter22"})
     assert sorted(p.name for p in app.SESSIONS_FILE.parent.iterdir()) == [
         "sessions.json", "settings.json"]
 
@@ -1056,7 +1056,7 @@ def test_sessions_do_not_survive_a_password_reset_by_hand(app):
     everyone out when sessions were memory-only; persisting must keep that."""
     lock(app)
     session = client(app)
-    session.post("/api/app/login", json={"password": "hunter2"})
+    session.post("/api/app/login", json={"password": "hunter22"})
 
     settings = app.load_settings()
     settings["app_password_hash"] = app.bcrypt.hashpw(b"new", app.bcrypt.gensalt()).decode()
@@ -1095,7 +1095,7 @@ def test_a_damaged_session_file_is_ignored(app, content):
 def test_logging_out_survives_a_restart_too(app):
     lock(app)
     session = client(app)
-    session.post("/api/app/login", json={"password": "hunter2"})
+    session.post("/api/app/login", json={"password": "hunter22"})
     token = session.cookies["ring_session"]
     session.post("/api/app/logout")
 
@@ -1108,9 +1108,9 @@ def test_logging_out_survives_a_restart_too(app):
 def test_a_password_change_clears_stored_sessions(app):
     lock(app)
     session = client(app)
-    session.post("/api/app/login", json={"password": "hunter2"})
+    session.post("/api/app/login", json={"password": "hunter22"})
     asyncio.run(app.set_password(
-        app.SetPasswordRequest(password="different", current_password="hunter2")))
+        app.SetPasswordRequest(password="different", current_password="hunter22")))
 
     restart(app)
     assert session.get("/api/settings").status_code == 401
@@ -1120,13 +1120,13 @@ def test_checking_a_session_does_not_sweep_the_table(app):
     """It used to copy every session for every HTTP request."""
     lock(app)
     session = client(app)
-    session.post("/api/app/login", json={"password": "hunter2"})
+    session.post("/api/app/login", json={"password": "hunter22"})
     app.app_sessions["other"] = time.time() - 1         # expired, someone else's
 
     assert session.get("/api/settings").status_code == 200
     assert "other" in app.app_sessions, "sweeping belongs to login, not every request"
 
-    client(app).post("/api/app/login", json={"password": "hunter2"})
+    client(app).post("/api/app/login", json={"password": "hunter22"})
     assert "other" not in app.app_sessions
 
 

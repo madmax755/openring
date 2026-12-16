@@ -13,7 +13,7 @@ def client(app):
 
 
 def lock(app):
-    asyncio.run(app.set_password(app.SetPasswordRequest(password="hunter2")))
+    asyncio.run(app.set_password(app.SetPasswordRequest(password="hunter22")))
 
 
 # ── WebSockets bypass BaseHTTPMiddleware, so they check auth themselves ───────
@@ -30,7 +30,7 @@ def test_websockets_are_refused_without_a_session(app, path):
 def test_events_websocket_works_with_a_session(app):
     lock(app)
     session = client(app)
-    session.post("/api/app/login", json={"password": "hunter2"})
+    session.post("/api/app/login", json={"password": "hunter22"})
     with session.websocket_connect("/ws/events") as ws:
         assert ws.receive_json()["type"] == "history"
 

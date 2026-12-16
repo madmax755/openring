@@ -135,33 +135,33 @@ def test_everything_is_open_without_a_password(app):
 
 
 def test_api_is_blocked_once_a_password_is_set(app):
-    asyncio.run(app.set_password(app.SetPasswordRequest(password="hunter2")))
+    asyncio.run(app.set_password(app.SetPasswordRequest(password="hunter22")))
     assert client(app).get("/api/settings").status_code == 401
 
 
 def test_login_endpoints_stay_reachable_when_locked(app):
-    asyncio.run(app.set_password(app.SetPasswordRequest(password="hunter2")))
+    asyncio.run(app.set_password(app.SetPasswordRequest(password="hunter22")))
     assert client(app).get("/api/app/status").status_code == 200
 
 
 def test_a_correct_password_unlocks_the_api(app):
-    asyncio.run(app.set_password(app.SetPasswordRequest(password="hunter2")))
+    asyncio.run(app.set_password(app.SetPasswordRequest(password="hunter22")))
     session = client(app)
 
-    assert session.post("/api/app/login", json={"password": "hunter2"}).status_code == 200
+    assert session.post("/api/app/login", json={"password": "hunter22"}).status_code == 200
     assert session.get("/api/settings").status_code == 200
 
 
 def test_a_wrong_password_is_rejected(app):
-    asyncio.run(app.set_password(app.SetPasswordRequest(password="hunter2")))
+    asyncio.run(app.set_password(app.SetPasswordRequest(password="hunter22")))
     response = client(app).post("/api/app/login", json={"password": "wrong"})
     assert response.status_code == 401
 
 
 def test_clearing_the_password_reopens_the_api(app):
-    asyncio.run(app.set_password(app.SetPasswordRequest(password="hunter2")))
+    asyncio.run(app.set_password(app.SetPasswordRequest(password="hunter22")))
     asyncio.run(app.set_password(
-        app.SetPasswordRequest(password="", current_password="hunter2")))
+        app.SetPasswordRequest(password="", current_password="hunter22")))
     assert client(app).get("/api/settings").status_code == 200
 
 
@@ -169,33 +169,33 @@ def test_clearing_the_password_reopens_the_api(app):
 
 def test_changing_a_password_requires_the_current_one(app):
     """A session alone is not enough — a borrowed browser would qualify."""
-    asyncio.run(app.set_password(app.SetPasswordRequest(password="hunter2")))
+    asyncio.run(app.set_password(app.SetPasswordRequest(password="hunter22")))
     with pytest.raises(HTTPException) as err:
-        asyncio.run(app.set_password(app.SetPasswordRequest(password="new-one")))
+        asyncio.run(app.set_password(app.SetPasswordRequest(password="new-one-pw")))
     assert err.value.status_code == 403
 
 
 def test_a_wrong_current_password_is_rejected(app):
-    asyncio.run(app.set_password(app.SetPasswordRequest(password="hunter2")))
+    asyncio.run(app.set_password(app.SetPasswordRequest(password="hunter22")))
     with pytest.raises(HTTPException) as err:
         asyncio.run(app.set_password(
-            app.SetPasswordRequest(password="new-one", current_password="guess")))
+            app.SetPasswordRequest(password="new-one-pw", current_password="guess")))
     assert err.value.status_code == 403
 
 
 def test_the_first_password_needs_no_current_one(app):
-    asyncio.run(app.set_password(app.SetPasswordRequest(password="hunter2")))
+    asyncio.run(app.set_password(app.SetPasswordRequest(password="hunter22")))
     assert app.load_settings()["app_password_hash"]
 
 
 def test_changing_the_password_invalidates_existing_sessions(app):
-    asyncio.run(app.set_password(app.SetPasswordRequest(password="hunter2")))
+    asyncio.run(app.set_password(app.SetPasswordRequest(password="hunter22")))
     session = client(app)
-    session.post("/api/app/login", json={"password": "hunter2"})
+    session.post("/api/app/login", json={"password": "hunter22"})
     assert session.get("/api/settings").status_code == 200
 
     asyncio.run(app.set_password(
-        app.SetPasswordRequest(password="different", current_password="hunter2")))
+        app.SetPasswordRequest(password="different", current_password="hunter22")))
 
     assert session.get("/api/settings").status_code == 401
 
@@ -204,7 +204,7 @@ def test_changing_the_password_invalidates_existing_sessions(app):
 
 def test_repeated_failures_lock_the_client_out(app):
     """Without this the bcrypt hash can be brute-forced at full speed."""
-    asyncio.run(app.set_password(app.SetPasswordRequest(password="hunter2")))
+    asyncio.run(app.set_password(app.SetPasswordRequest(password="hunter22")))
     session = client(app)
 
     for _ in range(app.LOGIN_MAX_TRIES):
@@ -214,30 +214,30 @@ def test_repeated_failures_lock_the_client_out(app):
     assert locked.status_code == 429
 
     # Even the correct password is refused while locked out.
-    assert session.post("/api/app/login", json={"password": "hunter2"}).status_code == 429
+    assert session.post("/api/app/login", json={"password": "hunter22"}).status_code == 429
 
 
 def test_a_successful_login_clears_the_failure_count(app):
-    asyncio.run(app.set_password(app.SetPasswordRequest(password="hunter2")))
+    asyncio.run(app.set_password(app.SetPasswordRequest(password="hunter22")))
     session = client(app)
 
     session.post("/api/app/login", json={"password": "wrong"})
-    session.post("/api/app/login", json={"password": "hunter2"})
+    session.post("/api/app/login", json={"password": "hunter22"})
 
     assert app._login_attempts == {}
 
 
 def test_old_failures_fall_out_of_the_window(app, monkeypatch):
-    asyncio.run(app.set_password(app.SetPasswordRequest(password="hunter2")))
+    asyncio.run(app.set_password(app.SetPasswordRequest(password="hunter22")))
     stale = app.time.time() - app.LOGIN_WINDOW - 1
     app._login_attempts["testclient"] = [stale] * app.LOGIN_MAX_TRIES
     assert app._login_blocked("testclient") is False
 
 
 def test_an_expired_session_stops_working(app):
-    asyncio.run(app.set_password(app.SetPasswordRequest(password="hunter2")))
+    asyncio.run(app.set_password(app.SetPasswordRequest(password="hunter22")))
     session = client(app)
-    session.post("/api/app/login", json={"password": "hunter2"})
+    session.post("/api/app/login", json={"password": "hunter22"})
     assert session.get("/api/settings").status_code == 200
 
     for token in list(app.app_sessions):
@@ -388,3 +388,29 @@ def test_recording_start_time_is_read_from_the_file_name(app, monkeypatch):
     finally:
         monkeypatch.delenv("TZ")
         time.tzset()
+
+
+# ── Password strength and cookie flags ────────────────────────────────────────
+
+def test_a_short_password_is_refused(app):
+    """The wizard asks for eight characters; the API holds the same line."""
+    response = client(app).post("/api/app/set-password", json={"password": "short"})
+    assert response.status_code == 400
+    assert app.load_settings()["app_password_hash"] == ""
+
+
+def test_the_session_cookie_is_secure_behind_an_https_proxy(app):
+    asyncio.run(app.set_password(app.SetPasswordRequest(password="hunter22")))
+    response = client(app).post("/api/app/login", json={"password": "hunter22"},
+                                headers={"X-Forwarded-Proto": "https"})
+    assert response.status_code == 200
+    assert "secure" in response.headers["set-cookie"].lower()
+
+
+def test_the_session_cookie_still_works_over_plain_http(app):
+    """LAN access over http:// must keep working: a Secure cookie would never
+    be sent back and the login would loop."""
+    asyncio.run(app.set_password(app.SetPasswordRequest(password="hunter22")))
+    response = client(app).post("/api/app/login", json={"password": "hunter22"})
+    assert response.status_code == 200
+    assert "secure" not in response.headers["set-cookie"].lower()

@@ -2242,6 +2242,11 @@ class CameraSelectionRequest(BaseModel):
 class AppLoginRequest(BaseModel):
     password: str
 
+# The wizard asks for the same minimum. Existing shorter passwords keep working;
+# this only applies when one is set or changed.
+MIN_PASSWORD_LENGTH = 8
+
+
 class SetPasswordRequest(BaseModel):
     password: str
     current_password: str = ""
@@ -2384,6 +2389,20 @@ async def app_auth_status(request: Request):
     }
 
 
+def _request_is_https(request: Request) -> bool:
+    """Whether the browser reached us over HTTPS, directly or through a proxy.
+
+    Uvicorn only trusts X-Forwarded-Proto from 127.0.0.1, and a reverse proxy is
+    usually another container, so the header is read here as well. Trusting it
+    is safe for this purpose: the worst a forged header can do is mark the
+    forger's own cookie Secure. Plain-HTTP LAN access keeps working.
+    """
+    if request.scope.get("scheme") == "https":
+        return True
+    proto = request.headers.get("x-forwarded-proto", "").split(",")[0].strip().lower()
+    return proto == "https"
+
+
 @app.post("/api/app/login")
 async def app_login(req: AppLoginRequest, request: Request, response: Response):
     settings = load_settings()
@@ -2409,6 +2428,7 @@ async def app_login(req: AppLoginRequest, request: Request, response: Response):
     response.set_cookie(
         "ring_session", token,
         httponly=True, samesite="lax",
+        secure=_request_is_https(request),
         max_age=SESSION_TTL,
     )
     return {"success": True}
@@ -2435,6 +2455,9 @@ async def set_password(req: SetPasswordRequest):
             raise HTTPException(403, "Current password is incorrect")
 
         if req.password:
+            if len(req.password) < MIN_PASSWORD_LENGTH:
+                raise HTTPException(
+                    400, f"Use at least {MIN_PASSWORD_LENGTH} characters for the password")
             try:
                 hashed = await asyncio.to_thread(
                     bcrypt.hashpw, req.password.encode(), bcrypt.gensalt())

@@ -31,7 +31,7 @@ def client(app):
 
 
 def lock(app):
-    asyncio.run(app.set_password(app.SetPasswordRequest(password="hunter2")))
+    asyncio.run(app.set_password(app.SetPasswordRequest(password="hunter22")))
 
 
 def settings(app, **values):
