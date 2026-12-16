@@ -2,6 +2,7 @@ import { memo, useCallback, useEffect, useRef, useState } from 'react'
 import { Maximize2, Play, Square, VideoOff, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import TalkButton from '@/components/TalkButton'
+import LiveSetupPrompt from '@/components/camera/LiveSetupPrompt'
 import VideoPlayer from '@/components/camera/VideoPlayer'
 import { BatteryIndicator, LastActivity, SnapshotAge, WifiIndicator } from '@/components/camera/indicators'
 import { useBackToClose } from '@/hooks/useBackToClose'
@@ -10,32 +11,53 @@ import { reportAspect, useAspect } from '@/lib/aspect'
 import type { LiveMic } from '@/lib/ringLive'
 import type { EffectCleanup } from '@/lib/utils'
 import { useDocumentVisible } from '@/lib/time'
-import type { Camera, DeviceState, RingEvent, SnapshotInfo, StreamStatus as RingStreamStatus } from '@/types'
+import type { Camera, DeviceState, RingEvent, SnapshotInfo } from '@/types'
 
 interface Props {
   camera: Camera
   deviceState?: DeviceState
   /** Latest snapshot announced over the events socket, if any. */
   snapshot?: SnapshotInfo
-  /** ring-mqtt's state of this camera's stream, if the backend reports it. */
-  streamStatus?: RingStreamStatus
   /**
    * Changes (to a new non-zero value) when the user asked for this camera's
    * large live view from elsewhere — tapping a doorbell notification.
    */
   expandRequest?: number
+  /**
+   * Changes (to a new non-zero value) when the dashboard wants this camera's
+   * live view running: it has just been shown and starts live views by
+   * itself (Settings → Start live view automatically).
+   */
+  autoStart?: number
+  /** The dashboard starts live views by itself; closing the large view then
+   *  leaves this one playing in the card. */
+  autoStartEnabled?: boolean
   /** This camera's most recent event, for the "Rang 4 min ago" line. */
   lastEvent?: RingEvent
+  /** Opens the Ring sign-in for go2rtc that the live view needs. */
+  onSetUpLive?: () => void
+  /** The live view failed in a way a fresh camera list may explain (sign-in). */
+  onLiveFailed?: () => void
 }
 
-// A live view keeps a battery doorbell awake for as long as it runs, and every
-// viewer is one more stream the Pi has to serve. Nobody watches a hidden tab,
-// and a visible one is asked now and then whether anyone is still there.
+// A live view keeps a battery doorbell awake for as long as it runs. Nobody
+// watches a hidden tab, and a visible one is asked now and then whether
+// anyone is still there.
 const HIDDEN_STOP_AFTER_MS = 30_000
 const STILL_WATCHING_AFTER_MS = 5 * 60_000
 const STILL_WATCHING_GRACE_MS = 60_000
 
-function CameraCard({ camera, deviceState, snapshot, streamStatus, expandRequest = 0, lastEvent }: Props) {
+function CameraCard({
+  camera,
+  deviceState,
+  snapshot,
+  expandRequest = 0,
+  autoStart = 0,
+  autoStartEnabled = false,
+  lastEvent,
+  onSetUpLive,
+  onLiveFailed,
+}: Props) {
   const [active, setActive] = useState(false)
   const [expanded, setExpanded] = useState(false)
   const [stillWatching, setStillWatching] = useState(false)
@@ -47,8 +69,11 @@ function CameraCard({ camera, deviceState, snapshot, streamStatus, expandRequest
   const startedByExpand = useRef(false)
   // "Live" is only claimed once there is a picture, not during the wait for one.
   const [hasPicture, setHasPicture] = useState(false)
-  // The ring-source live view's connection, which Talk adds the microphone to.
+  // The live view's connection, which Talk adds the microphone to.
   const [talkLink, setTalkLink] = useState<LiveMic | null>(null)
+  // An older backend does not say; it can only have meant "plays".
+  const live = camera.live ?? 'ready'
+  const canPlay = live === 'ready'
   const dialogRef = useRef<HTMLDivElement | null>(null)
   const cardRef = useRef<HTMLElement | null>(null)
   const expandButtonRef = useRef<HTMLButtonElement | null>(null)
@@ -82,9 +107,10 @@ function CameraCard({ camera, deviceState, snapshot, streamStatus, expandRequest
   const batteryPowered = !deviceState || batteryLevel !== null
 
   const start = useCallback(() => {
+    if (!canPlay) return
     setNotice(null)
     setActive(true)
-  }, [])
+  }, [canPlay])
 
   const stop = useCallback((reason?: string) => {
     setActive(false)
@@ -100,7 +126,7 @@ function CameraCard({ camera, deviceState, snapshot, streamStatus, expandRequest
   // area is restyled into the dialog — same element, same connection, and no
   // reconnect when going in or out.
   const expand = () => {
-    startedByExpand.current = !active
+    startedByExpand.current = !active && canPlay
     if (!active) start()
     setExpanded(true)
   }
@@ -115,11 +141,34 @@ function CameraCard({ camera, deviceState, snapshot, streamStatus, expandRequest
     if (expandRequest && !expanded) expand()
   })
   const collapse = useCallback(() => {
-    // Opened straight into the large view: closing it ends the stream, as it
-    // always has. A card that was already live carries on in the grid.
-    if (startedByExpand.current) stop()
+    // Opened straight into the large view: closing it ends the stream —
+    // unless the dashboard starts live views by itself, which would only
+    // start it again. A card that was already live carries on in the grid.
+    if (startedByExpand.current && !autoStartEnabled) stop()
     else setExpanded(false)
-  }, [stop])
+  }, [stop, autoStartEnabled])
+
+  // The dashboard was opened or shown again and starts this camera by itself.
+  // Like expandRequest, compared against the value seen at mount.
+  const handledAutoStart = useRef(autoStart)
+  useEffect(() => {
+    if (autoStart === handledAutoStart.current) return
+    handledAutoStart.current = autoStart
+    // oxlint-disable-next-line react/set-state-in-effect -- a request from the dashboard (shown again); starting runs after the commit, like expandRequest above
+    if (autoStart && !active) start()
+  })
+
+  // The backend says a Ring sign-in for go2rtc is needed (none yet, or Ring
+  // refused it): stop, and let a fresh camera list turn the card into the
+  // "Set up live view" prompt.
+  const onFailed = useCallback(
+    (code?: string) => {
+      if (code !== 'setup') return
+      stop()
+      onLiveFailed?.()
+    },
+    [stop, onLiveFailed],
+  )
 
   useModal(dialogRef, expanded, collapse)
   // The phone's Back closes the large view rather than leaving the app.
@@ -144,10 +193,9 @@ function CameraCard({ camera, deviceState, snapshot, streamStatus, expandRequest
     wasExpanded.current = expanded
   }, [expanded])
 
-  // Hidden tab: stop. video-rtc pauses itself after 5 s hidden but reconnects
-  // — and wakes the camera — the moment the tab is shown again; the MJPEG
-  // fallback never stops by itself at all. After half a minute the stream is
-  // ended for real and has to be started again on purpose.
+  // Hidden tab: after half a minute the live view is ended for real (the Ring
+  // session follows after the backend's linger). Shown again, the dashboard
+  // starts it again if it starts live views by itself; otherwise Play does.
   useEffect((): EffectCleanup => {
     if (!active) return undefined
     let hiddenAt = document.hidden ? Date.now() : 0
@@ -217,19 +265,6 @@ function CameraCard({ camera, deviceState, snapshot, streamStatus, expandRequest
     )
     return () => clearTimeout(timeout)
   }, [stillWatching, stop])
-
-  // The stream is already running on the Ring side — a recording after motion
-  // or a ring, another viewer, or the backend keeping it warm for a moment
-  // after "Stop". Starting now skips the wake-up, and that is worth saying.
-  const liveNow = streamStatus === 'active'
-  const startLabel = liveNow ? (
-    <>
-      <span className="mr-1.5 inline-block h-2 w-2 rounded-full bg-red-500 align-[1px] animate-breathe" />
-      Live now · starts instantly
-    </>
-  ) : (
-    'Watch live'
-  )
 
   const keepWatching = () => {
     setStillWatching(false)
@@ -331,17 +366,35 @@ function CameraCard({ camera, deviceState, snapshot, streamStatus, expandRequest
                 <VideoPlayer
                   streamName={camera.stream}
                   label={camera.name}
-                  status={streamStatus}
                   snapshotUrl={snapshotUrl}
                   onPictureChange={setHasPicture}
-                  ringSource={camera.live_source === 'ring'}
                   onTalkLink={setTalkLink}
+                  onFailed={onFailed}
                 />
+              ) : live !== 'ready' ? (
+                <div className="relative h-full w-full">
+                  {snapshotUrl ? (
+                    <img
+                      src={snapshotUrl}
+                      alt=""
+                      decoding="async"
+                      className="absolute inset-0 h-full w-full object-cover opacity-60"
+                      onError={() => setFailedSnapshot(snapshotUrl)}
+                    />
+                  ) : (
+                    <span
+                      aria-hidden
+                      className="absolute inset-0 bg-[radial-gradient(ellipse_at_50%_30%,#2a2c33,#0b0c0e_70%)]"
+                    />
+                  )}
+                  <span aria-hidden className="absolute inset-0 bg-black/55" />
+                  <LiveSetupPrompt live={live} cameraName={camera.name} onSetUp={onSetUpLive} />
+                </div>
               ) : (
                 <button
                   type="button"
                   className="group/play relative block h-full w-full text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-                  aria-label={`Start live stream: ${camera.name}${liveNow ? ' (live now, starts at once)' : ''}`}
+                  aria-label={`Start live stream: ${camera.name}`}
                   onClick={start}
                 >
                   {snapshotUrl ? (
@@ -376,7 +429,7 @@ function CameraCard({ camera, deviceState, snapshot, streamStatus, expandRequest
                       <Play className="h-7 w-7 translate-x-0.5 fill-current" />
                     </span>
                     <span className="rounded-full bg-black/55 px-3 py-1 text-xs font-medium ring-1 ring-white/10">
-                      {startLabel}
+                      Watch live
                     </span>
                   </span>
                   {snapshotUrl && takenAt !== null && <SnapshotAge takenAt={takenAt} />}
@@ -418,18 +471,12 @@ function CameraCard({ camera, deviceState, snapshot, streamStatus, expandRequest
 
               {!expanded && active && hasPicture && <div className="absolute left-3 top-3">{liveBadge}</div>}
 
-              {/* Only once the picture is up: the camera is awake then, so the
-                talk session does not start a second wake-up in parallel.
-                Rendered in the card and the large view alike — it is the same
-                element, so expanding or collapsing mid-sentence keeps talking. */}
-              {active && hasPicture && camera.talk && (
-                <TalkButton
-                  stream={camera.stream}
-                  label={camera.name}
-                  mediaRoot={dialogRef}
-                  link={talkLink}
-                  compact={!expanded}
-                />
+              {/* Only once the picture is up: the microphone is added to that
+                connection. Rendered in the card and the large view alike — it
+                is the same element, so expanding or collapsing mid-sentence
+                keeps talking. */}
+              {active && hasPicture && (
+                <TalkButton label={camera.name} mediaRoot={dialogRef} link={talkLink} compact={!expanded} />
               )}
 
               {active && stillWatching && (

@@ -30,7 +30,6 @@ from openring import (
     event_store,
     settings_store,
     storage,
-    stream_holds,
     thumbnails,
     webhooks,
     ws_hub,
@@ -574,7 +573,7 @@ def test_a_frame_is_taken_once_the_stream_is_active(app, fast, updates, monkeypa
 def test_an_already_active_stream_is_used_at_once(app, fast, updates, monkeypatch):
     streams(app)
     settings(app, record_motion=False)  # a viewer is watching instead
-    stream_holds.stream_statuses["abc"] = "active"
+    event_store.stream_statuses["abc"] = "active"
     go2rtc = Go2rtc(app, monkeypatch)
     event = new_event(app)
     assert asyncio.run(thumbnails.capture_thumbnail(event)) is True
@@ -600,17 +599,7 @@ def test_whether_to_wake_follows_the_events_kind(app):
     settings(app, record_motion=True, record_ding=False)
     assert thumbnails.stream_will_be_up("abc", "motion") is True
     assert thumbnails.stream_will_be_up("abc", "ding") is False
-    stream_holds.stream_statuses["abc"] = "activating"
-    assert thumbnails.stream_will_be_up("abc", "ding") is True
-
-
-def test_a_lingering_viewer_hold_counts_as_awake(app, monkeypatch):
-    settings(app, record_ding=False)
-
-    class Alive:
-        alive = True
-
-    monkeypatch.setitem(stream_holds.holds, "abc", Alive())
+    event_store.stream_statuses["abc"] = "activating"
     assert thumbnails.stream_will_be_up("abc", "ding") is True
 
 
@@ -682,7 +671,7 @@ def test_a_stream_that_never_comes_up_and_no_snapshot_means_no_thumbnail(
 )
 def test_go2rtc_failures_fall_back_to_a_fresh_snapshot(app, fast, updates, monkeypatch, answer):
     streams(app)
-    stream_holds.stream_statuses["abc"] = "active"
+    event_store.stream_statuses["abc"] = "active"
     go2rtc = Go2rtc(app, monkeypatch, answer)
     event_store.snapshots["abc"] = OLD_JPEG
     thumbnails.snapshot_times["abc"] = time.time()
@@ -695,7 +684,7 @@ def test_go2rtc_failures_fall_back_to_a_fresh_snapshot(app, fast, updates, monke
 
 def test_a_hanging_go2rtc_is_given_up_on(app, fast, updates, monkeypatch):
     streams(app)
-    stream_holds.stream_statuses["abc"] = "active"
+    event_store.stream_statuses["abc"] = "active"
 
     async def hang():
         await asyncio.sleep(30)
@@ -709,7 +698,7 @@ def test_a_hanging_go2rtc_is_given_up_on(app, fast, updates, monkeypatch):
 
 def test_a_second_try_can_succeed(app, fast, updates, monkeypatch):
     streams(app)
-    stream_holds.stream_statuses["abc"] = "active"
+    event_store.stream_statuses["abc"] = "active"
     answers = [(404, b""), (200, JPEG)]
     go2rtc = Go2rtc(app, monkeypatch, lambda: answers.pop(0))
     monkeypatch.setattr(config, "STREAM_WAKE_TIMEOUT", 5)
@@ -1186,7 +1175,7 @@ def test_a_ding_pushes_at_once_then_updates_with_its_picture(
                 break
             await asyncio.sleep(0.02)
         first = push_service()
-        stream_holds.stream_statuses["abc"] = "active"
+        event_store.stream_statuses["abc"] = "active"
         await task
         return first
 
@@ -1821,3 +1810,10 @@ def test_a_timely_picture_does_update_the_alert(app, fast, push_service, updates
     event = new_event(app, kind="ding", seconds_ago=30)
     asyncio.run(alerts.process_event(event))
     assert [p["renotify"] for p in push_service()] == [True, False]
+
+
+def test_a_live_view_does_not_count_as_awake(app):
+    """The live view runs on go2rtc's own Ring session, not ring-mqtt's
+    stream: a frame of the latter would wake the camera a second time."""
+    settings(app, record_ding=False)
+    assert thumbnails.stream_will_be_up("abc", "ding") is False

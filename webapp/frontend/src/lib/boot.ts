@@ -1,4 +1,4 @@
-import type { AppStatus, Camera, SetupState } from '@/types'
+import type { AppStatus, Camera, Settings, SetupState } from '@/types'
 
 /**
  * The first requests of a page load are started by an inline script in
@@ -15,6 +15,7 @@ interface BootResponses {
   status: AppStatus
   setup: SetupState
   cameras: Camera[]
+  settings: Settings
 }
 
 type BootKey = keyof BootResponses

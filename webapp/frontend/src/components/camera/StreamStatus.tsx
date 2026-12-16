@@ -1,12 +1,11 @@
 import { useEffect, useState } from 'react'
 import { Loader2, VideoOff } from 'lucide-react'
 import { Button } from '@/components/ui/button'
-import type { StreamStatus as RingStreamStatus } from '@/types'
 
 export type StreamPhase = 'connecting' | 'waking' | 'failed'
 
-// What is known about the wait, in order. The first is ours (the request has
-// gone out, Ring has not reacted yet); the other two are ring-mqtt's states.
+// What is known about the wait, in order: the backend is asking Ring; Ring is
+// waking the camera (go2rtc has not answered yet); the picture is on its way.
 const STAGES = ['Contacting Ring…', 'Camera waking up…', 'Connecting video…']
 
 /**
@@ -29,30 +28,24 @@ function Elapsed({ since }: { since: number }) {
 
 export default function StreamStatus({
   phase,
-  status,
-  stage: given,
+  stage,
+  reason,
   startedAt,
   snapshotUrl,
   onRetry,
 }: {
   phase: StreamPhase
-  status?: RingStreamStatus
-  /** The stage, when it is known otherwise than from ring-mqtt's state. */
-  stage?: 0 | 1 | 2
+  /** 0: request sent; 1: the backend is asking Ring; 2: Ring answered. */
+  stage: 0 | 1 | 2
+  reason: string | null
   startedAt: number
   snapshotUrl?: string | null
   onRetry: () => void
 }) {
-  // With a backend that reports no status, fall back on time: a few seconds
-  // in, the camera waking up is the only thing left to be waiting for.
-  const fromStatus =
-    status === 'active' ? 2 : status === 'activating' ? 1 : status === undefined && phase === 'waking' ? 1 : 0
-  const stage = given ?? fromStatus
   return (
     <output
-      // Opaque, with the last snapshot on it: sixteen seconds pass more easily
-      // looking at the front door than at a black box, and it hides the empty
-      // player's controls until there is something to control.
+      // Opaque, with the last snapshot on it: the wait passes more easily
+      // looking at the front door than at a black box.
       className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center bg-black px-4 text-center text-white"
     >
       {snapshotUrl && (
@@ -72,8 +65,8 @@ export default function StreamStatus({
             <span className="flex h-10 w-10 items-center justify-center rounded-full bg-white/10">
               <VideoOff className="h-5 w-5 text-white/80" />
             </span>
-            <p className="text-sm font-medium leading-snug">
-              {status === 'failed' ? 'Ring could not start the stream.' : 'The camera did not respond.'}
+            <p className="text-sm font-medium leading-snug" title={reason ?? undefined}>
+              {stage === 2 ? 'The picture did not arrive.' : 'The camera did not respond.'}
             </p>
             <Button size="sm" className="pointer-events-auto h-11 rounded-full px-4" onClick={onRetry}>
               Try again

@@ -1,0 +1,15 @@
+{
+  "name": "openring",
+  "private": true,
+  "description": "Run with bun. Python tools run through uv; the frontend through webapp/frontend.",
+  "scripts": {
+    "setup": "uv sync && (cd webapp/frontend && bun install) && (cd docs && bun install)",
+    "dev:frontend": "(cd webapp/frontend && bun run dev)",
+    "format": "uv run ruff check --fix . && uv run ruff format . && (cd webapp/frontend && bun run format) && (cd webapp/frontend && bun run lint:fix)",
+    "check": "bun run check:backend && bun run check:frontend",
+    "check:backend": "uv run ruff check . && uv run ruff format --check . && uv run ty check && uv run pytest",
+    "check:frontend": "(cd webapp/frontend && bun run format:check) && (cd webapp/frontend && bun run typecheck) && (cd webapp/frontend && bun run lint) && (cd webapp/frontend && bun run test) && (cd webapp/frontend && bun run build)",
+    "test": "uv run pytest",
+    "lock": "uv lock && uv export --frozen --package openring-webapp --no-dev --no-emit-workspace --no-header -o webapp/requirements.txt && uv export --frozen --package openring-recorder --no-dev --no-emit-workspace --no-header -o recorder/requirements.txt"
+  }
+}

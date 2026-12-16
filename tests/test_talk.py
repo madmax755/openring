@@ -5,6 +5,7 @@ import asyncio
 import base64
 import json
 import stat
+import threading
 import time
 from urllib.parse import parse_qs, urlencode, urlsplit
 
@@ -12,7 +13,7 @@ import pytest
 from fastapi import HTTPException
 from ring_doorbell import Requires2FAError
 
-from openring import config, stream_holds
+from openring import config
 from openring import go2rtc as go2rtc_mod
 from openring import ring_auth as ring_auth_mod
 from openring.routes import auth as auth_routes
@@ -28,7 +29,6 @@ def talk(app):
     from openring import talk as module
 
     module._state.sessions = None
-    module._state.version_checked = None
     module._set_key(None)
     yield module
     module._state.sessions = None
@@ -193,7 +193,10 @@ def test_ring_cameras_not_on_the_dashboard_are_reported(
     fake = FakeGo2rtc(cameras=((1001, DEVICE, "Front Door"), (1002, OTHER, "Shed")))
     monkeypatch.setattr(talk, "_go2rtc", fake)
     assert sign_in_for_talk(app)["unmatched"] == ["Shed"]
-    assert list(talk.load_state()["cameras"]) == [DEVICE]
+    # Kept all the same: the dashboard may show it later (ring-mqtt announces
+    # cameras after the setup wizard's sign-in has already happened).
+    assert sorted(talk.load_state()["cameras"]) == sorted([DEVICE, OTHER])
+    assert talk.public_status()["unmatched"] == ["Shed"]
 
 
 def test_a_go2rtc_failure_is_reported_without_the_token(app, talk, front_door, go2rtc, ring_auth):
@@ -280,28 +283,6 @@ def enable_directly(talk, cameras=None):
     )
 
 
-def test_cameras_report_talk_and_hide_talk_streams(app, talk, front_door, monkeypatch):
-    enable_directly(talk)
-    # go2rtc lists the talk stream while a session is running.
-    go2rtc_mod.state.runtime_cache = (time.monotonic(), {"front_door_talk": None})
-    cameras = asyncio.run(cameras_routes.get_cameras())
-    assert [c["id"] for c in cameras] == ["front_door"]
-    assert cameras[0]["talk"] is True
-    assert "stored-rt" not in json.dumps(cameras)
-
-
-def test_cameras_without_talk_say_so(app, talk, front_door):
-    cameras = asyncio.run(cameras_routes.get_cameras())
-    assert cameras[0]["talk"] is False
-
-
-def test_a_talk_sign_in_ring_rejects_turns_talk_off(app, talk, front_door):
-    enable_directly(talk)
-    talk._mark("reauth", "Ring no longer accepts the talk sign-in.")
-    assert asyncio.run(cameras_routes.get_cameras())[0]["talk"] is False
-    assert talk.public_status()["status"] == "reauth"
-
-
 def test_status_never_contains_the_token(app, talk, front_door):
     from fastapi.testclient import TestClient
 
@@ -324,20 +305,10 @@ def test_talk_endpoints_need_a_session(app, talk):
     assert client.delete("/api/talk").status_code == 401
     with (
         pytest.raises(WebSocketDisconnect) as exc,
-        client.websocket_connect("/ws/talk?src=front_door") as ws,
+        client.websocket_connect("/ws/ring?src=front_door") as ws,
     ):
         ws.receive_json()
     assert exc.value.code == 1008
-
-
-@pytest.mark.parametrize(
-    "path",
-    ["api/ring", "api/ring?refresh_token=x", "api/config", "api/streams?src=front_door_talk"],
-)
-def test_go2rtc_api_with_tokens_is_not_proxied(app, path):
-    from fastapi.testclient import TestClient
-
-    assert TestClient(app).get(f"/proxy/go2rtc/{path}").status_code == 404
 
 
 def test_disabling_forgets_the_token(app, talk, go2rtc):
@@ -421,7 +392,7 @@ def test_a_rejected_token_turns_talk_off(app, talk, front_door, go2rtc):
     state = talk.load_state()
     assert state["status"] == "reauth"
     assert talk.decode_token(state["token"])[0] == "stored-rt", "kept, for diagnosis"
-    assert talk.live_source(DEVICE) == "ring-mqtt"
+    assert talk.live_state(DEVICE) == "reauth"
 
 
 def test_go2rtc_being_down_does_not_turn_talk_off(app, talk, front_door, monkeypatch):
@@ -629,12 +600,10 @@ def test_disabling_drops_registered_streams(app, talk, front_door, go2rtc, no_ho
 
 
 def test_the_keep_alive_holds_go2rtcs_rtsp_stream(app, talk, monkeypatch):
-    from test_stream_wake import FakeRingMqtt
-
-    server = FakeRingMqtt()
+    server = FakeRtsp()
     try:
         monkeypatch.setattr(talk, "GO2RTC_RTSP_URL", f"rtsp://127.0.0.1:{server.port}")
-        monkeypatch.setattr(stream_holds.RtspHold, "KEEPALIVE_INTERVAL", 0.05)
+        monkeypatch.setattr(talk.RtspKeepAlive, "KEEPALIVE_INTERVAL", 0.05)
 
         async def run():
             hold = talk._make_hold("front_door_ring")
@@ -654,9 +623,7 @@ def test_the_keep_alive_holds_go2rtcs_rtsp_stream(app, talk, monkeypatch):
 
 
 def test_a_keep_alive_go2rtc_refuses_is_not_retried(app, talk, monkeypatch):
-    from test_stream_wake import FakeRingMqtt
-
-    server = FakeRingMqtt(status="404 Not Found")
+    server = FakeRtsp(status="404 Not Found")
     try:
         monkeypatch.setattr(talk, "GO2RTC_RTSP_URL", f"rtsp://127.0.0.1:{server.port}")
         assert asyncio.run(talk._make_hold("front_door_ring").open()) is False
@@ -756,59 +723,6 @@ def test_a_live_view_registers_relays_renegotiates_and_cleans_up(
     assert "PUT" not in [m for m, _, _ in go2rtc.calls]
 
 
-def test_a_live_view_falls_back_when_talk_is_not_set_up(app, talk, front_door, go2rtc):
-    from fastapi.testclient import TestClient
-
-    with TestClient(app).websocket_connect("/ws/ring?src=front_door") as ws:
-        message = ws.receive_json()
-    assert message["type"] == "error"
-    assert "not enabled" in message["value"]
-    assert go2rtc.calls == []
-
-
-def test_a_live_view_set_to_ring_mqtt_only_is_refused(app, talk, front_door, go2rtc):
-    from fastapi.testclient import TestClient
-
-    enable_directly(talk)
-    client = TestClient(app)
-    assert client.post("/api/talk/live-source", json={"value": "ring-mqtt"}).json()["success"]
-    with client.websocket_connect("/ws/ring?src=front_door") as ws:
-        message = ws.receive_json()
-    assert message["type"] == "error"
-    assert "ring-mqtt only" in message["value"]
-    assert go2rtc.calls == []
-
-
-@pytest.mark.parametrize(
-    ("version", "refused"),
-    [("1.9.13", True), ("1.10.0", False), ("1.11.2", False), ("unknown", False)],
-)
-@pytest.mark.usefixtures("front_door", "upstream")
-def test_a_go2rtc_without_renegotiation_is_refused(
-    app, talk, go2rtc, monkeypatch, version, refused
-):
-    from fastapi.testclient import TestClient
-
-    monkeypatch.setattr(config, "STREAM_LINGER_SECONDS", 0)
-    enable_directly(talk)
-
-    async def versioned(method, path, params):
-        if path == "/api":
-            go2rtc.calls.append((method, path, dict(params)))
-            return 200, json.dumps({"version": version})
-        return await go2rtc(method, path, params)
-
-    monkeypatch.setattr(talk, "_go2rtc", versioned)
-    with TestClient(app).websocket_connect("/ws/ring?src=front_door") as ws:
-        message = ws.receive_json()
-    if refused:
-        assert message["type"] == "error"
-        assert "1.10.0" in message["value"]
-        assert calls_of(go2rtc, "PATCH") == []
-    else:
-        assert message == {"type": "ringoff/stage", "value": "dialing"}
-
-
 def test_a_registration_failure_reaches_the_browser(app, talk, front_door, monkeypatch, no_hold):
     from fastapi.testclient import TestClient
 
@@ -850,69 +764,13 @@ def test_go2rtc_errors_reach_the_browser_redacted(
     assert "stored-rt" not in message
     assert talk.load_state()["token"] not in message
     assert json.loads(message)["type"] == "error"
+    # The browser may try once more at once: that attempt rolls the key over.
+    assert json.loads(message)["code"] == "retry"
     # go2rtc lost or refused its client for the key: the next viewer rolls
     # over, but the stored token is not declared dead on that alone.
     assert not talk.key_is_fresh()
     assert talk.load_state()["status"] == "ok"
     assert no_hold == [], "no keep-alive for a session that never came up"
-
-
-def test_talk_in_fallback_mode_uses_the_same_ring_stream(
-    app, talk, front_door, go2rtc, upstream, monkeypatch
-):
-    from fastapi.testclient import TestClient
-
-    monkeypatch.setattr(config, "STREAM_LINGER_SECONDS", 0)
-    enable_directly(talk)
-    with TestClient(app).websocket_connect("/ws/talk?src=front_door") as ws:
-        ws.receive_json()  # stage
-        ws.send_text(offer())
-        assert ws.receive_json()["type"] == "webrtc/answer"
-    assert calls_of(go2rtc, "PATCH")[0]["name"] == "front_door_ring"
-    assert wait_for(lambda: calls_of(go2rtc, "DELETE") == [{"src": "front_door_ring"}])
-
-
-def test_a_talk_session_is_ended_at_the_time_limit(
-    app, talk, front_door, go2rtc, upstream, monkeypatch
-):
-    from fastapi.testclient import TestClient
-    from starlette.websockets import WebSocketDisconnect
-
-    monkeypatch.setattr(talk, "TALK_MAX_SECONDS", 0.3)
-    monkeypatch.setattr(config, "STREAM_LINGER_SECONDS", 0)
-    enable_directly(talk)
-    messages = []
-    with TestClient(app).websocket_connect("/ws/talk?src=front_door") as ws:
-        ws.send_text(offer())
-
-        def receive_until_closed():
-            while True:
-                messages.append(ws.receive_json())
-
-        with pytest.raises(WebSocketDisconnect):
-            receive_until_closed()
-    assert messages[-1] == {"type": "error", "value": "Talk session reached its time limit."}
-    assert wait_for(lambda: ("DELETE", "/api/streams") in go2rtc.methods())
-
-
-def test_talk_is_refused_for_a_camera_without_it(app, talk, front_door, go2rtc):
-    from fastapi.testclient import TestClient
-
-    with TestClient(app).websocket_connect("/ws/talk?src=front_door") as ws:
-        message = ws.receive_json()
-    assert message["type"] == "error"
-    assert "not enabled" in message["value"]
-    assert go2rtc.calls == []
-
-
-def test_talk_is_refused_for_an_unknown_stream(app, talk, front_door, go2rtc):
-    from fastapi.testclient import TestClient
-
-    enable_directly(talk)
-    for path in ("/ws/talk?src=exec:id", "/ws/ring?src=exec:id"):
-        with TestClient(app).websocket_connect(path) as ws:
-            assert ws.receive_json()["type"] == "error"
-    assert go2rtc.calls == []
 
 
 def test_the_ring_socket_needs_a_session(app, talk):
@@ -927,30 +785,9 @@ def test_the_ring_socket_needs_a_session(app, talk):
     ):
         ws.receive_json()
     assert exc.value.code == 1008
-    assert client.post("/api/talk/live-source", json={"value": "auto"}).status_code == 401
 
 
 # ── Where the live view comes from ────────────────────────────────────────────
-
-
-def test_cameras_say_where_their_live_view_comes_from(app, talk, front_door):
-    from fastapi.testclient import TestClient
-
-    assert asyncio.run(cameras_routes.get_cameras())[0]["live_source"] == "ring-mqtt"
-    enable_directly(talk)
-    assert asyncio.run(cameras_routes.get_cameras())[0]["live_source"] == "ring"
-    TestClient(app).post("/api/talk/live-source", json={"value": "ring-mqtt"})
-    camera = asyncio.run(cameras_routes.get_cameras())[0]
-    assert camera["live_source"] == "ring-mqtt"
-    assert camera["talk"] is True
-    assert talk.public_status()["live_source"] == "ring-mqtt"
-
-
-def test_the_live_source_setting_is_validated(app, talk):
-    from fastapi.testclient import TestClient
-
-    assert TestClient(app).post("/api/talk/live-source", json={"value": "ring"}).status_code == 422
-    assert talk.live_source_setting() == "auto"
 
 
 def test_a_configured_camera_named_ring_is_still_a_camera(app, talk):
@@ -958,3 +795,316 @@ def test_a_configured_camera_named_ring_is_still_a_camera(app, talk):
     config.GO2RTC_CONFIG.write_text(f"streams:\n  back_ring: rtsp://ring-mqtt:8554/{DEVICE}_live\n")
     go2rtc_mod.state.runtime_cache = (time.monotonic(), {"back_ring_ring": None, "x_talk": None})
     assert [c["id"] for c in asyncio.run(cameras_routes.get_cameras())] == ["back_ring"]
+
+
+def test_the_sign_in_keeps_cameras_the_dashboard_does_not_know_yet(app, talk, go2rtc, ring_auth):
+    """During setup, go2rtc signs in before ring-mqtt has announced anything."""
+    sign_in_for_talk(app)
+    assert talk.live_state(DEVICE) == "ready"
+    assert talk.public_status()["cameras"] == []
+
+
+def sign_in_both(app, code="111111"):
+    first = asyncio.run(
+        ring_routes.ring_login(
+            ring_routes.RingLoginRequest(email="a@b.c", password="pw", target="both")
+        )
+    )
+    if first.get("needs_2fa"):
+        first = asyncio.run(
+            ring_routes.ring_verify(
+                ring_routes.RingVerifyRequest(session_id=first["session_id"], code=code)
+            )
+        )
+    return first
+
+
+def test_setup_signs_in_ring_mqtt_then_go2rtc_with_the_same_password(
+    app, talk, front_door, go2rtc, ring_auth, monkeypatch
+):
+    result = sign_in_both(app)
+
+    # ring-mqtt is signed in, and go2rtc's sign-in has started with the email
+    # and password already given: only Ring's second 2FA code is missing.
+    assert json.loads(config.RING_MQTT_STATE.read_text())["ring_token"] == "fresh-ring-token"
+    assert result["success"] is True
+    assert result["live"]["needs_2fa"] is True
+    assert ring_auth[0] is None
+    assert ring_auth[1], "go2rtc's sign-in has its own hardware id"
+    assert FakeAuth.instances[1].calls == [("a@b.c", None)]
+    assert not talk.auth_file().exists()
+
+    done = asyncio.run(
+        ring_routes.ring_verify(
+            ring_routes.RingVerifyRequest(session_id=result["live"]["session_id"], code="222222")
+        )
+    )
+    assert done == {"success": True, "cameras": 1, "unmatched": []}
+    assert FakeAuth.instances[1].calls[-1] == ("a@b.c", "222222")
+    assert talk.live_state(DEVICE) == "ready"
+    assert talk.load_state()["hardware_id"] == ring_auth[1]
+    assert talk.decode_token(talk.load_state()["token"])[0] == "rotated-1"
+
+
+def test_setup_without_2fa_signs_in_both_at_once(app, talk, front_door, go2rtc, monkeypatch):
+    monkeypatch.setattr(
+        ring_auth_mod,
+        "capture_token",
+        lambda hardware_id=None: (
+            FakeAuth(hardware_id, needs_2fa=False),
+            {"refresh_token": "fresh-ring-token"},
+        ),
+    )
+    result = asyncio.run(
+        ring_routes.ring_login(
+            ring_routes.RingLoginRequest(email="a@b.c", password="pw", target="both")
+        )
+    )
+    assert result == {"success": True, "live": {"success": True, "cameras": 1, "unmatched": []}}
+    assert config.RING_MQTT_STATE.exists()
+    assert talk.live_state(DEVICE) == "ready"
+
+
+def test_a_failed_live_sign_in_does_not_fail_setup(
+    app, talk, front_door, go2rtc, ring_auth, monkeypatch
+):
+    go2rtc.ring_status = 500
+    go2rtc.ring_body = "connection refused"
+    monkeypatch.setattr(
+        ring_auth_mod,
+        "capture_token",
+        lambda hardware_id=None: (
+            FakeAuth(hardware_id, needs_2fa=False),
+            {"refresh_token": "fresh-ring-token"},
+        ),
+    )
+    result = asyncio.run(
+        ring_routes.ring_login(
+            ring_routes.RingLoginRequest(email="a@b.c", password="pw", target="both")
+        )
+    )
+    assert result["success"] is True
+    assert result["live"]["success"] is False
+    assert "go2rtc could not use the Ring sign-in" in result["live"]["error"]
+    assert config.RING_MQTT_STATE.exists()
+    assert talk.live_state(DEVICE) == "setup"
+
+
+def test_a_wrong_first_code_keeps_the_setup_session(app, talk, go2rtc, monkeypatch):
+    class Picky(FakeAuth):
+        async def async_fetch_token(self, email, password, code=None):
+            await super().async_fetch_token(email, password, code)
+            if code == "000000":
+                raise ValueError("Invalid 2FA code")
+
+    monkeypatch.setattr(
+        ring_auth_mod,
+        "capture_token",
+        lambda hardware_id=None: (Picky(hardware_id), {"refresh_token": "t"}),
+    )
+    first = asyncio.run(
+        ring_routes.ring_login(
+            ring_routes.RingLoginRequest(email="a@b.c", password="pw", target="both")
+        )
+    )
+    with pytest.raises(HTTPException):
+        asyncio.run(
+            ring_routes.ring_verify(
+                ring_routes.RingVerifyRequest(session_id=first["session_id"], code="000000")
+            )
+        )
+    result = asyncio.run(
+        ring_routes.ring_verify(
+            ring_routes.RingVerifyRequest(session_id=first["session_id"], code="111111")
+        )
+    )
+    assert result["success"] is True
+    assert result["live"]["needs_2fa"] is True
+
+
+def test_the_setup_target_is_validated(app):
+    from fastapi.testclient import TestClient
+
+    response = TestClient(app).post(
+        "/api/auth/ring", json={"email": "a@b.c", "password": "pw", "target": "go2rtc"}
+    )
+    assert response.status_code == 422
+
+
+def test_cameras_report_their_live_view_and_hide_ring_streams(app, talk, front_door):
+    enable_directly(talk)
+    # go2rtc lists the Ring stream while a session is running.
+    go2rtc_mod.state.runtime_cache = (
+        time.monotonic(),
+        {"front_door_ring": None, "front_door_talk": None},
+    )
+    cameras = asyncio.run(cameras_routes.get_cameras())
+    assert [c["id"] for c in cameras] == ["front_door"]
+    assert cameras[0]["live"] == "ready"
+    assert "talk" not in cameras[0]
+    assert "live_source" not in cameras[0]
+    assert "stored-rt" not in json.dumps(cameras)
+
+
+def test_cameras_without_the_sign_in_ask_for_it(app, talk, front_door):
+    assert asyncio.run(cameras_routes.get_cameras())[0]["live"] == "setup"
+
+
+def test_a_sign_in_ring_rejects_asks_for_a_new_one(app, talk, front_door):
+    enable_directly(talk)
+    talk._mark("reauth", "Ring no longer accepts go2rtc's sign-in.")
+    assert asyncio.run(cameras_routes.get_cameras())[0]["live"] == "reauth"
+    assert talk.public_status()["status"] == "reauth"
+
+
+def test_a_camera_the_sign_in_does_not_see_is_missing(app, talk, front_door):
+    enable_directly(talk, cameras={OTHER: {"camera_id": 9, "name": "Shed"}})
+    assert asyncio.run(cameras_routes.get_cameras())[0]["live"] == "missing"
+
+
+def test_a_stream_that_is_not_a_ring_camera_has_no_live_view(app, talk):
+    config.GO2RTC_CONFIG.parent.mkdir(parents=True, exist_ok=True)
+    config.GO2RTC_CONFIG.write_text("streams:\n  shed: rtsp://192.168.1.50/stream\n")
+    enable_directly(talk)
+    assert asyncio.run(cameras_routes.get_cameras())[0]["live"] == "unsupported"
+
+
+class FakeRtsp:
+    """go2rtc's RTSP server: answers DESCRIBE and OPTIONS, records requests."""
+
+    server: asyncio.Server
+    port: int
+
+    def __init__(self, status="200 OK"):
+        self.status = status
+        self.requests: list[str] = []
+        self.closed = threading.Event()
+        self.loop = asyncio.new_event_loop()
+        ready = threading.Event()
+
+        async def handle(reader, writer):
+            try:
+                while line := await reader.readline():
+                    if line.strip() and b"RTSP/1.0" in line:
+                        self.requests.append(line.decode())
+                        while (await reader.readline()).strip():
+                            pass  # headers
+                        status = self.status if line.startswith(b"DESCRIBE") else "200 OK"
+                        writer.write(f"RTSP/1.0 {status}\r\nCSeq: 1\r\n\r\n".encode())
+                        await writer.drain()
+            except Exception:  # the fake only has to stop answering
+                return
+            finally:
+                self.closed.set()
+
+        async def start():
+            self.server = await asyncio.start_server(handle, "127.0.0.1", 0)
+            self.port = self.server.sockets[0].getsockname()[1]
+            ready.set()
+
+        self.thread = threading.Thread(target=self.loop.run_forever, daemon=True)
+        self.thread.start()
+        asyncio.run_coroutine_threadsafe(start(), self.loop)
+        ready.wait(5)
+
+    def stop(self):
+        self.loop.call_soon_threadsafe(self.server.close)
+        self.loop.call_soon_threadsafe(self.loop.stop)
+        self.thread.join(2)
+
+
+def test_the_keep_alive_gives_up_when_go2rtcs_rtsp_server_is_not_there(app, talk, monkeypatch):
+    monkeypatch.setattr(talk, "GO2RTC_RTSP_URL", "rtsp://127.0.0.1:9")
+    assert asyncio.run(talk._make_hold("front_door_ring").open()) is False
+
+
+@pytest.mark.parametrize("state", ["setup", "reauth"])
+def test_a_live_view_without_a_working_sign_in_asks_for_one(app, talk, front_door, go2rtc, state):
+    from fastapi.testclient import TestClient
+
+    if state == "reauth":
+        enable_directly(talk)
+        talk._mark("reauth", "x")
+    with TestClient(app).websocket_connect("/ws/ring?src=front_door") as ws:
+        message = ws.receive_json()
+    assert message["type"] == "error"
+    assert message["code"] == "setup"
+    assert go2rtc.calls == []
+
+
+def test_a_camera_added_after_the_sign_in_is_looked_up_again(
+    app, talk, front_door, go2rtc, upstream, monkeypatch
+):
+    from fastapi.testclient import TestClient
+
+    monkeypatch.setattr(config, "STREAM_LINGER_SECONDS", 0)
+    enable_directly(talk, cameras={OTHER: {"camera_id": 9, "name": "Shed"}})
+    with TestClient(app).websocket_connect("/ws/ring?src=front_door") as ws:
+        assert ws.receive_json() == {"type": "ringoff/stage", "value": "dialing"}
+    assert calls_of(go2rtc, "PATCH")[0]["name"] == "front_door_ring"
+    assert talk.live_state(DEVICE) == "ready"
+
+
+def test_a_live_view_is_refused_for_an_unknown_stream(app, talk, front_door, go2rtc):
+    from fastapi.testclient import TestClient
+
+    enable_directly(talk)
+    with TestClient(app).websocket_connect("/ws/ring?src=exec:id") as ws:
+        message = ws.receive_json()
+    assert message["type"] == "error"
+    assert "code" not in message
+    assert go2rtc.calls == []
+
+
+def test_other_go2rtc_errors_are_relayed_as_they_are(
+    app, talk, front_door, go2rtc, no_hold, monkeypatch
+):
+    from fastapi.testclient import TestClient
+
+    monkeypatch.setattr(config, "STREAM_LINGER_SECONDS", 0)
+    enable_directly(talk)
+    error = {"type": "error", "value": "webrtc/offer: codecs not matched"}
+    monkeypatch.setattr(talk.ws_lib, "connect", lambda url: FakeUpstream(url, error))
+    with TestClient(app).websocket_connect("/ws/ring?src=front_door") as ws:
+        ws.receive_json()  # stage
+        ws.send_text(offer())
+        assert ws.receive_json() == error
+    assert talk.key_is_fresh()
+
+
+def test_the_live_view_has_no_time_limit_of_its_own(
+    app, talk, front_door, go2rtc, upstream, monkeypatch
+):
+    """The browser's "Still watching?" and hidden-tab stop end a forgotten live
+    view; the separate talk connection's 300 s server-side cap is gone."""
+    from fastapi.testclient import TestClient
+
+    monkeypatch.setattr(config, "STREAM_LINGER_SECONDS", 0)
+    enable_directly(talk)
+    with TestClient(app).websocket_connect("/ws/ring?src=front_door") as ws:
+        ws.receive_json()  # stage
+        ws.send_text(offer())
+        assert ws.receive_json()["type"] == "webrtc/answer"
+        time.sleep(0.3)
+        ws.send_text(offer("v=0 sendrecv"))
+        while ws.receive_json()["type"] != "webrtc/answer":
+            pass
+
+
+@pytest.mark.parametrize("path", ["/ws/video?src=front_door", "/ws/talk?src=front_door"])
+def test_the_old_live_sockets_are_gone(app, path):
+    from fastapi.testclient import TestClient
+    from starlette.websockets import WebSocketDisconnect
+
+    with pytest.raises(WebSocketDisconnect), TestClient(app).websocket_connect(path) as ws:
+        ws.receive_json()
+
+
+def test_the_live_source_setting_is_gone(app, talk):
+    from fastapi.testclient import TestClient
+
+    assert TestClient(app).post("/api/talk/live-source", json={"value": "auto"}).status_code in (
+        404,
+        405,
+    )
+    assert "live_source" not in talk.public_status()

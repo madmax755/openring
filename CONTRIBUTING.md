@@ -16,7 +16,7 @@ Before posting logs, **remove tokens and passwords**. `data/` holds your Ring re
 You need [uv](https://docs.astral.sh/uv/), Node 20+, and Docker.
 
 ```bash
-make setup            # uv sync (Python 3.11 env + dev tools) and npm ci
+bun run setup          # uv sync (Python 3.11 env + dev tools), bun install for frontend and docs
 
 # Infrastructure (broker, ring-mqtt, go2rtc) with ports on 127.0.0.1
 docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d mosquitto ring-mqtt go2rtc
@@ -25,7 +25,7 @@ docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d mosquitto r
 cd webapp && uv run ./dev.sh
 
 # Frontend with hot-reload on :5173, proxying to the backend
-cd webapp/frontend && npm run dev
+bun run dev:frontend
 ```
 
 Optional: `uvx prek install` (or `pre-commit install`) runs the formatters and linters on every commit.
@@ -35,8 +35,8 @@ More detail is in [docs/development.md](docs/development.md).
 ## Before you open a pull request
 
 ```bash
-make check            # everything CI runs
-make format           # fix formatting and auto-fixable lint first
+bun run check          # everything CI runs
+bun run format         # fix formatting and auto-fixable lint first
 ```
 
 | | Python (webapp, recorder) | Frontend |
@@ -48,11 +48,11 @@ make format           # fix formatting and auto-fixable lint first
 
 A suppression (`# noqa: RULE`, `// oxlint-disable-next-line rule`) needs a reason on the same line, and only where fixing the code would be worse.
 
-Dependencies: edit `webapp/pyproject.toml` or `recorder/pyproject.toml`, then `make lock`. That updates `uv.lock` and the hash-pinned `requirements.txt` the Docker images install; commit all three.
+Dependencies: edit `webapp/pyproject.toml` or `recorder/pyproject.toml`, then `bun run lock`. That updates `uv.lock` and the hash-pinned `requirements.txt` the Docker images install; commit all three.
 
 Checklist:
 
-- [ ] `make check` passes
+- [ ] `bun run check` passes
 - [ ] Tests for the behaviour you changed (backend in `tests/`, frontend next to the module as `*.test.ts`)
 - [ ] A line in `CHANGELOG.md` under `[Unreleased]`, written for users
 - [ ] Docs updated if you changed setup, configuration or a user-visible feature

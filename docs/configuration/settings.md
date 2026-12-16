@@ -35,9 +35,14 @@ Clips: `data/videos/<device_id>/`. See [Recording & NAS](/guides/recording).
 | Muted cameras | none | Never alert |
 | Snooze | off | Pause all alerts for a while — [Phone](/guide/phone#snooze) |
 
-## Two-way talk
+## Live view & talk
 
-Separate Ring sign-in stored in `data/webapp/talk-auth.json` (not the ring-mqtt token). Requires HTTPS for the mic. See [Phone](/guide/phone#two-way-talk-microphone) and [two-way talk notes](/development/two-way-talk).
+| Setting | Default | Notes |
+|---|---|---|
+| Ring sign-in for go2rtc | done by the setup wizard | Separate from ring-mqtt's; stored in `data/webapp/talk-auth.json`. **Set up live view** / **Sign in again** when missing or refused; **Remove sign-in** forgets it |
+| Start live view automatically | on | `live_autostart`. When the dashboard is visible, start one live view: the camera a link named, otherwise the first |
+
+Talk needs HTTPS for the microphone. See [Live streaming](/guides/streaming), [Phone](/guide/phone#two-way-talk-microphone) and the [design notes](/development/two-way-talk).
 
 ## App access {#access}
 

@@ -20,7 +20,6 @@ from openring import (
     discovery,
     event_store,
     settings_store,
-    stream_holds,
     thumbnails,
     visits,
     ws_hub,
@@ -150,11 +149,10 @@ def _handle_stream_status(device_id: str, payload: str) -> None:
     except ValueError:
         return
     status = data.get("status") if isinstance(data, dict) else None
-    if isinstance(status, str) and stream_holds.stream_statuses.get(device_id) != status:
-        stream_holds.stream_statuses[device_id] = status
-        background.schedule(
-            ws_hub.broadcast({"type": "stream_status", "device_id": device_id, "status": status})
-        )
+    # Kept for the event thumbnails (thumbnails.capture_thumbnail), which take
+    # a frame only once the recorder's stream is up.
+    if isinstance(status, str):
+        event_store.stream_statuses[device_id] = status
 
 
 def _record_event(location_id: str, device_id: str, kind: str) -> None:

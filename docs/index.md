@@ -33,7 +33,7 @@ openring is an **unofficial** community project. It is not affiliated with, endo
 
 | Page | What you’ll learn |
 |---|---|
-| [Live streaming](/guides/streaming) | WebRTC, battery wake, MJPEG fallback |
+| [Live streaming](/guides/streaming) | The live view, its Ring sign-in, auto-start, battery safeguards |
 | [Recording & NAS](/guides/recording) | Clips on disk or a network share |
 | [Push notifications](/guides/notifications) | Web Push, ntfy, Gotify |
 | [Updating & backups](/guide/updating) | Upgrade steps and what to back up (including VAPID keys) |

@@ -7,26 +7,22 @@ import type { EffectCleanup } from '@/lib/utils'
 /**
  * Hold (phones) or click (desktop) to speak through the doorbell.
  *
- * Shown in the large live view of a camera that has talk enabled. While the
- * microphone is open the live view's own sound is muted, walkie-talkie style:
- * a phone speaker playing the visitor right next to its microphone otherwise
- * feeds them back to the doorbell. Letting go unmutes it, so the reply is heard
- * even when the player started muted (browsers' autoplay rule).
+ * Shown on a playing live view, in the card and in the large view. The
+ * microphone goes over the live view's own connection (`link`). While it is
+ * open the live view's own sound is muted, walkie-talkie style: a phone
+ * speaker playing the visitor right next to its microphone otherwise feeds
+ * them back to the doorbell. Letting go unmutes it, so the reply is heard even
+ * when the player started muted (browsers' autoplay rule).
  */
 export default function TalkButton({
-  stream,
   label,
   mediaRoot,
-  link = null,
+  link,
   compact = false,
 }: {
-  stream: string
   label: string
-  /**
-   * The live view's own connection when it plays through go2rtc's Ring
-   * source: the microphone is then added to it, and a press is instant.
-   */
-  link?: LiveMic | null
+  /** The live view's connection, which the microphone is added to. */
+  link: LiveMic | null
   /** Contains the live view's <video>, which is muted while transmitting. */
   mediaRoot: RefObject<HTMLElement | null>
   /**
@@ -36,7 +32,7 @@ export default function TalkButton({
    */
   compact?: boolean
 }) {
-  const talk = useTalk(stream, link)
+  const talk = useTalk(link)
   const holdMode = useHoldMode()
   const pointerActive = useRef(false)
 

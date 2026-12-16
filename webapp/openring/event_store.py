@@ -8,9 +8,13 @@ import logging
 import threading
 from typing import Any
 
-from openring import alerts, config, storage, stream_holds, thumbnails
+from openring import alerts, config, storage, thumbnails
 
 log = logging.getLogger(__name__)
+
+# device_id → ring-mqtt\'s stream status ("activating", "active", …), for the
+# event thumbnails, which take a frame only once the recorder\'s stream is up.
+stream_statuses: dict[str, str] = {}
 
 events: list[dict[str, Any]] = []
 
@@ -115,7 +119,7 @@ def forget_device(device_id: str) -> None:
     device_states.pop(device_id, None)
     motion_attrs.pop(device_id, None)
     alerts.device_availability.pop(device_id, None)
-    stream_holds.stream_statuses.pop(device_id, None)
+    stream_statuses.pop(device_id, None)
     alerts.low_battery_notified.discard(device_id)
     with _snapshot_lock:
         snapshots.pop(device_id, None)

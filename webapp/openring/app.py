@@ -21,8 +21,8 @@ from openring import (
     httpclient,
     mqtt_bridge,
     security,
+    settings_store,
     storage,
-    stream_holds,
     talk,
     wizard,
 )
@@ -34,7 +34,6 @@ from openring.routes import recordings as recordings_routes
 from openring.routes import ring as ring_routes
 from openring.routes import settings as settings_routes
 from openring.routes import setup as setup_routes
-from openring.routes import stream as stream_routes
 
 # Uvicorn configures only its own loggers; this gives openring's a handler and
 # a level. LOG_LEVEL=DEBUG for more detail.
@@ -48,7 +47,7 @@ log = logging.getLogger(__name__)
 # buffered: gzip there only burns CPU. Matched by path rather than content
 # type so it holds on Starlette versions whose GZipMiddleware compresses
 # every content type.
-_UNCOMPRESSED_PREFIXES = ("/stream/", "/recordings/files/", "/api/snapshot/", "/ws/", "/public/")
+_UNCOMPRESSED_PREFIXES = ("/recordings/files/", "/api/snapshot/", "/ws/", "/public/")
 
 
 _UNCOMPRESSED_SUFFIXES = ("/thumbnail",)
@@ -80,6 +79,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     go2rtc.ensure_go2rtc_config()
     go2rtc.sync_go2rtc_credentials()
     wizard.adopt_existing_install()
+    settings_store.drop_obsolete_settings()
     event_store.load_events()
     event_store.load_snapshots()
     security.load_sessions()
@@ -89,7 +89,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     yield
     app.state.mqtt.loop_stop()
     # Lingering streams would otherwise stay up until the process dies.
-    stream_holds.close_all_holds()
+    # Lingering Ring live sessions would otherwise stay up until go2rtc restarts.
     await talk.shutdown()
     # Events and snapshots are written a moment after they arrive; make sure
     # the last ones reach the disk before the container stops.
@@ -117,7 +117,6 @@ for router in (
     settings_routes.router,
     push_routes.router,
     recordings_routes.router,
-    stream_routes.router,
     # Two-way talk through go2rtc's Ring source.
     talk.router,
 ):

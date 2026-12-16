@@ -19,7 +19,7 @@ import { Badge } from '@/components/ui/badge'
 import CameraEditor from '@/components/CameraEditor'
 import NotificationSettings, { IosInstallGuide } from '@/components/NotificationSettings'
 import { Field, NumberField, Row, Section, ToggleRow } from '@/components/SettingsParts'
-import TalkSettings from '@/components/TalkSettings'
+import LiveSettings from '@/components/LiveSettings'
 import { ThemeSegmented } from '@/components/ThemeToggle'
 import { useLatest } from '@/hooks/useLatest'
 import { api, errorMessage } from '@/lib/api'
@@ -33,6 +33,8 @@ interface Props {
   open: boolean
   onOpenChange: (open: boolean) => void
   onCamerasChanged?: () => void
+  /** After a save: what was saved (the dashboard follows live_autostart). */
+  onSaved?: (saved: Partial<Settings>) => void
   /** For the per-camera mute switches. */
   cameras?: Camera[]
 }
@@ -81,7 +83,13 @@ function payload(settings: Settings) {
 // A stable default: a fresh [] per render would be a new prop value every time.
 const NO_CAMERAS: Camera[] = []
 
-export default function SettingsSheet({ open, onOpenChange, onCamerasChanged, cameras = NO_CAMERAS }: Props) {
+export default function SettingsSheet({
+  open,
+  onOpenChange,
+  onCamerasChanged,
+  onSaved,
+  cameras = NO_CAMERAS,
+}: Props) {
   const [settings, setSettings] = useState<Settings | null>(null)
   const [baseline, setBaseline] = useState('')
   const [newPassword, setNewPassword] = useState('')
@@ -131,6 +139,7 @@ export default function SettingsSheet({ open, onOpenChange, onCamerasChanged, ca
     try {
       const body = payload(settings)
       await api.post('/api/settings', body)
+      onSaved?.(body)
       setBaseline(JSON.stringify(body))
       setSaved(true)
       setTimeout(() => setSaved(false), 2000)
@@ -208,6 +217,17 @@ export default function SettingsSheet({ open, onOpenChange, onCamerasChanged, ca
             >
               <div className="p-3">{open && <CameraEditor confirmInline onSaved={onCamerasChanged} />}</div>
             </Section>
+
+            <LiveSettings onChanged={onCamerasChanged}>
+              {settings?.live_autostart !== undefined && (
+                <ToggleRow
+                  title="Start live view automatically"
+                  description="When the dashboard opens, or comes back into view, the first camera (or the one a link names) starts by itself"
+                  checked={settings.live_autostart}
+                  onChange={v => setSettings(s => (s ? { ...s, live_autostart: v } : s))}
+                />
+              )}
+            </LiveSettings>
 
             {loading && (
               <output className="flex items-center justify-center gap-2 py-6 text-sm text-muted-foreground">
@@ -339,8 +359,6 @@ export default function SettingsSheet({ open, onOpenChange, onCamerasChanged, ca
                 </Section>
               </>
             )}
-
-            <TalkSettings onChanged={onCamerasChanged} />
 
             <Section icon={RotateCcw} title="Ring account">
               <div className="flex items-center justify-between gap-3 px-4 py-3.5">

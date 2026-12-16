@@ -1,4 +1,4 @@
-import type { Camera } from '@/types'
+import type { Camera, LiveState } from '@/types'
 
 /**
  * Events and clips name a camera by its Ring device id; older data used the
@@ -26,9 +26,30 @@ export function mergeCameras(previous: Camera[], next: Camera[]): Camera[] {
       old.stream === cam.stream &&
       (old.device_id ?? null) === (cam.device_id ?? null) &&
       Boolean(old.has_snapshot) === Boolean(cam.has_snapshot) &&
-      (old.snapshot_version ?? null) === (cam.snapshot_version ?? null)
+      (old.snapshot_version ?? null) === (cam.snapshot_version ?? null) &&
+      (old.live ?? null) === (cam.live ?? null)
     return same ? old : cam
   })
   const unchanged = merged.length === previous.length && merged.every((c, i) => c === previous[i])
   return unchanged ? previous : merged
+}
+
+/** Where a camera's live view stands. An older backend does not say; it can only have meant "plays". */
+export function liveState(camera: Camera): LiveState {
+  return camera.live ?? 'ready'
+}
+
+/** The cameras whose live view can start, in dashboard order. */
+export function readyCameraIds(cameras: Camera[]): string[] {
+  return cameras.filter(c => liveState(c) === 'ready').map(c => c.id)
+}
+
+/**
+ * The camera whose live view the dashboard starts by itself, from those that
+ * can play (`readyIds`): the one a link or notification asked for last, if it
+ * is among them, otherwise the first.
+ */
+export function autoStartCamera(readyIds: string[], preferred: string | null): string | null {
+  if (preferred !== null && readyIds.includes(preferred)) return preferred
+  return readyIds[0] ?? null
 }

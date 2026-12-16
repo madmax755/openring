@@ -219,15 +219,45 @@ function PreflightStep({ onNext }: { onNext: () => void }) {
 // ── Step 2: Ring account ──────────────────────────────────────────────────────
 
 function RingStep({ onNext }: { onNext: () => void }) {
+  // Signed in for ring-mqtt, but the live view's sign-in did not work: say
+  // so before moving on. Nothing else depends on it.
+  const [liveError, setLiveError] = useState<string | null>(null)
+
+  if (liveError !== null) {
+    return (
+      <div className="space-y-4">
+        <div>
+          <h2 className="font-medium">Signed in to Ring</h2>
+          <p className="text-xs text-muted-foreground mt-1">
+            Events, snapshots and recordings are set up. The live view is not yet:
+          </p>
+        </div>
+        <p role="alert" className="text-sm text-warning bg-warning/10 rounded-md px-3 py-2">
+          {liveError}
+        </p>
+        <p className="text-xs text-muted-foreground">
+          Each camera card offers “Set up live view” to try again later.
+        </p>
+        <Button className="h-11 rounded-xl w-full" onClick={onNext}>
+          Continue
+        </Button>
+      </div>
+    )
+  }
+
   return (
     <div className="space-y-4">
       <div>
         <h2 className="font-medium">Sign in to Ring</h2>
         <p className="text-xs text-muted-foreground mt-1">
-          This stores a token so ring-mqtt can talk to your devices. No subscription needed.
+          This signs in twice with the same account: ring-mqtt for events, snapshots and recordings, and
+          go2rtc for the live view and talk. Ring may send a code for each. No subscription needed.
         </p>
       </div>
-      <RingAuthForm onSuccess={onNext} />
+      <RingAuthForm
+        target="both"
+        onSuccess={result => (result.liveError ? setLiveError(result.liveError) : onNext())}
+      />
     </div>
   )
 }

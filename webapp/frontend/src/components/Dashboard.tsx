@@ -22,7 +22,7 @@ import { ThemeToggle } from '@/components/ThemeToggle'
 import Timeline from '@/components/Timeline'
 import { useEvents } from '@/hooks/useEvents'
 import { useLatest } from '@/hooks/useLatest'
-import { preloadVideoRtc } from '@/hooks/useVideoRtc'
+import { useLiveAutoStart } from '@/hooks/useLiveAutoStart'
 import { api, errorMessage } from '@/lib/api'
 import { takeBoot } from '@/lib/boot'
 import { findCamera, mergeCameras } from '@/lib/cameras'
@@ -39,6 +39,7 @@ const SettingsSheet = lazy(importSettings)
 const warmSettings = () => {
   void importSettings().catch(() => {})
 }
+const LiveSetupSheet = lazy(() => import('@/components/LiveSetupSheet'))
 
 // Several cameras on a wide screen share the row (auto-fit); min(100%, …)
 // keeps a single column from overflowing small phones.
@@ -99,6 +100,14 @@ export default function Dashboard({ onConnectionRefused }: Props) {
   // Phones get one long page; wider screens a side column. Rendered for one
   // or the other, never both, so the timeline fetches once.
   const isDesktop = useMediaQuery('(min-width: 1024px)')
+  const { autoStart, autoStartEnabled, setAutoStartEnabled, prefer } = useLiveAutoStart(
+    cameras,
+    camsLoaded,
+    route?.type === 'live',
+  )
+
+  const [liveSetupOpen, setLiveSetupOpen] = useState(false)
+  const [liveSetupUsed, setLiveSetupUsed] = useState(false)
 
   const toastTimers = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map())
   const camerasRef = useLatest(cameras)
@@ -173,7 +182,7 @@ export default function Dashboard({ onConnectionRefused }: Props) {
     [camerasRef],
   )
 
-  const { events, deviceStates, streamStatuses, connected, historyLoaded } = useEvents({
+  const { events, deviceStates, connected, historyLoaded } = useEvents({
     onEvent: ev => {
       setLastEventAt(Date.now())
       // Only the event is stored; the camera name is looked up when rendering.
@@ -214,30 +223,26 @@ export default function Dashboard({ onConnectionRefused }: Props) {
     }
   }, [])
 
-  // Once the dashboard is up and idle, fetch what the next tap will need:
-  // the go2rtc player (otherwise requested only on "start stream", in front of
-  // an already slow start).
-  const hasCameras = cameras.length > 0
+  // Once the dashboard is up and idle: whether alerts are snoozed.
   useEffect((): EffectCleanup => {
     if (!camsLoaded) return undefined
     return whenIdle(() => {
-      if (hasCameras) preloadVideoRtc()
       // Whether alerts are snoozed — shown on the bell. After the first
       // paint: nothing on screen waits for it.
       void loadSnooze()
     })
-  }, [camsLoaded, hasCameras])
+  }, [camsLoaded])
 
   // A doorbell toast tapped: the large live view of that camera, on top.
   const watchLive = useCallback(
     (cameraId: string, toastId: string) => {
+      prefer(cameraId)
       setExpandRequest({ cameraId, token: Date.now() })
       setSettingsOpen(false)
       removeToast(toastId)
     },
-    [removeToast],
+    [removeToast, prefer],
   )
-
   const showNotice = useCallback((text: string) => {
     const id = Date.now() + Math.random()
     setNotices(list => [...list, { id, text }].slice(-3))
@@ -266,8 +271,9 @@ export default function Dashboard({ onConnectionRefused }: Props) {
       setRoute(null)
       const camera = findCamera(cameras, route.id)
       // Opening the live view starts the stream — that is what the tap on
-      // "View live" asked for. Nothing starts without such a tap.
+      // "View live" asked for.
       if (camera) {
+        prefer(camera.id)
         // A notification tapped while a sheet was open: the live view goes on
         // top, not underneath it (the sheets are later in the page).
         setSettingsOpen(false)
@@ -283,7 +289,7 @@ export default function Dashboard({ onConnectionRefused }: Props) {
         showNotice('That event is no longer available')
       }
     }
-  }, [route, camsLoaded, cameras, historyLoaded, events, showNotice])
+  }, [route, camsLoaded, cameras, historyLoaded, events, showNotice, prefer])
 
   // Bottom bar highlight: has the page been scrolled to the activity? On a
   // phone it starts half-way down the first screen, so "on screen" is not
@@ -344,15 +350,23 @@ export default function Dashboard({ onConnectionRefused }: Props) {
     </section>
   )
 
+  const openLiveSetup = useCallback(() => {
+    setLiveSetupUsed(true)
+    setLiveSetupOpen(true)
+  }, [])
+
   const cards = cameras.map(cam => (
     <CameraCard
       key={cam.id}
       camera={cam}
       deviceState={cam.device_id ? deviceStates[cam.device_id] : undefined}
       snapshot={cam.device_id ? snapshots[cam.device_id] : undefined}
-      streamStatus={cam.device_id ? streamStatuses[cam.device_id] : undefined}
       expandRequest={expandRequest?.cameraId === cam.id ? expandRequest.token : 0}
+      autoStart={autoStart?.cameraId === cam.id ? autoStart.token : 0}
+      autoStartEnabled={!!autoStartEnabled}
       lastEvent={cam.device_id ? lastEventByDevice[cam.device_id] : undefined}
+      onSetUpLive={openLiveSetup}
+      onLiveFailed={reloadCameras}
     />
   ))
 
@@ -555,8 +569,17 @@ export default function Dashboard({ onConnectionRefused }: Props) {
             open={settingsOpen}
             onOpenChange={setSettingsOpen}
             onCamerasChanged={reloadCameras}
+            onSaved={saved => {
+              if (saved.live_autostart !== undefined) setAutoStartEnabled(saved.live_autostart)
+            }}
             cameras={cameras}
           />
+        </Suspense>
+      )}
+
+      {liveSetupUsed && (
+        <Suspense fallback={null}>
+          <LiveSetupSheet open={liveSetupOpen} onOpenChange={setLiveSetupOpen} onDone={reloadCameras} />
         </Suspense>
       )}
     </div>

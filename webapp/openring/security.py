@@ -29,7 +29,7 @@ login_attempts: dict[str, list[float]] = {}  # client ip → recent failure time
 _UNPROTECTED_PATHS = {"/api/app/status", "/api/app/login", "/api/status", "/api/setup/state"}
 
 
-_PROTECTED_PREFIXES = ("/api/", "/ws/", "/stream/", "/recordings/", "/proxy/")
+_PROTECTED_PREFIXES = ("/api/", "/ws/", "/recordings/")
 
 
 # Fetched without cookies — by a phone rendering a notification image — so the

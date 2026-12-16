@@ -1,8 +1,8 @@
 /* openring service worker: push notifications and a small offline shell.
  *
  * Hand-written on purpose — no Workbox. It caches only the app shell (the
- * page and its hashed assets); everything live (/api, /ws, /stream,
- * /recordings, /proxy, /public) goes straight to the network untouched, so
+ * page and its hashed assets); everything live (/api, /ws, /recordings,
+ * /public) goes straight to the network untouched, so
  * the worker can never serve a stale camera list or hold a stream open.
  *
  * __BUILD_ID__ and __PRECACHE__ are filled in by vite.config.ts at build
@@ -17,7 +17,7 @@ const SHELL_CACHE = `ring-off-shell-${BUILD_ID}`
 const META_CACHE = 'ring-off-meta'
 const META_DEVICE = '/__ring-off/push-device'
 
-const NEVER_CACHE = ['/api/', '/ws/', '/stream/', '/recordings/', '/proxy/', '/public/']
+const NEVER_CACHE = ['/api/', '/ws/', '/recordings/', '/public/']
 
 // ── Lifecycle ────────────────────────────────────────────────────────────────
 

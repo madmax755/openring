@@ -34,9 +34,9 @@ async def get_cameras() -> list[dict[str, Any]]:
             "stream": name,
             "device_id": device_id,
             "has_snapshot": device_id in event_store.snapshots if device_id else False,
-            "talk": talk.available(device_id),
-            # "ring": live view and talk on one go2rtc Ring session (talk.py).
-            "live_source": talk.live_source(device_id),
+            # Whether the live view (and talk, on the same connection) can
+            # start, or what it needs first: see talk.live_state().
+            "live": talk.live_state(device_id),
         }
         # By name, which is the order go2rtc's own listing had. Ring streams
         # exist in go2rtc only while someone watches or talks and are not cameras.

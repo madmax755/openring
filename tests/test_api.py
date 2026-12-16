@@ -9,9 +9,12 @@ import pytest
 from fastapi import HTTPException
 
 from openring import config, recordings, ring_auth, ring_mqtt, security, settings_store
+from openring import config as config_mod
+from openring import settings_store as settings_store_mod
 from openring.routes import auth as auth_routes
 from openring.routes import recordings as recordings_routes
 from openring.routes import settings as settings_routes
+from openring.routes import settings as settings_routes_mod
 
 # ── Ring token ────────────────────────────────────────────────────────────────
 
@@ -93,6 +96,43 @@ def test_settings_from_the_removed_home_assistant_panel_are_dropped(app):
     save(app, record_duration=30)
     on_disk = json.loads(config.SETTINGS_FILE.read_text())
     assert not {"ha_url", "ha_token", "ha_entity_filter"} & on_disk.keys()
+
+
+def test_live_view_starts_automatically_by_default(app):
+    assert asyncio.run(settings_routes_mod.get_settings())["live_autostart"] is True
+
+
+def test_automatic_live_view_can_be_turned_off_and_on(app):
+    assert save(app, live_autostart=False)["live_autostart"] is False
+    assert asyncio.run(settings_routes_mod.get_settings())["live_autostart"] is False
+    assert save(app, live_autostart=True)["live_autostart"] is True
+
+
+def test_a_client_that_leaves_out_autostart_keeps_it(app):
+    """Older UIs (and the setup wizard) post settings without the key."""
+    save(app, live_autostart=False)
+    assert save(app, record_duration=30)["live_autostart"] is False
+
+
+def test_autostart_goes_through_the_http_route(app):
+    session = client(app)
+    assert session.post("/api/settings", json={"live_autostart": False}).status_code == 200
+    assert session.get("/api/settings").json()["live_autostart"] is False
+    assert session.post("/api/settings", json={"live_autostart": "maybe"}).status_code == 422
+
+
+def test_the_old_live_source_setting_is_dropped_at_startup(app):
+    settings_store_mod.save_settings(
+        {
+            **settings_store_mod.SETTINGS_DEFAULTS,
+            "live_view_source": "ring-mqtt",
+            "record_duration": 90,
+        }
+    )
+    settings_store_mod.drop_obsolete_settings()
+    stored = json.loads(config_mod.SETTINGS_FILE.read_text())
+    assert "live_view_source" not in stored
+    assert stored["record_duration"] == 90
 
 
 # ── Recordings ────────────────────────────────────────────────────────────────
@@ -432,10 +472,9 @@ def test_routes_send_what_the_handler_returns(app):
         ring,
         settings,
         setup,
-        stream,
     )
 
-    routers = [auth, cameras, events, push, recordings, ring, settings, setup, stream, talk]
+    routers = [auth, cameras, events, push, recordings, ring, settings, setup, talk]
     routes = [r for m in routers for r in m.router.routes if isinstance(r, APIRoute)]
     assert len(routes) > 30
     assert all(isinstance(r, routing.PlainRoute) for r in routes)

@@ -25,20 +25,17 @@ from openring import (  # noqa: E402 - needs the sys.path entries above
     event_store,
     go2rtc,
     httpclient,
-    mjpeg,
     mqtt_bridge,
     push,
     ring_auth,
     security,
     settings_store,
     storage,
-    stream_holds,
     thumbnails,
     webrtc,
     ws_hub,
 )
 from openring.app import app as fastapi_app  # noqa: E402
-from openring.routes import stream as stream_routes  # noqa: E402
 
 # Containers emptied before every test.
 _CLEARED = [
@@ -60,10 +57,7 @@ _CLEARED = [
     alerts.alert_rank,
     alerts.push_seq,
     alerts.thumb_tasks,
-    stream_routes._script_cache,
-    mjpeg.viewers,
-    stream_holds.stream_statuses,
-    stream_holds.holds,
+    event_store.stream_statuses,
 ]
 
 # Lazily created values reset to "not yet created".

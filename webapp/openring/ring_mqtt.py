@@ -12,7 +12,7 @@ from openring import config
 
 def load_ring_config() -> dict[str, Any]:
     # ring-mqtt rewrites this file at startup; a read in that window used to
-    # raise out of every caller (and leaked an MJPEG slot, see stream_mjpeg).
+    # raise out of every caller.
     with contextlib.suppress(OSError, ValueError):
         if config.RING_MQTT_CONFIG.exists():
             data = json.loads(config.RING_MQTT_CONFIG.read_text())

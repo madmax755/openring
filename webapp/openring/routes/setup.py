@@ -130,9 +130,9 @@ async def setup_preflight() -> dict[str, Any]:
         "WebRTC address",
         webrtc.state.unresolved_hosts is None,
         f"Browsers open this dashboard as '{webrtc.state.unresolved_hosts}', a name this "
-        f"container cannot resolve, so live video cannot connect over WebRTC and "
-        f"falls back to much heavier playback. Set WEBRTC_CANDIDATE_HOST to this "
-        f"machine's IP address (several may be given, comma-separated).",
+        f"container cannot resolve, so the live view may not connect. Set "
+        f"WEBRTC_CANDIDATE_HOST to this machine's IP address (several may be "
+        f"given, comma-separated).",
         required=False,
     )
 

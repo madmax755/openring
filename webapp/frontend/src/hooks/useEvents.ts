@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useLatest } from '@/hooks/useLatest'
 import { isRecord } from '@/lib/guards'
-import type { DeviceState, DeviceStates, RingEvent, StreamStatus, StreamStatuses } from '@/types'
+import type { DeviceState, DeviceStates, RingEvent } from '@/types'
 
 export interface EventHandlers {
   onEvent?: (event: RingEvent) => void
@@ -23,10 +23,6 @@ const RECONNECT_MAX_MS = 30_000
 // `device_states` messages the server sends on every (re)connect.
 const HIDDEN_CLOSE_MS = 60_000
 const MAX_EVENTS = 100
-
-const STREAM_STATUSES: ReadonlySet<string> = new Set(['inactive', 'activating', 'active', 'failed'])
-const isStreamStatus = (value: unknown): value is StreamStatus =>
-  typeof value === 'string' && STREAM_STATUSES.has(value)
 
 // The socket's payloads come from this app's own backend, so beyond what the
 // code below relies on (an object, an event's id) their shape is trusted.
@@ -51,7 +47,6 @@ function snapshotTime(version: number, openedAt: number): number | null {
 export function useEvents(handlers: EventHandlers = {}) {
   const [events, setEvents] = useState<RingEvent[]>([])
   const [deviceStates, setDeviceStates] = useState<DeviceStates>({})
-  const [streamStatuses, setStreamStatuses] = useState<StreamStatuses>({})
   // The server's event history has arrived at least once: from then on, an
   // event id that is not in the list really is unknown (deep links).
   const [historyLoaded, setHistoryLoaded] = useState(false)
@@ -118,18 +113,6 @@ export function useEvents(handlers: EventHandlers = {}) {
         if (typeof msg.device_id !== 'string' || !isDeviceState(state)) return
         const id = msg.device_id
         setDeviceStates(prev => ({ ...prev, [id]: state }))
-      } else if (msg.type === 'stream_statuses') {
-        if (!msg.data || typeof msg.data !== 'object') return
-        const next: StreamStatuses = {}
-        for (const [id, status] of Object.entries(msg.data)) {
-          if (isStreamStatus(status)) next[id] = status
-        }
-        setStreamStatuses(next)
-      } else if (msg.type === 'stream_status') {
-        if (typeof msg.device_id !== 'string' || !isStreamStatus(msg.status)) return
-        const id = msg.device_id
-        const status = msg.status
-        setStreamStatuses(prev => (prev[id] === status ? prev : { ...prev, [id]: status }))
       } else if (msg.type === 'snapshot') {
         if (typeof msg.device_id !== 'string' || !msg.device_id) return
         const parsed = Number(msg.version)
@@ -184,9 +167,6 @@ export function useEvents(handlers: EventHandlers = {}) {
         ws = null
         if (closed) return
         setConnected(false)
-        // Unknown from here on. A stale `active` would promise an instant
-        // start ("Live now") that may no longer be true.
-        setStreamStatuses({})
         // The server refuses the handshake when the session is no longer
         // valid. Let the app check, instead of retrying forever behind an
         // "Offline" label nobody can act on.
@@ -222,7 +202,6 @@ export function useEvents(handlers: EventHandlers = {}) {
         ws = null
         stale.close()
         setConnected(false)
-        setStreamStatuses({})
       }
       if (!ws) {
         retryDelay = RECONNECT_MIN_MS
@@ -251,5 +230,5 @@ export function useEvents(handlers: EventHandlers = {}) {
     }
   }, [handlersRef])
 
-  return { events, deviceStates, streamStatuses, connected, historyLoaded }
+  return { events, deviceStates, connected, historyLoaded }
 }

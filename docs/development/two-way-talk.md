@@ -1,9 +1,10 @@
 # Live view and two-way talk on go2rtc's Ring source: research, design and test plan
 
-Status: two-way talk on its own connection was tested by the user against a
-real Ring account and works. The **ring-source live view** (video, the
-doorbell's audio and talk on one Ring session) is built and tested against
-stand-ins only; it is **not yet tested against a real Ring account** (§4).
+Status: the **ring-source live view** (video, the doorbell's audio and talk on
+one Ring session) was tested by the user with their real doorbell ("it seems
+to work") and is now the dashboard's **only** live-view path. The ring-mqtt
+live view, the separate talk connection, the live view source setting and the
+MJPEG fallback that existed while it was new have been removed (§2.7).
 Everything below about go2rtc comes from reading its source at tag `v1.10.0`
 (commit `e220416f`, cloned from `github.com/AlexxIT/go2rtc`). Line numbers refer
 to that tag.
@@ -103,7 +104,7 @@ can add its microphone to the same connection. **It can, in 1.10.0**:
 go2rtc's own `video-rtc.js` cannot be used for this: it **closes its
 WebSocket** as soon as WebRTC plays (`www/video-rtc.js:596-602`), and it runs
 an MSE stream next to WebRTC until one wins. openring therefore has its own
-small player for the ring-source live view, `webapp/frontend/src/lib/ringLive.ts`,
+small player for the live view, `webapp/frontend/src/lib/ringLive.ts`,
 which speaks the same signalling (`webrtc/offer`, `webrtc/answer`,
 `webrtc/candidate`) and keeps the socket open for the renegotiation.
 
@@ -171,17 +172,17 @@ openring bounds the wait in the browser (§2.3).
 
 | Piece | What it does |
 |---|---|
-| `<stream>_ring` | One go2rtc stream per camera, `ring:?camera_id=…&device_id=…&refresh_token=<key>`, registered with **PATCH** while anyone watches or talks, removed with DELETE after the last one has gone and the linger has passed. Never in `go2rtc.yaml`. |
-| `/ws/ring?src=<stream>` | The ring-source live view. Registers the stream (shared), tells the browser `{"type":"ringoff/stage","value":"dialing"}`, then relays both ways to go2rtc's `/api/ws?src=<stream>_ring`, **including later offers** (renegotiation). Every message from go2rtc is redacted; go2rtc's reachable address is added as candidates after each answer. |
-| `/ws/talk?src=<stream>` | Talk while the live view plays from ring-mqtt (the fallback): a microphone-only connection to the **same** `<stream>_ring`, capped at `TALK_MAX_SECONDS` (300 s). |
+| `<stream>_ring` | One go2rtc stream per camera, `ring:?camera_id=…&device_id=…&refresh_token=<key>`, registered with **PATCH** while anyone watches, removed with DELETE after the last one has gone and the linger has passed. Never in `go2rtc.yaml`. |
+| `/ws/ring?src=<stream>` | The live view. Registers the stream (shared), tells the browser `{"type":"ringoff/stage","value":"dialing"}`, then relays both ways to go2rtc's `/api/ws?src=<stream>_ring`, **including later offers** (renegotiation). Every message from go2rtc is redacted; go2rtc's reachable address is added as candidates after each answer. Errors carry `code: "setup"` when a Ring sign-in would fix them and `code: "retry"` when go2rtc lost its client for the key (§2.2). |
 | `lib/ringLive.ts` | Browser player for `/ws/ring`: one RTCPeerConnection, recvonly video + audio; `attach(track)` renegotiates the audio to sendrecv; `send(track \| null)` switches the microphone on and off. |
-| `useTalk(stream, link)` | With a `link` (the ring-source player) the first press asks for the microphone and calls `attach`; without one, or if `attach` fails, it opens `/ws/talk` as before. |
-| Settings → Two-way talk → **Live view source** | *Automatic* (default when talk is enabled) or *ring-mqtt only*. Stored as `live_view_source` in `settings.json`; `/api/cameras` reports `live_source: "ring" \| "ring-mqtt"` per camera. |
+| `useTalk(link)` | The first press asks for the microphone and calls `attach` on the live connection; there is no other talk connection. |
+| `/api/cameras` → `live` | Per camera: `ready`, `setup` (go2rtc has no Ring sign-in), `reauth` (Ring refused it), `missing` (the sign-in does not see the camera), `unsupported` (a go2rtc stream that is not a Ring camera). The card shows a player only for `ready`, otherwise **Set up live view** / **Sign in again**. |
+| `/api/auth/ring` `target` | `ring-mqtt`, `talk` (go2rtc's sign-in) or `both` (setup wizard, §2.8). |
+| `live_autostart` | Settings → Live view & talk → *Start live view automatically* (§2.9). |
 
 Unchanged: the recorder and the thumbnail capture use ring-mqtt / go2rtc's
-`frame.jpeg` of the normal (ring-mqtt) stream; cameras without talk, and every
-camera with *ring-mqtt only*, use the existing `/ws/video` path exactly as
-before.
+`stream.mp4` and `frame.jpeg` of the normal (ring-mqtt) stream; the recorder
+keeps its own RTSP wake-up session on ring-mqtt.
 
 ### 2.2 Token handling: one refresh per key, shared by everything
 
@@ -204,45 +205,42 @@ than talk did if every view registered the stream with the stored token
   checks once a minute and rolls over in time, then re-PATCHes the running
   streams with the new key (a running session is not interrupted, §1.5), so a
   go2rtc re-dial never uses an expired key.
-- The talk sign-in leaves a fresh key behind (it is a `GET /api/ring` too), so
-  the first live view after enabling needs no refresh.
+- The sign-in leaves a fresh key behind (it is a `GET /api/ring` too), so
+  the first live view after it needs no refresh.
 - The key lives in memory only. After a webapp restart the first viewer rolls
   over once. After a **go2rtc restart** go2rtc no longer has the client: the
   dial fails with an auth error, the webapp invalidates the key (without
-  declaring the stored token dead — it was never used), the browser falls back
-  to ring-mqtt, and the next view rolls over with the stored token. Only a
-  failed roll-over (`/api/ring` itself refused with `invalid_grant`/401/403)
-  marks talk as "Sign in again".
-- **Refreshes:** at most one per `RING_KEY_FRESH_SECONDS` while someone watches
-  or talks, plus one for the first view after an idle period longer than that.
-  That is fewer than the one refresh per talk session of the previous design.
+  declaring the stored token dead — it was never used) and sends the error with
+  `code: "retry"`; the browser tries once more by itself, and that attempt rolls
+  over with the stored token. Only a failed roll-over (`/api/ring` itself
+  refused with `invalid_grant`/401/403) marks the sign-in "Sign in again".
+- **Refreshes:** at most one per `RING_KEY_FRESH_SECONDS` while someone watches,
+  plus one for the first view after an idle period longer than that. With the
+  live view starting by itself (§2.9) that is roughly one per dashboard visit
+  after a pause, plus one per 30 minutes of watching.
+- **Cameras.** The sign-in stores every Ring camera go2rtc sees, not only those
+  the dashboard knows at that moment: in the setup wizard it runs before
+  ring-mqtt has announced anything. A camera added to the Ring account later
+  (`missing`) makes `/ws/ring` roll the key over once, which re-reads the list.
 
-### 2.3 The live view, its stages and the fallback
+### 2.3 The live view, its stages and failures
 
 - The browser opens `/ws/ring`. Stages shown on the waiting screen: *Contacting
   Ring…* until the backend's `ringoff/stage: dialing` (token and registration
   done, offer forwarded); *Camera waking up…* until go2rtc answers (Ring's
   session is connected, the camera is awake); *Connecting video…* until the
-  first frame. ring-mqtt's `stream_status` is ignored for this view: it says
-  nothing about go2rtc's session.
-- **Fallback to ring-mqtt** (`/ws/video` with go2rtc's `video-rtc.js`, exactly
-  the old path) for that view when: the backend or go2rtc report an error before
-  the answer (talk not set up, *ring-mqtt only*, go2rtc older than 1.10.0,
-  registration refused, Ring refused the key, codecs not matched…); the socket
-  closes before the answer; the PeerConnection fails at any time; no answer
-  within **35 s**; or no picture within **12 s** of the answer. The reason is
-  logged in the browser console (`Live view of …: go2rtc's Ring source failed
-  (…); using ring-mqtt.`). A camera that failed is played from ring-mqtt for the
-  next **10 minutes** of that page, so reopening does not wait for the same
-  failure again. The MJPEG switch works as before (it is ring-mqtt).
-- After a fallback the Talk button is in its old two-connection mode
-  (`/ws/talk`). If adding the microphone to the ring-source connection fails
-  (renegotiation refused, timed out after 10 s, or answered with a different
-  DTLS fingerprint, which is what a go2rtc without renegotiation would do), that
-  press also falls back to `/ws/talk` without touching the picture.
-- The backend refuses `/ws/ring` when go2rtc reports a version below 1.10.0
-  (`GET /api`, cached 5 min); an unknown version is allowed, because the
-  browser's fingerprint check catches it.
+  first frame.
+- **No fallback.** An error before the picture, a closed socket before the
+  answer, a failed PeerConnection or no picture within **60 s** end in *The
+  camera did not respond* and **Try again**, with the connection closed (no
+  Ring session is kept busy behind it). The reason is in the browser console.
+  An error with `code: "setup"` turns the card into the **Set up live view**
+  prompt (the camera list is reloaded); `code: "retry"` is retried once
+  silently.
+- go2rtc older than 1.10.0 plays the live view but cannot add the microphone;
+  the browser notices the answer's different DTLS fingerprint and Talk shows
+  *Could not connect to the doorbell speaker*. (The version check that used to
+  send such installs to ring-mqtt is gone with the fallback.)
 
 ### 2.4 Talk on the live connection
 
@@ -256,17 +254,18 @@ than talk did if every view registered the stream with the stored token
 - Unchanged: hold (touch) / click (mouse), 60 s per press, 4 min per microphone
   session, half-duplex muting of the live audio while transmitting, the button
   in the card and in the large view (same element, same connection), hidden-tab
-  and page-hide stop.
+  and page-hide stop. If adding the microphone fails, Talk shows the error; the
+  picture is not touched.
 
 ### 2.5 Sharing, linger and the Stop button
 
-- Every `/ws/ring` and `/ws/talk` on a camera joins one `RingStream` entry; it
-  is registered once. Two tabs on one camera are two go2rtc consumers of one
+- Every `/ws/ring` on a camera joins one `RingStream` entry; it is registered
+  once. Two tabs on one camera are two go2rtc consumers of one
   producer: **one Ring session**.
 - Once go2rtc has answered (Ring is connected), the webapp opens a
   DESCRIBE-only RTSP session on go2rtc's own RTSP server
   (`rtsp://go2rtc:8554/<stream>_ring`, override with `GO2RTC_RTSP_URL`) with an
-  OPTIONS keep-alive — the same trick as `RtspHold` on ring-mqtt (§1.5). It keeps
+  OPTIONS keep-alive (`talk.RtspKeepAlive`, §1.5). It keeps
   the Ring session up for **`STREAM_LINGER_SECONDS`** (default 20 s, the same
   setting as ring-mqtt's linger) after the last viewer leaves: Stop then Play,
   closing and reopening the large view, or a page reload within it is instant.
@@ -278,193 +277,219 @@ than talk did if every view registered the stream with the stored token
 - Stop and the hidden-tab stop unmount the player, which closes the socket and
   the PeerConnection; go2rtc removes the consumer at once.
 
-### 2.6 A recording during a ring-source live view
+### 2.6 A recording during a live view
 
 The recorder keeps using ring-mqtt. A ring or motion during a ring-source live
 view therefore means **two Ring live sessions on that camera**: go2rtc's (the
 live view) and ring-mqtt's (the recording). Conceptually this is the same
-situation as talking in the old design (ring-mqtt's live view plus go2rtc's talk
-session), which the user's test showed working. The two sessions are
-independent: the recording does not disturb the view and vice versa. Note the
-reverse case too: opening the live view while ring-mqtt is already streaming
-for a recording no longer joins that running stream ("Live now · starts
-instantly" still describes ring-mqtt's stream); it opens go2rtc's own session.
+situation as talking in the first talk design (ring-mqtt's live view plus
+go2rtc's talk session), which the user's test showed working. The two sessions
+are independent: the recording does not disturb the view and vice versa.
+Opening the live view while ring-mqtt is already streaming for a recording
+does not join that stream; it opens go2rtc's own session.
+
+### 2.7 What was removed, and why it is safe
+
+The first version kept the old paths as a fallback until the new one had been
+tried with a real doorbell. After that test they were removed:
+
+- the ring-mqtt live view (`/ws/video`, go2rtc's `video-rtc.js` and its
+  `/proxy/go2rtc/` script proxy, the webapp's `RtspHold`/`SharedHold` wake-up
+  sessions on ring-mqtt, the `stream_status` WebSocket messages and the
+  stages and *Live now* label they drove);
+- the separate microphone-only talk connection (`/ws/talk`,
+  `TALK_MAX_SECONDS`);
+- the *Live view source* setting (`live_view_source`, dropped from
+  `settings.json` at start-up), the go2rtc version gate, the browser's
+  fallback timers (35 s / 12 s) and its 10-minute per-camera memory;
+- the MJPEG fallback (`/stream/<name>`, `MJPEG_*`, ffmpeg in the webapp image).
+
+ring-mqtt stays for everything else (events, snapshots, battery/Wi-Fi, the
+recorder's stream and the event pictures). Its `stream/attributes` status is
+still read, but only for the event pictures.
+
+### 2.8 The sign-in during setup
+
+The wizard's Ring step posts `target: "both"`. The backend signs ring-mqtt in
+(2FA as before), saves its token, restarts ring-mqtt, and then immediately
+starts go2rtc's sign-in with the **same email and password**, which are still
+in memory for that request or in the pending 2FA session (five-minute TTL, as
+before). Ring sends a second code for go2rtc's own hardware id; the response
+says `{"success": true, "live": {"needs_2fa": true, "session_id": …}}` and the
+form asks for *Second verification code*. Without 2FA both finish in one
+request. If go2rtc's part fails (go2rtc down, Ring refuses), ring-mqtt's
+sign-in stands and the wizard says so and continues; the user can also skip
+the second code. Either way each camera card then offers **Set up live view**,
+which runs `target: "talk"` (email, password, code).
+
+### 2.9 Starting by itself
+
+- When the dashboard is visible (`document.hidden` false), the settings have
+  arrived with `live_autostart` on, the camera list is loaded and no
+  `#/live/<id>` link is still waiting, the dashboard starts **one** live view:
+  the camera the last link or notification named (`#/live/<id>`, a ding
+  toast), otherwise the first camera whose `live` is `ready`. It does so again
+  whenever the tab becomes visible, and when the list of playable cameras
+  changes (after *Set up live view*).
+- Why one: every live view is a Ring session that wakes a battery doorbell and
+  keeps it awake; starting every camera would multiply that for views nobody
+  asked for. The others start with their button.
+- The safeguards stay: a hidden tab stops the view after 30 s (not in
+  Picture-in-Picture) and the next *visible* starts it again; battery cameras
+  ask *Still watching?* after 5 minutes and stop a minute later; **Stop** ends
+  it and it stays stopped while the tab stays visible; the backend keeps the
+  Ring session for the 20 s linger, so a quick reload is instant.
+- With auto-start on, closing a large view that a link opened leaves the
+  camera playing in its card (it would be restarted anyway).
+- Browsers allow only muted autoplay without a gesture, so the view starts
+  muted; the sound button (a gesture) turns it on.
+
+
 
 ## 3. What is tested and what is assumed
 
 Tested, backend (`tests/test_talk.py`, against fakes of `ring_doorbell`, go2rtc's
-REST API, its WebSocket and its RTSP server): sign-in, hardware id, 0600 file,
-camera matching, redaction (URLs, JSON, errors relayed to the browser, the
-stored token **and** the key); roll-over refreshes once and stores the rotated
-token; five concurrent viewers wait for one refresh; stale or invalidated keys
-roll over; the sign-in leaves a fresh key; a refused roll-over marks "Sign in
-again", go2rtc being down does not; viewers of one camera share one PATCH (never
-PUT) with the key; the linger keeps the stream and the keep-alive, then DELETEs;
-coming back during the linger keeps everything; a new viewer waits for a DELETE
-in flight; streams are re-patched when the key rolls over; disabling drops the
-streams; the keep-alive DESCRIBEs go2rtc's RTSP stream with OPTIONS and is not
-retried when refused; `/ws/ring` registers, relays an offer **and a second
-offer on the same upstream socket**, adds candidates, starts the keep-alive on
-the answer and cleans up; fallback signalling (talk not set up, *ring-mqtt
-only*, go2rtc < 1.10.0, registration refused, go2rtc auth error → key
-invalidated, status stays ok); `/ws/talk` uses the same `_ring` stream and its
-time limit; authentication on the new socket and setting; `/api/cameras`
-`live_source`, and a configured camera whose name ends in `_ring` stays a camera.
+REST API, its WebSocket and its RTSP server): go2rtc's sign-in on its own and
+as part of setup (`target: "both"`: ring-mqtt first, then go2rtc with the same
+password and a second code; both at once without 2FA; a failed go2rtc part
+does not fail setup; a wrong first code keeps the session); hardware id, 0600
+file, every camera kept, `live` per camera (ready / setup / reauth / missing /
+unsupported); redaction (URLs, JSON, errors relayed to the browser, the stored
+token **and** the key); roll-over refreshes once and stores the rotated token;
+five concurrent viewers wait for one refresh; stale or invalidated keys roll
+over; the sign-in leaves a fresh key; a refused roll-over marks "Sign in
+again", go2rtc being down does not; viewers of one camera share one PATCH
+(never PUT) with the key; the linger keeps the stream and the keep-alive, then
+DELETEs; coming back during the linger keeps everything; a new viewer waits for
+a DELETE in flight; streams are re-patched when the key rolls over; removing
+the sign-in drops the streams; the keep-alive DESCRIBEs go2rtc's RTSP stream
+with OPTIONS and is not retried; `/ws/ring` registers, relays an offer **and a
+second offer on the same upstream socket**, adds candidates, starts the
+keep-alive on the answer and cleans up; `code: "setup"` without a working
+sign-in, `code: "retry"` on a go2rtc auth error (key invalidated, status stays
+ok); a camera added later is looked up again; `/ws/video`, `/ws/talk` and the
+live-source route are gone. `tests/test_api.py`: the `live_autostart` key
+(default on, off/on, kept when a client leaves it out, validated) and the stale
+`live_view_source` key being dropped.
 
-Tested, browser (headless Chromium against a stand-in backend and a fake
-go2rtc played by a second Chromium page that really answers WebRTC, including
-renegotiation; fake camera and microphone): the live view plays from `/ws/ring`
-with one connection; the initial offer is recvonly video + audio; the first
-Talk press renegotiates on the same socket (audio sendrecv) with no `/ws/talk`,
-reaches *Speaking* in ~50 ms after the stand-in answered, microphone audio
-arrives at the fake go2rtc, the video keeps playing, the live audio is muted
-while talking and unmuted on release; on release no audio at all is sent; the
-second press is instant with no new offer; after the 20 s idle close the next
-press re-attaches without an offer; expanding keeps the connection and shows
-the button; Stop closes the socket; an error falls back to ring-mqtt with a
-picture, a console line, and Talk on `/ws/talk`; a reopen after a failure goes
-to ring-mqtt at once; two tabs each play, and only the one that talks sends
-audio. `npm run build` is clean. Firefox and Safari were not exercised.
+Tested, browser (headless Chromium against a stand-in backend and a fake go2rtc
+played by a second Chromium page that really answers WebRTC, including
+renegotiation; fake camera and microphone): the dashboard starts the live view
+without a click; Talk renegotiates on the same socket and microphone audio
+arrives, the live audio is muted while talking and unmuted on release; hidden
+for 10 s keeps it, hidden for 30 s stops it, visible again restarts it; Stop
+stays stopped while visible; with two cameras only the first starts; a
+`#/live/<id>` link starts that camera in the large view only, closing the large
+view keeps it playing, and coming back restarts that camera rather than the
+first; with the setting off nothing starts, and the switch in Settings saves
+`live_autostart` and starts it; without go2rtc's sign-in the card shows *Set up
+live view*, nothing is dialled, and the sign-in from the prompt starts the
+view; `code: "setup"` turns a card into the prompt; other errors show *Try
+again*, which plays; `code: "retry"` is retried once without a visible error.
+The setup wizard's second-code step was not driven in the browser (the
+backend side is tested). Firefox and Safari were not exercised.
 
 Assumed, not verified:
-1. go2rtc 1.10.0's renegotiation works against Ring the way its own test shows
-   for a generic source (§1.4) — in particular that `AddConsumerMedias` binds the
-   Ring backchannel mid-session. (If it does not, the user hears nothing; the
-   answer cannot tell. Test L3.)
-2. Two concurrent Ring live sessions (go2rtc + ring-mqtt during a recording)
-   work on every camera model (the user's talk test showed it for theirs).
-3. Ring access tokens last an hour, so a 30-minute key is always fresh.
-4. go2rtc's RTSP server is enabled on port 8554 inside the Docker network (it is
+1. Two concurrent Ring live sessions (go2rtc + ring-mqtt during a recording)
+   work on every camera model (the user's tests showed it for theirs).
+2. Ring access tokens last an hour, so a 30-minute key is always fresh.
+3. go2rtc's RTSP server is enabled on port 8554 inside the Docker network (it is
    by default).
-5. Ring's device ids in go2rtc's `/api/ring` equal ring-mqtt's.
-6. Browsers decode Ring's H264 over WebRTC (Chrome, Safari: yes; Firefox needs
+4. Ring's device ids in go2rtc's `/api/ring` equal ring-mqtt's.
+5. Browsers decode Ring's H264 over WebRTC (Chrome, Safari: yes; Firefox needs
    its OpenH264 plugin — otherwise go2rtc reports "codecs not matched" and the
-   view falls back).
+   card shows *Try again*).
+6. Ring accepts two sign-ins (two 2FA codes) for one account seconds apart in
+   the setup wizard.
 
 ## 4. Manual test plan
 
-Prerequisites: go2rtc **1.10.0** or newer, talk enabled (Settings → Two-way
-talk), the dashboard opened over **HTTPS** (`tailscale serve`), a phone and a
-desktop browser, someone at the door or a second phone with the Ring app.
+Prerequisites: go2rtc **1.10.0** or newer, the dashboard opened over **HTTPS**
+(`tailscale serve`) for talk, a phone and a desktop browser, someone at the
+door or a second phone with the Ring app.
 
 Useful commands:
 
 ```bash
-docker compose logs -f webapp | grep -iE "ring (live view|talk)|talk:"
+docker compose logs -f webapp | grep -iE "ring live view|live view:"
 docker compose logs -f go2rtc
 # Ring streams go2rtc has right now (inside the Docker network):
 docker compose exec webapp python -c "import httpx;print([k for k in httpx.get('http://go2rtc:1984/api/streams').json() if k.endswith('_ring')])"
 ```
 
-In the browser, `chrome://webrtc-internals` shows the connection, and the
-player's element carries `data-live-source="ring"` or `"ring-mqtt"` (Elements
-panel), which tells you which path is playing.
+**L0: An existing install.** Update without signing in again. Expect each
+camera card to show **Set up live view**; events, snapshots and recordings keep
+working. Click it, sign in (Ring may send a code). Expect the card to start
+playing by itself.
 
-**L1: First picture time.** Settings → Two-way talk → Live view source shows
-*Automatic*. Open a camera's live view (wired camera first, then a battery one).
-- Expect the stages *Contacting Ring… → Camera waking up… → Connecting video…*,
-  then a picture. Note the seconds shown; compare with *ring-mqtt only* (switch
-  the setting, reload, repeat). Expect the ring source to be faster (no
-  ring-mqtt start-up and transcode).
-- Webapp log: `Ring live view on <stream> started`, once per view; on the first
-  view after start-up also `Talk: Ring sign-in refreshed through go2rtc`.
-- `data-live-source="ring"` on the player.
+**L1: Opening the dashboard.** Open it (wired camera first, then a battery
+one). Expect the stages *Contacting Ring… → Camera waking up… → Connecting
+video…* and a picture without pressing anything, muted. Webapp log: `Ring live
+view on <stream> started`, once.
 
-**L2: Talk press latency.** With the ring-source view playing, press Talk.
-- Expect *Speaking* within well under a second after allowing the microphone
-  (the first press shows the permission prompt; the second press should be
-  immediate). The visitor hears you; release → you hear them.
-- Webapp log: **no** `Ring talk on …` line (that would be the separate
-  connection). `chrome://webrtc-internals`: one PeerConnection, its audio
-  transceiver now `sendrecv`, outbound `opus/48000/2`.
+**L2: Talk.** Press Talk. Expect *Speaking* within well under a second after
+allowing the microphone; the visitor hears you; release → you hear them; one
+PeerConnection in `chrome://webrtc-internals`, its audio transceiver `sendrecv`.
 
-**L3: The doorbell hears you.** Confirm with the person at the door (or the
-Ring app on a second phone) that your voice comes out of the doorbell on the
-first press and on later presses, and that nothing comes out between presses.
+**L3: Background and back.** Switch to another app for a minute. Webapp log:
+the view ends ~30 s later, the `_ring` stream ~20 s after that. Come back:
+the view starts again by itself.
 
-**L4: Two tabs.** Open the same camera's live view in two tabs (or phone +
-desktop).
-- Expect both to play; the second should start faster (the session is
-  already up). `/api/streams` shows **one** `<stream>_ring` with one producer and
-  two consumers. Talk from one tab: the doorbell hears it; then from the other.
-  (Talking from both at the same moment mixes badly; don't.)
+**L4: Several cameras and links.** With two cameras, only the first starts.
+Open a doorbell notification for the second: it opens large; close it, switch
+away and back: the second one starts again, not the first.
 
-**L5: Linger.** Stop the view, wait ~5 s, start it again → near-instant picture.
-Stop and wait 30 s → `<stream>_ring` is gone from `/api/streams`.
+**L5: Setting off.** Settings → Live view & talk → *Start live view
+automatically* off, save, reload: nothing starts until Play.
 
-**L6: Recording during a live view.** With a ring-source view open, trigger a
-ring or motion.
-- Expect the live view to keep playing and the recording to be made as usual
-  (ring-mqtt's log shows its stream starting). These are two Ring sessions on
-  the camera. Check that neither drops. Repeat on a battery camera.
+**L6: Recording during a live view.** With a view open, trigger a ring or
+motion. Expect the view to keep playing and the recording to be made as usual.
+Repeat on a battery camera.
 
-**L7: Fallback when the token is revoked.** In the Ring app → Control Center →
-Authorized Client Devices, remove the talk device. Restart the webapp (so it
-has to refresh), then open a live view.
-- Expect a picture anyway (from ring-mqtt), after at most a few seconds; the
-  browser console says `go2rtc's Ring source failed (…); using ring-mqtt`;
-  Settings shows talk as *Sign in again*; `/api/cameras` reports
-  `live_source: "ring-mqtt"`. Sign in again to restore.
-- Also try: restart go2rtc while no view is open, then open one. go2rtc has
-  lost its cached client, so this view may fall back to ring-mqtt once; the
-  next view rolls over and plays from the ring source again.
+**L7: Sign-in refused.** Remove the go2rtc device in the Ring app → Control
+Center → Authorized Client Devices, restart the webapp, open the dashboard.
+Expect the card to turn into **Sign in again** after the failed attempt.
+Also: restart go2rtc while no view is open, then open one. Expect a picture
+after one silent retry (console: `trying again`).
 
-**L8: Battery camera and long views.** Keep a ring-source view of a mains
-camera open for more than an hour. Expect `Talk: Ring sign-in refreshed through
-go2rtc` about every 30 minutes and no interruption.
+**L8: Long views.** Keep a view of a mains camera open for more than an hour.
+Expect `Live view: Ring sign-in refreshed through go2rtc` about every 30
+minutes and no interruption.
 
-**L9: The old talk checks** (unchanged): hold longer than 60 s → auto-release;
-idle 20 s → microphone indicator off; lock the phone mid-talk → ends;
-plain HTTP → Talk greyed out; Settings → Turn off → the button disappears.
-
-### Switching back to ring-mqtt only
-
-- Settings → Two-way talk → **Live view source → ring-mqtt only**. Reopen the
-  view: it plays from ring-mqtt exactly as before this change, and Talk opens
-  its own connection (the tested two-connection mode).
-- Turning talk off also returns every camera to ring-mqtt.
-- `<stream>_ring` streams are never in `go2rtc.yaml`; a go2rtc restart clears
-  any leftover.
+**L9: Fresh setup.** Run setup again (Settings → Run setup again) and sign in:
+Ring sends two codes; the second is asked for as *Second verification code*.
 
 ### Rollback
 
-Deploy the previous webapp image; nothing else needs undoing. Remove the talk
-device under Ring app → Control Center → Authorized Client Devices if talk is
-no longer wanted.
+Deploy the previous webapp image; nothing else needs undoing (the previous
+image still has the ring-mqtt live view and MJPEG). Remove the go2rtc device
+under Ring app → Control Center → Authorized Client Devices if it is no longer
+wanted.
 
 ## 5. Risks
 
+- **Installs that never did the second sign-in** have no live view until they
+  do: the card says **Set up live view** and needs the Ring password and
+  possibly a 2FA code. Nothing else depends on it.
+- **No fallback.** When go2rtc's Ring source fails for reasons a retry does
+  not fix (Ring outage, a codec the browser lacks, port 8555 unreachable),
+  there is no picture at all; before, ring-mqtt or MJPEG might have shown one.
 - **Token rotation.** At most one Ring refresh per 30 minutes of viewing, but
   the chain still lives partly in go2rtc's memory: if go2rtc's cached client
-  refreshes on its own (only after its access token expired, which the key
-  roll-over is designed to prevent) or Ring's access tokens last less than
+  refreshes on its own or Ring's access tokens last less than
   `RING_KEY_FRESH_SECONDS`, the stored token may be consumed behind the
-  webapp's back; the next roll-over then fails and talk asks for a new sign-in
-  (with 2FA). Lower `RING_KEY_FRESH_SECONDS` if that happens. A go2rtc change that
-  persists `onTokenRefresh` would remove this fragility.
+  webapp's back; the next roll-over then fails and the card asks to sign in
+  again (with 2FA). Lower `RING_KEY_FRESH_SECONDS` if that happens.
+- **Auto-start costs.** Every dashboard visit with a battery doorbell now
+  wakes it (one camera), and after an idle period it costs one Ring token
+  refresh. Wall tablets showing the dashboard all day keep a mains camera
+  streaming; battery cameras still ask *Still watching?*. The setting turns it
+  off.
 - **Token in go2rtc's logs and API.** While a `_ring` stream exists, go2rtc's
   `/api/streams` (port 1984, unpublished by default) shows the key. go2rtc logs
   it at warn level on a producer error (§1.7). Do not publish 1984, and treat
   go2rtc's logs as secret. openring itself never logs or returns a token.
-- **The existing live view.** Cameras with talk now play through a new player
-  and a new backend path by default. Any failure falls back to the old path, but
-  a failure that does not look like one — a picture that plays while the
-  doorbell does not hear the microphone (assumption 1) — would not. *ring-mqtt
-  only* restores the old behaviour completely.
-- **Battery-camera wake.** go2rtc's Ring dial wakes the camera itself. The
-  35 s answer limit is generous for the ~26 s measured worst case; if a camera
-  is slower, the view falls back to ring-mqtt (which then finds the camera
-  awake), and go2rtc's abandoned dial costs that camera a session for up to
-  ~30 s more before go2rtc closes the unconnected consumer (§1.5).
-- **Two Ring sessions** whenever a recording runs during a ring-source view
-  (§2.6), and the live view no longer joins a recording's running stream.
+- **Two Ring sessions** whenever a recording runs during a live view (§2.6).
 - **Two talkers at once** on one camera (two tabs) interleave their audio into
   the one backchannel. Between presses nothing is sent, so taking turns works.
-- **go2rtc < 1.10.0** would answer a re-offer with a second connection. The
-  backend refuses the ring-source view on those versions and the browser checks
-  the answer's fingerprint, falling back to the separate talk connection.
 - **Echo.** AEC quality varies by device; half-duplex remains the mitigation.
-- `/ws/video?src=<anything>` already lets a logged-in user open any go2rtc
-  source (go2rtc's `GetOrPatch`, `internal/streams/streams.go:118-137`). This
-  predates the feature, but it means `<stream>_ring` is reachable there too while
-  registered.

@@ -45,8 +45,8 @@ Der Schritt **Checks** im Einrichtungsassistenten führt dieselben Prüfungen im
    ```
    Fehlt die TCP-Zeile, belegt etwas anderes in `config/go2rtc.yaml` Port 8555 – meist ein übrig gebliebenes `rtsp: listen: ':8555'` aus einer Config vor 1.3.0. Entferne es.
 6. **Erreicht der Browser Port 8555?** TCP und UDP, unter dem Hostnamen, mit dem du das Dashboard geöffnet hast. Hinter einem Reverse Proxy auf einem anderen Rechner setze [`WEBRTC_CANDIDATE_HOST`](/de/configuration/environment#commonly-changed).
-7. **Probier den MJPEG-Knopf** auf der Kamerakarte. Geht MJPEG, aber WebRTC nicht, liegt es an der WebRTC-Aushandlung – meist Schritt 6.
-8. **Akku-Kameras, die langsam aufwachen**, brauchen teils 20 s oder mehr bis zum ersten Bild. Im Log der Webapp steht `Camera <id> awake after …s`. Braucht eine Kamera regelmäßig länger, erhöhe [`STREAM_WAKE_TIMEOUT`](/de/guides/streaming#battery-cameras) für Webapp und Recorder.
+7. **Zeigt die Karte „Set up live view“?** Dann fehlt go2rtcs eigene Ring-Anmeldung (ältere Installationen). Klicken und anmelden; **Sign in again** heißt, Ring nimmt sie nicht mehr an. Das Live-Bild nutzt go2rtcs Ring-Verbindung, nicht die RTSP-Streams aus den Schritten 2–4 – die betreffen Aufnahmen und Ereignisbilder.
+8. **Akku-Kameras, die langsam aufwachen**, brauchen teils 20–30 s bis zum ersten Bild (*Camera waking up…*). Nach einer Minute ohne Bild bietet die Karte **Try again**. Für Aufnahmen siehe [`STREAM_WAKE_TIMEOUT`](/de/guides/streaming#battery-cameras).
 
 ::: details Update von 1.2.5 oder älter
 Die `${RTSP_USER}`-Platzhalter kamen aus der `.env`, und deine Ring-Zugangsdaten waren nie die richtigen – ein nicht maskiertes `@` machte die URL außerdem unlesbar. openring repariert vorhandene Einträge inzwischen beim Start, die `.env` wird nicht mehr verwendet.

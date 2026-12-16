@@ -27,7 +27,7 @@ services:
 
   ring-mqtt:
     ports:
-      - "127.0.0.1:8554:8554"    # RTSP, for the webapp's MJPEG transcoding
+      - "127.0.0.1:8554:8554"    # RTSP, for the webapp's ring-mqtt check (setup preflight)
       - "127.0.0.1:55123:55123"  # ring-mqtt's own token UI, as a fallback
 
   go2rtc:

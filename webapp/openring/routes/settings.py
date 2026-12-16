@@ -36,6 +36,8 @@ class SettingsRequest(BaseModel):
     notify_muted_cameras: list[str] | None = None
     notify_snooze_until: int | None = None
     dashboard_url: str | None = None
+    # Live view. Optional like the rules above.
+    live_autostart: bool | None = None
 
 
 class SnoozeRequest(BaseModel):
@@ -57,11 +59,12 @@ async def get_settings() -> dict[str, Any]:
         "low_battery_threshold": s.get("low_battery_threshold", 20),
         "notify_on_connection_lost": s.get("notify_on_connection_lost", True),
         "app_password_set": bool(s.get("app_password_hash")),
-        **{key: s.get(key, settings_store.SETTINGS_DEFAULTS[key]) for key in NOTIFY_RULE_KEYS},
+        **{key: s.get(key, settings_store.SETTINGS_DEFAULTS[key]) for key in OPTIONAL_SETTING_KEYS},
     }
 
 
-NOTIFY_RULE_KEYS = (
+# Settings a client may leave out of POST /api/settings to keep them unchanged.
+OPTIONAL_SETTING_KEYS = (
     "notify_on_person",
     "notify_motion_cooldown",
     "quiet_hours_enabled",
@@ -72,6 +75,7 @@ NOTIFY_RULE_KEYS = (
     "notify_muted_cameras",
     "notify_snooze_until",
     "dashboard_url",
+    "live_autostart",
 )
 
 
@@ -128,6 +132,7 @@ async def save_settings_route(req: SettingsRequest) -> dict[str, bool]:
         if req.notify_snooze_until is None
         else max(0, req.notify_snooze_until),
         "dashboard_url": None if req.dashboard_url is None else _dashboard_url(req.dashboard_url),
+        "live_autostart": req.live_autostart,
     }
     updated.update({key: value for key, value in rules.items() if value is not None})
     settings_store.save_settings(updated)

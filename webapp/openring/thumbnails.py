@@ -22,7 +22,6 @@ from openring import (
     httpclient,
     settings_store,
     storage,
-    stream_holds,
     ws_hub,
 )
 
@@ -139,23 +138,23 @@ def _stream_name_for(device_id: str) -> str | None:
 def stream_will_be_up(device_id: str, kind: str) -> bool:
     """Whether someone other than the thumbnail is bringing the stream up.
 
-    Fetching a frame makes go2rtc open the stream, which wakes a battery
-    camera. That is free when the recorder (or a viewer) wakes it anyway,
-    and a needless drain on the battery otherwise.
+    Fetching a frame makes go2rtc open ring-mqtt's stream, which wakes a
+    battery camera. That is free when the recorder wakes it anyway, and a
+    needless drain on the battery otherwise. (The live view runs on its own
+    Ring session through go2rtc's Ring source and does not count.)
     """
-    if stream_holds.stream_statuses.get(device_id) in ("activating", "active"):
+    if event_store.stream_statuses.get(device_id) in ("activating", "active"):
         return True
-    if settings_store.load_settings().get(
-        "record_ding" if kind == "ding" else "record_motion", True
-    ):
-        return True
-    shared = stream_holds.holds.get(device_id)
-    return shared is not None and shared.alive
+    return bool(
+        settings_store.load_settings().get(
+            "record_ding" if kind == "ding" else "record_motion", True
+        )
+    )
 
 
 async def _wait_stream_active(device_id: str, deadline: float) -> bool:
     loop = asyncio.get_running_loop()
-    while stream_holds.stream_statuses.get(device_id) != "active":
+    while event_store.stream_statuses.get(device_id) != "active":
         if loop.time() >= deadline:
             return False
         await asyncio.sleep(THUMB_POLL)

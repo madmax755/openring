@@ -11,6 +11,6 @@ repos:
       - id: frontend
         name: frontend format and lint (oxfmt, oxlint)
         language: system
-        entry: sh -c 'cd webapp/frontend && npx oxfmt --check && npx oxlint --type-aware --deny-warnings'
+        entry: bun --cwd webapp/frontend run format:check && bun --cwd webapp/frontend run lint
         files: ^webapp/frontend/
         pass_filenames: false

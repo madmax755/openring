@@ -1,5 +1,5 @@
 /**
- * Live view over go2rtc's own Ring connection, with the microphone added to
+ * The live view: go2rtc's own Ring connection, with the microphone added to
  * the same connection on the first Talk press.
  *
  * One WebSocket (/ws/ring → go2rtc's `<stream>_ring` Ring source) and one
@@ -40,8 +40,11 @@ export interface LiveMic {
 export interface RingLiveHandlers {
   /** 1: the backend is asking Ring (registered, offer sent); 2: Ring answered. */
   onStage(stage: 1 | 2): void
-  /** The live view cannot work this way; play it from ring-mqtt instead. */
-  onFail(reason: string): void
+  /**
+   * The live view could not start or was lost. `code` is "setup" when a Ring
+   * sign-in for go2rtc would fix it (none yet, or Ring no longer accepts it).
+   */
+  onFail(reason: string, code?: string): void
 }
 
 /** The DTLS fingerprint an SDP declares ("sha-256 AB:CD:…"); '' when there is none.
@@ -130,6 +133,7 @@ export class RingLive implements LiveMic {
     if (!isRecord(msg)) return
     const type = typeof msg.type === 'string' ? msg.type : ''
     const value = typeof msg.value === 'string' ? msg.value : undefined
+    const code = typeof msg.code === 'string' ? msg.code : undefined
     switch (type) {
       case 'ringoff/stage':
         this.handlers.onStage(1)
@@ -160,7 +164,7 @@ export class RingLive implements LiveMic {
           this.pending.reject(new Error(value ?? 'go2rtc refused the microphone.'))
           this.pending = null
         } else if (!this.answered) {
-          this.fail(value ?? 'go2rtc reported an error.')
+          this.fail(value ?? 'go2rtc reported an error.', code)
         }
         break
     }
@@ -179,10 +183,10 @@ export class RingLive implements LiveMic {
     })
   }
 
-  private fail(reason: string) {
+  private fail(reason: string, code?: string) {
     if (this.closed) return
     this.close()
-    this.handlers.onFail(reason)
+    this.handlers.onFail(reason, code)
   }
 
   private serial<T>(job: () => Promise<T>): Promise<T> {

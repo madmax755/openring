@@ -94,24 +94,6 @@ def _env_int(name: str, default: int, low: int, high: int) -> int:
 EVENT_MERGE_WINDOW = _env_int("EVENT_MERGE_WINDOW", 60, 0, 3600)
 
 
-# The MJPEG fallback transcodes in software. The defaults are sized for a
-# Raspberry Pi Zero 2 W, where full-resolution 15 fps saturated all four cores.
-MJPEG_FPS = _env_int("MJPEG_FPS", 5, 1, 30)
-
-
-MJPEG_HEIGHT = _env_int("MJPEG_HEIGHT", 480, 0, 2160)  # 0 = source size
-
-
-MJPEG_QUALITY = _env_int("MJPEG_QUALITY", 8, 2, 31)  # ffmpeg -q:v, lower is better
-
-
-# Concurrent ffmpeg transcodes, per stream and in total; 0 lifts the limit.
-MJPEG_MAX_PER_STREAM = _env_int("MJPEG_MAX_PER_STREAM", 2, 0, 64)
-
-
-MJPEG_MAX_TOTAL = _env_int("MJPEG_MAX_TOTAL", 4, 0, 64)
-
-
 # webapp/: version.txt sits here in the image, frontend/ in a checkout.
 WEBAPP_DIR = Path(__file__).resolve().parents[1]
 

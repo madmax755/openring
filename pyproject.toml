@@ -1,10 +1,10 @@
 # Development workspace for the Python services (webapp backend and recorder).
 #
 #   uv sync          # one environment with both services and the dev tools
-#   make check       # everything CI runs
+#   bun run check    # everything CI runs (see package.json)
 #
 # Each service keeps its own pyproject.toml. Their Docker images install a
-# hash-pinned requirements.txt exported from uv.lock (`make lock`), so image
+# hash-pinned requirements.txt exported from uv.lock (`bun run lock`), so image
 # builds are reproducible without uv in the image.
 
 [project]

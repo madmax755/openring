@@ -1,8 +1,5 @@
 import asyncio
-import json
 import socket
-
-import websockets as ws_lib
 
 from openring import config, discovery, go2rtc, ring_mqtt, wizard
 from openring import webrtc as webrtc_mod
@@ -240,68 +237,3 @@ def test_mdns_names_are_left_to_the_browser(app, monkeypatch):
     monkeypatch.setattr(socket, "getaddrinfo", no_mdns)
     assert addresses(webrtc_mod.webrtc_candidates("ringpi.local:8080")) == ["ringpi.local"]
     assert webrtc_mod.state.unresolved_hosts is None
-
-
-class FakeUpstream:
-    """go2rtc after the WebRTC handshake: answers once, then stays silent."""
-
-    last: "FakeUpstream | None" = None
-
-    def __init__(self, url):
-        self.sent = []
-        self.closed = False
-        FakeUpstream.last = self
-
-    async def __aenter__(self):
-        return self
-
-    async def __aexit__(self, *a):
-        self.closed = True
-        return False
-
-    async def send(self, message):
-        self.sent.append(message)
-
-    def __aiter__(self):
-        return self._messages()
-
-    async def _messages(self):
-        while not self.sent:
-            await asyncio.sleep(0.01)
-        yield json.dumps({"type": "webrtc/answer", "value": "v=0"})
-        await asyncio.Event().wait()  # silent forever, like go2rtc
-
-
-def test_proxy_adds_candidates_after_the_answer(app, monkeypatch):
-    from fastapi.testclient import TestClient
-
-    monkeypatch.setattr(ws_lib, "connect", FakeUpstream)
-    # websocket_connect always uses "testserver" as Host, so the browser's
-    # address arrives the way a reverse proxy would pass it.
-    with TestClient(app).websocket_connect(
-        "/ws/video?src=front", headers={"x-forwarded-host": "192.168.1.20:8080"}
-    ) as ws:
-        ws.send_text(json.dumps({"type": "webrtc/offer", "value": "v=0"}))
-        assert ws.receive_json()["type"] == "webrtc/answer"
-        candidate = ws.receive_json()
-        assert candidate["type"] == "webrtc/candidate"
-        assert "192.168.1.20 8555 typ host" in candidate["value"]
-
-
-def test_leaving_closes_the_go2rtc_session(app, monkeypatch):
-    """Otherwise the Ring livestream keeps running with nobody watching."""
-    import time
-
-    from fastapi.testclient import TestClient
-
-    monkeypatch.setattr(ws_lib, "connect", FakeUpstream)
-    with TestClient(app).websocket_connect("/ws/video?src=front") as ws:
-        ws.send_text(json.dumps({"type": "webrtc/offer", "value": "v=0"}))
-        ws.receive_json()
-    upstream = FakeUpstream.last
-    assert upstream is not None
-    for _ in range(100):
-        if upstream.closed:
-            break
-        time.sleep(0.02)
-    assert upstream.closed

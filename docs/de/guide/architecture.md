@@ -31,18 +31,20 @@ openring ist ein kleiner Stack aus Containern. Nur die Weboberfläche und der We
                                                            Ring-Cloud ☁
 ```
 
-- **a** – WebRTC-Signalisierung und Player-Skript, über die Webapp weitergeleitet
+- **a** – WebRTC-Signalisierung des Live-Bilds (`/ws/ring`), über die Webapp weitergeleitet, und die Ring-Streams, die sie dafür anmeldet
 - **b** – Ereignisse und Gerätestatus (MQTT-Abonnement)
-- **c** – RTSP für den MJPEG-Fallback, umgewandelt vom ffmpeg der Webapp
+- **c** – nur eine Erreichbarkeitsprüfung beim Einrichten
+
+Das Live-Bild nutzt ring-mqtt nicht: go2rtcs eigene Ring-Quelle verbindet sich mit einer separaten Ring-Anmeldung per WebRTC mit der Ring-Cloud – Bild, Ton und Mikrofon in einer Sitzung. Die RTSP-Streams von ring-mqtt über go2rtc nimmt der Recorder auf, und aus ihnen stammen die Ereignisbilder.
 
 ## Die Dienste {#the-services}
 
 | Dienst | Image | Aufgabe |
 |---|---|---|
-| **webapp** | `ghcr.io/madmax755/ring-off-webapp` | FastAPI-Backend und React-Oberfläche: Dashboard, Einrichtungsassistent, Einstellungen, Ereignisliste, MJPEG-Fallback, Benachrichtigungen |
+| **webapp** | `ghcr.io/madmax755/ring-off-webapp` | FastAPI-Backend und React-Oberfläche: Dashboard, Einrichtungsassistent, Einstellungen, Ereignisliste, Signalisierung des Live-Bildes, Benachrichtigungen |
 | **recorder** | `ghcr.io/madmax755/ring-off-recorder` | Hört auf Bewegung und Klingeln über MQTT und nimmt Clips mit ffmpeg auf |
 | **ring-mqtt** | `tsightler/ring-mqtt` | Spricht mit der Ring-Cloud, meldet den Gerätestatus über MQTT und stellt die Kamerabilder per RTSP bereit |
-| **go2rtc** | `alexxit/go2rtc` | Leitet die RTSP-Streams als WebRTC oder MSE an den Browser weiter |
+| **go2rtc** | `alexxit/go2rtc` | Live-Bild und Gegensprechen über die eigene Ring-Verbindung (WebRTC); gibt die RTSP-Streams von ring-mqtt an den Recorder weiter |
 | **mosquitto** | `eclipse-mosquitto` | MQTT-Broker, der alles verbindet |
 
 `go2rtc` und `recorder` sind optional – siehe [Optionale Dienste](/de/guide/installation#optional-services).

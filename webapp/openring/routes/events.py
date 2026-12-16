@@ -8,7 +8,7 @@ from typing import Any
 from fastapi import HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import Response
 
-from openring import event_store, routing, security, stream_holds, thumbnails, ws_hub
+from openring import event_store, routing, security, thumbnails, ws_hub
 from openring.routes import cameras as cameras_routes
 
 router = routing.router()
@@ -75,10 +75,6 @@ async def events_ws(websocket: WebSocket) -> None:
     await websocket.accept()
     ws_hub.ws_clients.add(websocket)
     await websocket.send_json({"type": "history", "data": event_store.events})
-    # A copy: the MQTT thread may add a camera while this is being encoded.
-    await websocket.send_json(
-        {"type": "stream_statuses", "data": dict(stream_holds.stream_statuses)}
-    )
     await websocket.send_json({"type": "device_states", "data": event_store.device_states})
     try:
         # The browser left: WebSocketDisconnect, or RuntimeError once the

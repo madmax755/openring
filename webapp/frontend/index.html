@@ -60,6 +60,8 @@
             status: get('/api/app/status'),
             setup: get('/api/setup/state'),
             cameras: get('/api/cameras'),
+            // Whether to start the live view by itself.
+            settings: get('/api/settings'),
           }
         } catch (e) {
           /* no fetch: the app makes the requests itself */

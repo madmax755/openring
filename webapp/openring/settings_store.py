@@ -32,6 +32,7 @@ SETTINGS_DEFAULTS: dict[str, Any] = {
     "notify_muted_cameras": [],  # device_ids that never alert
     "notify_snooze_until": 0,  # unix seconds; nothing alerts before then
     "dashboard_url": "",  # public address, for links in ntfy/Gotify
+    "live_autostart": True,  # the dashboard starts a live view by itself
 }
 
 
@@ -49,9 +50,22 @@ _cache = _Cache()
 _settings_lock = threading.Lock()
 
 
-# Keys from removed features. Dropped on load, so the next save no longer
-# writes them (the Home Assistant token in particular) back to disk.
-OBSOLETE_SETTINGS = ("ha_url", "ha_token", "ha_entity_filter")
+# Keys from removed features. Dropped on load, and from the file at start-up
+# (drop_obsolete_settings), so the Home Assistant token does not linger on disk.
+OBSOLETE_SETTINGS = ("ha_url", "ha_token", "ha_entity_filter", "live_view_source")
+
+
+def drop_obsolete_settings() -> None:
+    """Rewrite settings.json without keys nothing reads any more."""
+    try:
+        stored = json.loads(config.SETTINGS_FILE.read_text())
+    except (OSError, ValueError):
+        return
+    if isinstance(stored, dict) and any(key in stored for key in OBSOLETE_SETTINGS):
+        # Written from the file itself, not the cache: the cache may still hold
+        # the keys this removes.
+        kept = {key: value for key, value in stored.items() if key not in OBSOLETE_SETTINGS}
+        save_settings(kept)
 
 
 def load_settings() -> dict[str, Any]:
