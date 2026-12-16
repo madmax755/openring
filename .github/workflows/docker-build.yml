@@ -11,27 +11,49 @@ env:
   REGISTRY: ghcr.io
 
 jobs:
-  test:
-    name: Tests
+  backend:
+    name: Backend (Ruff, ty, pytest)
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Set up Python
-        uses: actions/setup-python@v5
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v7
         with:
-          python-version: '3.11'
-          cache: pip
+          enable-cache: true
 
-      - name: Install dependencies
+      - name: Install (from uv.lock, which must be up to date)
+        run: uv sync --locked
+
+      - name: Docker requirements match uv.lock
         run: |
-          pip install -r webapp/requirements.txt \
-                      -r recorder/requirements.txt \
-                      -r requirements-dev.txt
+          uv export --frozen --package openring-webapp --no-dev --no-emit-workspace --no-header -o webapp/requirements.txt
+          uv export --frozen --package openring-recorder --no-dev --no-emit-workspace --no-header -o recorder/requirements.txt
+          git diff --exit-code -- webapp/requirements.txt recorder/requirements.txt \
+            || { echo "::error::Run 'make lock' and commit the requirements.txt files"; exit 1; }
 
-      - name: Run tests
-        run: pytest
+      - name: Lint
+        run: uv run ruff check --output-format=github .
+
+      - name: Format
+        run: uv run ruff format --check .
+
+      - name: Type check
+        run: uv run ty check --output-format=github
+
+      - name: Tests
+        run: uv run pytest
+
+  frontend:
+    name: Frontend (oxfmt, tsc, oxlint, Vitest, build)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: webapp/frontend
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
 
       - name: Set up Node
         uses: actions/setup-node@v4
@@ -40,30 +62,28 @@ jobs:
           cache: npm
           cache-dependency-path: webapp/frontend/package-lock.json
 
-      - name: Install frontend dependencies
-        working-directory: webapp/frontend
+      - name: Install
         run: npm ci
 
-      - name: Typecheck frontend
-        working-directory: webapp/frontend
-        run: npx tsc --noEmit
+      - name: Format
+        run: npm run format:check
 
-      - name: Lint frontend
-        working-directory: webapp/frontend
+      - name: Type check
+        run: npm run typecheck
+
+      - name: Lint
         run: npm run lint
 
-      - name: Frontend unit tests
-        working-directory: webapp/frontend
+      - name: Unit tests
         run: npm test
 
-      - name: Build frontend
-        working-directory: webapp/frontend
+      - name: Build
         run: npx vite build
 
   build:
     name: Build ${{ matrix.service }}
-    # No image is published unless the tests pass.
-    needs: test
+    # No image is published unless every check passes.
+    needs: [backend, frontend]
     runs-on: ubuntu-latest
     permissions:
       contents: read

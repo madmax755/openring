@@ -28,8 +28,7 @@ docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d mosquitto r
 
 # Backend with hot-reload
 cd webapp
-pip install -r requirements.txt
-./dev.sh
+uv run ./dev.sh
 ```
 
 `dev.sh` wraps `uvicorn openring.app:app --reload --port 8080`. The defaults in `openring/config.py` are container paths (`/config`, `/videos`) and Docker host names (`mosquitto`, `go2rtc`) that don't resolve on a dev machine, so `dev.sh` points them at the repository's own `config/` and `data/` folders and at the ports `docker-compose.dev.yml` publishes on localhost.
@@ -51,8 +50,8 @@ npm run dev   # starts on :5173 with a proxy to :8080
 ## Tests
 
 ```bash
-pip install -r webapp/requirements.txt -r recorder/requirements.txt -r requirements-dev.txt
-pytest
+make check   # Ruff, ty, pytest, oxfmt, tsc, oxlint, Vitest and a production build
+make test    # just pytest
 ```
 
 The suite runs without Docker, a broker or a Ring account: MQTT topic handling is driven through the real `on_message` callback with a stubbed connection, and every config path is redirected to a temporary directory. CI runs it, together with a frontend typecheck, before any image is built.

@@ -13,60 +13,80 @@ Before posting logs, **remove tokens and passwords**. `data/` holds your Ring re
 
 ## Development setup
 
+You need [uv](https://docs.astral.sh/uv/), Node 20+, and Docker.
+
 ```bash
-# Build webapp and recorder from source; publishes internal ports on 127.0.0.1
-docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --build
+make setup            # uv sync (Python 3.11 env + dev tools) and npm ci
 
-# Backend with hot-reload (needs the infrastructure above)
-cd webapp && pip install -r requirements.txt && ./dev.sh
+# Infrastructure (broker, ring-mqtt, go2rtc) with ports on 127.0.0.1
+docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d mosquitto ring-mqtt go2rtc
 
-# Frontend with hot-reload, proxying to the backend on :8080
-cd webapp/frontend && npm ci && npm run dev
+# Backend with hot-reload on :8080
+cd webapp && uv run ./dev.sh
+
+# Frontend with hot-reload on :5173, proxying to the backend
+cd webapp/frontend && npm run dev
 ```
+
+Optional: `uvx prek install` (or `pre-commit install`) runs the formatters and linters on every commit.
 
 More detail is in [docs/development.md](docs/development.md).
 
 ## Before you open a pull request
 
-CI runs all of these; running them locally first saves a round trip.
-
 ```bash
-# Backend and recorder
-pip install -r webapp/requirements.txt -r recorder/requirements.txt -r requirements-dev.txt
-pytest
-
-# Frontend
-cd webapp/frontend
-npx tsc --noEmit
-npm run lint
-npm test
-npx vite build
+make check            # everything CI runs
+make format           # fix formatting and auto-fixable lint first
 ```
+
+| | Python (webapp, recorder) | Frontend |
+|---|---|---|
+| Format | Ruff format | oxfmt |
+| Lint | Ruff, every rule except a short documented list | oxlint with type-aware rules (typescript, react, jsx-a11y, import, unicorn, promise) |
+| Types | ty | tsc, strict, with `noUncheckedIndexedAccess` |
+| Tests | pytest | Vitest |
+
+A suppression (`# noqa: RULE`, `// oxlint-disable-next-line rule`) needs a reason on the same line, and only where fixing the code would be worse.
+
+Dependencies: edit `webapp/pyproject.toml` or `recorder/pyproject.toml`, then `make lock`. That updates `uv.lock` and the hash-pinned `requirements.txt` the Docker images install; commit all three.
 
 Checklist:
 
+- [ ] `make check` passes
 - [ ] Tests for the behaviour you changed (backend in `tests/`, frontend next to the module as `*.test.ts`)
 - [ ] A line in `CHANGELOG.md` under `[Unreleased]`, written for users
 - [ ] Docs updated if you changed setup, configuration or a user-visible feature
 - [ ] Tried on a real Ring device if you touched streaming, recording, talk or Ring sign-in — and say which model in the PR
 
-## Project layout
+## Architecture
 
 | Path | What it is |
 |---|---|
-| `webapp/main.py` | FastAPI backend: API, auth, MQTT, go2rtc, notifications, Web Push |
-| `webapp/talk.py` | Two-way talk via go2rtc's Ring source |
-| `webapp/frontend/` | React + Vite + Tailwind dashboard (PWA) |
-| `recorder/recorder.py` | Records clips on motion and doorbell events |
+| `webapp/openring/` | The backend, a FastAPI app (`openring.app:app`) |
+| `webapp/frontend/` | React + Vite + Tailwind dashboard, installable as a PWA |
+| `recorder/recorder.py` | Records a clip on motion and doorbell events |
 | `config/` | Mosquitto config and the ring-mqtt start-up script |
-| `docs/` | VitePress documentation site |
-| `site/` | Landing page |
+| `tests/` | Backend and recorder tests (pytest) |
+| `docs/`, `site/` | Documentation (VitePress) and landing page |
 
-## Style
+The backend is one module per concern; `routes/` holds one `APIRouter` per area and only translates HTTP to calls into the modules beside it.
 
-- Python: match the surrounding code; comments explain *why*, not what.
-- TypeScript: `npm run lint` must pass with no errors.
-- Commit messages: a short imperative summary of what changes for the user.
+| Module | Responsibility |
+|---|---|
+| `config` | Everything read from the environment, once, at start-up |
+| `settings_store`, `storage` | `settings.json`; atomic and deferred file writes |
+| `event_store` | Events, device state and snapshots, in memory and persisted |
+| `mqtt_bridge` | The MQTT connection to ring-mqtt and what its messages change |
+| `ring_mqtt`, `ring_auth` | ring-mqtt's files and RTSP URLs; signing in to Ring |
+| `go2rtc`, `discovery` | go2rtc's config and API; adding newly found cameras |
+| `stream_holds`, `webrtc`, `mjpeg` | Waking cameras and keeping streams up; WebRTC candidates; the MJPEG fallback |
+| `alerts`, `alert_rules` | Turning events into notifications; who is told, and when |
+| `push`, `webhooks`, `thumbnails` | Web Push; ntfy and Gotify; event pictures |
+| `security` | Password, sessions, login throttling, the auth middleware |
+| `talk` | Two-way talk through go2rtc's Ring source |
+| `wizard`, `recordings` | Setup checks; clips on disk |
+
+Two conventions keep it testable: modules import each other as modules (`settings_store.load_settings()`, not `from … import load_settings`), so a test patches one place; and configuration is read only in `config`.
 
 ## Releases
 

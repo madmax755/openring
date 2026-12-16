@@ -15,6 +15,8 @@ First release as **openring**, a fork of [Ring Off](https://github.com/m4rcelnoe
 
 **Coming from Ring Off:** the images now come from `ghcr.io/madmax755/ring-off-webapp` and `ghcr.io/madmax755/ring-off-recorder`. Point your clone at this repository (`git remote set-url origin https://github.com/madmax755/ring-off.git`), then `git pull && docker compose pull && docker compose up -d`. Your `data/` and `config/` carry over unchanged. If you pinned images in `docker-compose.override.yml`, update those names too.
 
+Logs now come from Python's logging module, as `2026-12-16 20:21:03,295 INFO openring.go2rtc: …`; set `LOG_LEVEL=DEBUG` on the webapp or recorder for more. If you mounted the Docker socket into the webapp, remove the mount: nothing uses it any more, and the `RING_CONTAINER` and `GO2RTC_CONTAINER` variables are gone.
+
 ring-mqtt, go2rtc and Mosquitto are now pinned (`5.9.3`, `1.10.0`, `2.0.23`) instead of following `latest`. If you had moved to a newer go2rtc by hand, pin it in `docker-compose.override.yml`.
 
 Pull the updated `docker-compose.yml`: the recorder now mounts `./config` read-only and gets `GO2RTC_URL`/`GO2RTC_CONFIG`, so it can record through go2rtc. Without them it still works, using ffmpeg as before. Logins now persist in `data/webapp/sessions.json`; everyone is signed out once more by this update, and never again by later ones.
@@ -54,9 +56,12 @@ The installable app, push notifications and two-way talk need the dashboard on *
 
 ### Changed
 - **Renamed to openring**, with its own images, documentation and issue tracker.
+- **The backend is a package**, `webapp/openring/`, with one module per concern and a router per area, instead of one 4,000-line file. Diagnostics go through `logging` with levels.
+- **Reproducible images** — Python dependencies are locked with uv and installed hash-pinned; the Docker SDK and the optional container restarts through the Docker socket are removed.
+- **Strict tooling** — Ruff (all rules), ty and pytest for Python; oxlint with type-aware rules, oxfmt, strict TypeScript and Vitest for the frontend; `make check` runs what CI runs.
 - **Pinned third-party images**, updated through Dependabot, so a new upstream release cannot break a working install on the next pull.
 - **Two-way talk is marked beta** in Settings until it has been confirmed on more devices.
-- **CI also lints, unit-tests and builds the frontend**; contributor guide, security policy and issue templates added.
+- **Contributor guide, security policy and issue templates** added.
 - **Lighter on small hosts** — gzip for the UI and API; the MJPEG fallback transcodes at 5 fps and 480p by default (`MJPEG_*`) with a cap on concurrent transcodes; the frontend loads its admin and panel code lazily and preloads the player script; container health checks run every 30 s instead of 10.
 
 ## [1.4.2] - 2026-11-16

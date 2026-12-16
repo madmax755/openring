@@ -216,22 +216,13 @@ Five containers: **webapp** (FastAPI + React), **recorder** (ffmpeg clips), **ri
 ## Development
 
 ```bash
-# Infra + local image builds (publishes internal ports on localhost)
-docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d --build
-
-# Backend hot-reload
-cd webapp && pip install -r requirements.txt && ./dev.sh
-
-# Frontend
-cd webapp/frontend && npm install && npm run dev
-
-# Tests
-pip install -r webapp/requirements.txt -r recorder/requirements.txt -r requirements-dev.txt
-pytest
-cd webapp/frontend && npx tsc --noEmit
+make setup    # uv sync + npm ci
+make check    # Ruff, ty, pytest · oxfmt, tsc, oxlint, Vitest, vite build
 ```
 
-CI runs the backend tests, the frontend typecheck, lint, unit tests and production build, then builds and pushes `ghcr.io/madmax755/ring-off-webapp` and `ghcr.io/madmax755/ring-off-recorder` (the package names keep the historical `ring-off-*` slug). Tags `vX.Y.Z` publish `X.Y.Z`, `X.Y` and a release ZIP; `main` publishes `latest`.
+The backend is the `openring` package in `webapp/openring/` (one module per concern, routers in `routes/`), the dashboard is React + Vite in `webapp/frontend/`, and the recorder is `recorder/recorder.py`. Python is managed with [uv](https://docs.astral.sh/uv/), linted and formatted with Ruff and type-checked with ty; the frontend uses oxlint, oxfmt and strict TypeScript. See [CONTRIBUTING.md](CONTRIBUTING.md) for the architecture and workflow, and [`docs/development.md`](docs/development.md) for running it locally.
+
+CI runs all checks on every pull request, then builds and pushes `ghcr.io/madmax755/ring-off-webapp` and `ghcr.io/madmax755/ring-off-recorder` (amd64 + arm64). Tags `vX.Y.Z` publish `X.Y.Z`, `X.Y` and a release ZIP; `main` publishes `latest`.
 
 ---
 
