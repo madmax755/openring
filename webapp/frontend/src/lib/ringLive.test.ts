@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   DEFAULT_ICE_SERVERS,
+  NO_MEDIA_TIMEOUT_MS,
   RingLive,
   clearIceServersCache,
   fingerprint,
@@ -402,5 +403,113 @@ describe('loadIceServers', () => {
   it('falls back to default STUN servers if the endpoint fails', async () => {
     vi.stubGlobal('fetch', vi.fn<typeof fetch>().mockRejectedValue(new Error('offline')))
     expect(await loadIceServers()).toEqual(DEFAULT_ICE_SERVERS)
+  })
+})
+
+describe('RingLive no-media recovery', () => {
+  beforeEach(() => {
+    vi.useFakeTimers()
+    sockets = []
+    peers = []
+    peerConfigs = []
+    vi.stubGlobal('location', { protocol: 'https:', host: 'ring.example' })
+    vi.stubGlobal('WebSocket', FakeWebSocketCtor)
+    vi.stubGlobal('RTCPeerConnection', FakePeerConnectionCtor)
+    vi.stubGlobal('MediaStream', FakeMediaStreamCtor)
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+  })
+
+  it('triggers a retry when peer connects but no video arrives within NO_MEDIA_TIMEOUT_MS', async () => {
+    const onFail = vi.fn<(reason: string, code?: string) => void>()
+    const video = makeVideo()
+    const live = new RingLive('front_door', video, {
+      onStage: vi.fn<(stage: 1 | 2) => void>(),
+      onFail,
+    })
+
+    sockets[0]?.open()
+    await vi.advanceTimersByTimeAsync(0)
+    sockets[0]?.receive({ type: 'webrtc/answer', value: sdp('a=fingerprint:sha-256 AA:BB:CC') })
+    await vi.advanceTimersByTimeAsync(0)
+
+    const pc = peers[0]!
+    pc.connectionState = 'connected'
+    pc.dispatchEvent(new Event('connectionstatechange'))
+
+    await vi.advanceTimersByTimeAsync(NO_MEDIA_TIMEOUT_MS)
+
+    expect(onFail).toHaveBeenCalledWith('No video arrived from the camera.', 'retry')
+    expect(pc.closed).toBe(true)
+    live.close()
+  })
+
+  it('does not retry once the video track unmutes and notifies the backend', async () => {
+    const onFail = vi.fn<(reason: string, code?: string) => void>()
+    const video = makeVideo()
+    const live = new RingLive('front_door', video, {
+      onStage: vi.fn<(stage: 1 | 2) => void>(),
+      onFail,
+    })
+
+    sockets[0]?.open()
+    await vi.advanceTimersByTimeAsync(0)
+    sockets[0]?.receive({ type: 'webrtc/answer', value: sdp('a=fingerprint:sha-256 AA:BB:CC') })
+    await vi.advanceTimersByTimeAsync(0)
+
+    const pc = peers[0]!
+    const videoTrack = Object.assign(makeTrack('video', 'vid-1'), { muted: true })
+    pc.dispatchEvent(Object.assign(new Event('track'), { track: videoTrack }))
+    pc.connectionState = 'connected'
+    pc.dispatchEvent(new Event('connectionstatechange'))
+
+    videoTrack.dispatchEvent(new Event('unmute'))
+    await vi.advanceTimersByTimeAsync(NO_MEDIA_TIMEOUT_MS + 1000)
+
+    expect(onFail).not.toHaveBeenCalled()
+    expect(sockets[0]?.sent).toContain(JSON.stringify({ type: 'ringoff/playing' }))
+    live.close()
+  })
+
+  it('does not retry when getStats reports received video packets', async () => {
+    const onFail = vi.fn<(reason: string, code?: string) => void>()
+    const video = makeVideo()
+    const live = new RingLive('front_door', video, {
+      onStage: vi.fn<(stage: 1 | 2) => void>(),
+      onFail,
+    })
+
+    sockets[0]?.open()
+    await vi.advanceTimersByTimeAsync(0)
+    sockets[0]?.receive({ type: 'webrtc/answer', value: sdp('a=fingerprint:sha-256 AA:BB:CC') })
+    await vi.advanceTimersByTimeAsync(0)
+
+    const stats: RTCStatsReport = new Map([
+      ['v', { type: 'inbound-rtp', kind: 'video', packetsReceived: 12 }],
+    ])
+    const pc = Object.assign(peers[0]!, {
+      getStats: () => Promise.resolve(stats),
+    })
+    pc.connectionState = 'connected'
+    pc.dispatchEvent(new Event('connectionstatechange'))
+
+    await vi.advanceTimersByTimeAsync(NO_MEDIA_TIMEOUT_MS)
+
+    expect(onFail).not.toHaveBeenCalled()
+    expect(sockets[0]?.sent).toContain(JSON.stringify({ type: 'ringoff/playing' }))
+    live.close()
+  })
+
+  it('appends reset=1 to the WebSocket URL when retrying', () => {
+    const live = new RingLive('front_door', makeVideo(), {
+      reset: true,
+      onStage: vi.fn<(stage: 1 | 2) => void>(),
+      onFail: vi.fn<(reason: string, code?: string) => void>(),
+    })
+    expect(sockets[0]?.url).toContain('reset=1')
+    live.close()
   })
 })

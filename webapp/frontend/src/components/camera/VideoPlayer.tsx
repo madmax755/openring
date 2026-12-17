@@ -67,15 +67,27 @@ export default function VideoPlayer({
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- streamName and attempt mark a new connection, which is what this resets for
   }, [streamName, attempt])
 
-  // go2rtc no longer had the Ring client the backend registered the stream
-  // with (go2rtc restarted): the backend has noticed, and a new attempt rolls
-  // the sign-in over. Done once without bothering the viewer.
-  const retried = useRef(false)
+  // Automatic retries for recoverable failures: go2rtc lost its cached Ring
+  // client after a restart, or Ring connected without sending any video
+  // packets (in which case the retry resets the Ring stream on the backend).
+  const autoRetries = useRef(0)
+  const prevStream = useRef(streamName)
+
+  useEffect(() => {
+    if (prevStream.current !== streamName) {
+      prevStream.current = streamName
+      autoRetries.current = 0
+    }
+  }, [streamName])
+
+  useEffect(() => {
+    if (hasPicture) autoRetries.current = 0
+  }, [hasPicture])
 
   const fail = useCallback(
     (why: string, code?: string) => {
-      if (code === 'retry' && !retried.current) {
-        retried.current = true
+      if (code === 'retry' && autoRetries.current < 2) {
+        autoRetries.current += 1
         console.warn(`Live view of ${label}: ${why}; trying again`)
         setAttempt(n => n + 1)
         return
@@ -99,6 +111,7 @@ export default function VideoPlayer({
       if (cancelled || !video) return
       live = new RingLive(streamName, video, {
         iceServers,
+        reset: attempt > 0,
         onDebug: debugging ? setDebug : undefined,
         onStage: s => setStage(current => (s > current ? s : current)),
         onFail: fail,
@@ -185,7 +198,10 @@ export default function VideoPlayer({
       reason={reason}
       startedAt={startedAt}
       snapshotUrl={snapshotUrl}
-      onRetry={() => setAttempt(n => n + 1)}
+      onRetry={() => {
+        autoRetries.current = 0
+        setAttempt(n => n + 1)
+      }}
     />
   )
 

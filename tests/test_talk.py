@@ -1165,3 +1165,102 @@ def test_live_report_returns_only_this_viewers_milestones(
         "answer sent",
         "extra candidates sent=1",
     ]
+
+
+def test_reset_drops_lingering_stream_and_redials(
+    app, talk, front_door, go2rtc, upstream, no_hold, monkeypatch
+):
+    from fastapi.testclient import TestClient
+
+    monkeypatch.setattr(config, "STREAM_LINGER_SECONDS", 30)
+    enable_directly(talk)
+
+    with TestClient(app) as client:
+        with client.websocket_connect("/ws/ring?src=front_door") as ws:
+            ws.send_text(offer())
+            assert ws.receive_json() == {"type": "ringoff/stage", "value": "dialing"}
+            assert ws.receive_json()["type"] == "webrtc/answer"
+
+        assert len(no_hold) == 1
+        assert not no_hold[0].closed
+
+        with client.websocket_connect(
+            "/ws/ring?src=front_door&reset=1&trace=1234abcd&report=1"
+        ) as ws:
+            ws.send_text(offer())
+            milestones = []
+            while True:
+                msg = ws.receive_json()
+                if msg["type"] == "ringoff/debug":
+                    milestones.append(msg["value"])
+                if msg["type"] == "webrtc/answer":
+                    break
+
+        assert no_hold[0].closed, "the lingering hold for the stuck session was closed"
+        assert "stream reset" in milestones
+        assert calls_of(go2rtc, "DELETE") == [{"src": "front_door_ring"}]
+        assert len(calls_of(go2rtc, "PATCH")) == 2
+
+
+def test_reset_preserves_confirmed_active_stream_for_other_viewer(
+    app, talk, front_door, go2rtc, upstream, no_hold, monkeypatch
+):
+    from fastapi.testclient import TestClient
+
+    monkeypatch.setattr(config, "STREAM_LINGER_SECONDS", 30)
+    enable_directly(talk)
+
+    with TestClient(app) as client, client.websocket_connect("/ws/ring?src=front_door") as ws1:
+        ws1.send_text(offer())
+        assert ws1.receive_json() == {"type": "ringoff/stage", "value": "dialing"}
+        assert ws1.receive_json()["type"] == "webrtc/answer"
+        ws1.send_text(json.dumps({"type": "ringoff/playing"}))
+        # Wait until _read_client marks the stream confirmed.
+        assert wait_for(
+            lambda: (
+                talk._state.sessions is not None
+                and "front_door_ring" in talk._state.sessions.streams
+                and talk._state.sessions.streams["front_door_ring"].confirmed
+            )
+        )
+
+        with client.websocket_connect("/ws/ring?src=front_door&reset=1") as ws2:
+            ws2.send_text(offer())
+            assert ws2.receive_json() == {"type": "ringoff/stage", "value": "dialing"}
+            assert ws2.receive_json()["type"] == "webrtc/answer"
+
+        assert not no_hold[0].closed
+        assert calls_of(go2rtc, "DELETE") == []
+        assert len(calls_of(go2rtc, "PATCH")) == 1
+        assert all("ringoff/playing" not in m for m in upstream.instances[0].sent)
+
+
+def test_reset_drops_unconfirmed_stream_even_before_previous_viewer_leaves(
+    app, talk, front_door, go2rtc, no_hold, monkeypatch
+):
+    monkeypatch.setattr(config, "STREAM_LINGER_SECONDS", 30)
+    enable_directly(talk)
+
+    async def scenario():
+        s = talk.sessions()
+        first = s.join("front_door", front_door, 42)
+        await s.ensure_registered(first)
+        s.keep_alive(first)
+        assert not first.confirmed
+
+        # Retry arrives before the stuck viewer finished tearing down.
+        second = s.join("front_door", front_door, 42, reset=True)
+        assert second is not first
+        await s.ensure_registered(second)
+
+        # The old viewer leaving afterwards must not disturb the new stream.
+        s.leave(first)
+        assert s.streams["front_door_ring"] is second
+        assert second.viewers == 1
+        s.leave(second)
+        await s.close_all()
+
+    asyncio.run(scenario())
+    assert no_hold[0].closed
+    assert len(calls_of(go2rtc, "PATCH")) == 2
+    assert calls_of(go2rtc, "DELETE") == [{"src": "front_door_ring"}, {"src": "front_door_ring"}]

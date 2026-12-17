@@ -68,6 +68,29 @@ const RENEGOTIATE_TIMEOUT_MS = 10_000
  *  original signalling socket has closed (the Ring session may need to dial). */
 const RECONNECT_TIMEOUT_MS = 20_000
 
+/** How long a connected PeerConnection may go without a single video packet
+ *  before we assume Ring's upstream session stalled and retry with a fresh one. */
+export const NO_MEDIA_TIMEOUT_MS = 8_000
+
+type InboundVideoStat = RTCInboundRtpStreamStats & {
+  type: string
+  mediaType?: string
+}
+
+function hasVideoPackets(report: RTCStatsReport): boolean {
+  let received = false
+  report.forEach((stat: InboundVideoStat) => {
+    if (
+      stat.type === 'inbound-rtp' &&
+      (stat.kind || stat.mediaType) === 'video' &&
+      (stat.packetsReceived ?? 0) > 0
+    ) {
+      received = true
+    }
+  })
+  return received
+}
+
 /** The live view's side of talking. */
 export interface LiveMic {
   /** Adds the microphone to the live connection. Renegotiates the first time;
@@ -80,6 +103,9 @@ export interface LiveMic {
 export interface RingLiveHandlers {
   onDebug?: (text: string) => void
   iceServers?: RTCIceServer[]
+  /** Ask the backend to tear down any lingering/unconfirmed Ring producer and
+   *  dial fresh (used when retrying after a failed or silent connection). */
+  reset?: boolean
   /** 1: the backend is asking Ring (registered, offer sent); 2: Ring answered. */
   onStage(stage: 1 | 2): void
   /**
@@ -104,6 +130,8 @@ export class RingLive implements LiveMic {
   private debugListeners?: AbortController
   private closed = false
   private answered = false
+  private hasMedia = false
+  private noMediaTimer: ReturnType<typeof setTimeout> | undefined
   private pending: { resolve: (sdp: string) => void; reject: (e: Error) => void } | null = null
   private reconnecting: { abort: (e: Error) => void } | null = null
   private attached = false
@@ -129,7 +157,7 @@ export class RingLive implements LiveMic {
     const trace = this.handlers.onDebug
       ? crypto.getRandomValues(new Uint32Array(1))[0]?.toString(16).padStart(8, '0')
       : undefined
-    const ws = (this.ws = new WebSocket(this.socketUrl(trace)))
+    const ws = (this.ws = new WebSocket(this.socketUrl(trace, Boolean(handlers.reset))))
     this.initDebug(trace)
 
     const sendOffer = async () => {
@@ -159,15 +187,68 @@ export class RingLive implements LiveMic {
     })
   }
 
-  private socketUrl(trace?: string): string {
+  private socketUrl(trace?: string, reset = false): string {
     const proto = location.protocol === 'https:' ? 'wss:' : 'ws:'
-    return `${proto}//${location.host}/ws/ring?src=${encodeURIComponent(this.stream)}${trace ? '&report=1&trace=' + trace : ''}`
+    const resetParam = reset ? '&reset=1' : ''
+    return `${proto}//${location.host}/ws/ring?src=${encodeURIComponent(this.stream)}${resetParam}${trace ? '&report=1&trace=' + trace : ''}`
+  }
+
+  private markMedia() {
+    if (this.hasMedia || this.closed) return
+    this.hasMedia = true
+    clearTimeout(this.noMediaTimer)
+    this.noMediaTimer = undefined
+    this.post({ type: 'ringoff/playing' })
+  }
+
+  private armNoMediaCheck(pc: RTCPeerConnection) {
+    if (this.closed || this.hasMedia || this.noMediaTimer !== undefined) return
+    this.noMediaTimer = setTimeout(() => {
+      this.noMediaTimer = undefined
+      void this.verifyMediaArrived(pc)
+    }, NO_MEDIA_TIMEOUT_MS)
+  }
+
+  private hasReceivedMedia(): boolean {
+    return this.hasMedia
+  }
+
+  private async verifyMediaArrived(pc: RTCPeerConnection): Promise<void> {
+    if (this.isClosed() || this.hasReceivedMedia() || this.pc !== pc) return
+    if (this.video.videoWidth > 0) {
+      this.markMedia()
+      return
+    }
+    if (typeof pc.getStats === 'function') {
+      try {
+        const report = await pc.getStats()
+        if (this.isClosed() || this.hasReceivedMedia() || this.pc !== pc) return
+        if (hasVideoPackets(report)) {
+          this.markMedia()
+          return
+        }
+      } catch {
+        /* fall through to retry if no video has appeared */
+      }
+    }
+    if (this.isClosed() || this.hasReceivedMedia() || this.pc !== pc) return
+    this.debug?.event('no media after connect')
+    this.fail('No video arrived from the camera.', 'retry')
   }
 
   private attachPeerEvents(pc: RTCPeerConnection, media: MediaStream) {
     pc.addEventListener('track', ev => {
       if (this.closed || this.pc !== pc) return
       media.addTrack(ev.track)
+      if (ev.track.kind === 'video') {
+        ev.track.addEventListener(
+          'unmute',
+          () => {
+            if (!this.closed && this.pc === pc) this.markMedia()
+          },
+          { once: true },
+        )
+      }
       if (this.video.srcObject !== media) {
         this.video.srcObject = media
         void this.play()
@@ -181,6 +262,7 @@ export class RingLive implements LiveMic {
     pc.addEventListener('connectionstatechange', () => {
       if (this.closed || this.pc !== pc) return
       if (pc.connectionState === 'failed') this.fail('The connection to the camera was lost.')
+      else if (pc.connectionState === 'connected') this.armNoMediaCheck(pc)
       // 'disconnected' often recovers by itself; 'failed' follows if not.
     })
   }
@@ -597,6 +679,8 @@ export class RingLive implements LiveMic {
 
   close() {
     if (this.closed) return
+    clearTimeout(this.noMediaTimer)
+    this.noMediaTimer = undefined
     this.debugListeners?.abort()
     this.debug?.event('viewer closed')
     this.debug?.stop()

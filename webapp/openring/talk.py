@@ -570,6 +570,7 @@ class RingStream:
         self.camera_id = camera_id
         self.viewers = 0
         self.key: str | None = None  # the key it is registered with
+        self.confirmed = False  # set once a viewer reports video media flowing
         self.hold = None
         self.hold_task: asyncio.Task | None = None
         self.expiry: asyncio.TimerHandle | None = None
@@ -587,9 +588,19 @@ class _Sessions:
         self.token_lock = asyncio.Lock()
         self.rollover_task: asyncio.Task | None = None
 
-    def join(self, src: str, device_id: str, camera_id: int) -> RingStream:
+    def join(self, src: str, device_id: str, camera_id: int, *, reset: bool = False) -> RingStream:
         name = f"{src}{RING_SUFFIX}"
         entry = self.streams.get(name)
+        if entry is not None and reset and (entry.viewers == 0 or not entry.confirmed):
+            # Drop a lingering or unconfirmed producer so a retry dials a fresh
+            # Ring session instead of reusing a silent one; never disturb an
+            # active viewer whose stream is already confirmed playing.
+            if entry.expiry is not None:
+                entry.expiry.cancel()
+                entry.expiry = None
+            log.info("Ring live view on %s: resetting %s stream", src, name)
+            self._remove(entry)
+            entry = None
         if entry is None:
             entry = self.streams[name] = RingStream(name, device_id, camera_id)
         entry.viewers += 1
@@ -765,7 +776,7 @@ async def _send_error(websocket: WebSocket, text: str, code: str | None = None) 
 
 
 @router.websocket("/ws/ring")
-async def ring_live_proxy(websocket: WebSocket, src: str) -> None:
+async def ring_live_proxy(websocket: WebSocket, src: str, reset: bool = False) -> None:
     """The live view: WebRTC signalling between the browser and `<src>_ring`
     in go2rtc. Video and the doorbell's audio, and — once the user presses
     Talk — the microphone, on one connection.
@@ -781,7 +792,7 @@ async def ring_live_proxy(websocket: WebSocket, src: str) -> None:
         return
     await websocket.accept()
     try:
-        await _live_session(websocket, src)
+        await _live_session(websocket, src, reset=reset)
     finally:
         with contextlib.suppress(*_CLOSED):
             await websocket.close()
@@ -822,7 +833,9 @@ async def _camera_state(device_id: str | None) -> str:
     return state
 
 
-async def _read_client(websocket: WebSocket, inbox: asyncio.Queue[Any], debug: LiveDebug) -> None:
+async def _read_client(
+    websocket: WebSocket, inbox: asyncio.Queue[Any], debug: LiveDebug, entry: RingStream
+) -> None:
     try:
         with contextlib.suppress(*_CLOSED):
             while True:
@@ -832,6 +845,10 @@ async def _read_client(websocket: WebSocket, inbox: asyncio.Queue[Any], debug: L
                 text = message.get("text") or ""
                 if text.startswith("live-debug:"):
                     debug.sample(text.removeprefix("live-debug:"))
+                    continue
+                if '"ringoff/playing"' in text:
+                    entry.confirmed = True
+                    debug.event("media playing")
                     continue
                 await inbox.put(message)
     finally:
@@ -926,7 +943,7 @@ async def _relay(viewer: _Viewer) -> None:
         await asyncio.gather(*tasks, return_exceptions=True)
 
 
-async def _live_session(websocket: WebSocket, src: str) -> None:
+async def _live_session(websocket: WebSocket, src: str, *, reset: bool = False) -> None:
     debug = LiveDebug(websocket.query_params.get("trace"))
     await debug.milestone(websocket, "request received")
     device_id = go2rtc.go2rtc_streams().get(src)
@@ -942,10 +959,13 @@ async def _live_session(websocket: WebSocket, src: str) -> None:
     camera = load_state()["cameras"][device_id]
 
     inbox: asyncio.Queue[Any] = asyncio.Queue()
-    await debug.milestone(websocket, "viewer joined")
-    reader_task = asyncio.create_task(_read_client(websocket, inbox, debug))
     pool = sessions()
-    entry = pool.join(src, device_id, camera["camera_id"])
+    had_entry = f"{src}{RING_SUFFIX}" in pool.streams
+    entry = pool.join(src, device_id, camera["camera_id"], reset=reset)
+    if reset and had_entry and entry.key is None:
+        await debug.milestone(websocket, "stream reset")
+    await debug.milestone(websocket, "viewer joined")
+    reader_task = asyncio.create_task(_read_client(websocket, inbox, debug, entry))
     viewer = _Viewer(
         websocket=websocket,
         src=src,

@@ -49,7 +49,7 @@ export function recordDebug(trace: string, event: string, details: object = {}) 
 export function recordServer(trace: string, value: unknown, elapsedMs: unknown) {
   if (typeof elapsedMs !== 'number' || !Number.isFinite(elapsedMs) || typeof value !== 'string') return
   if (
-    !/^(?:request received|viewer joined|registered|go2rtc connected|answer sent|extra candidates sent=\d+|camera unavailable|registration failed|go2rtc error|proxy error)$/u.test(
+    !/^(?:request received|stream reset|viewer joined|registered|go2rtc connected|answer sent|extra candidates sent=\d+|camera unavailable|registration failed|go2rtc error|proxy error)$/u.test(
       value,
     )
   )
