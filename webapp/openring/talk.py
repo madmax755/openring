@@ -736,15 +736,12 @@ async def talk_status() -> dict[str, object]:
     return public_status()
 
 
-@router.get(
-    "/api/webrtc/ice-servers",
-    response_model=webrtc.IceServersResponse,
-    response_model_exclude_none=True,
-)
-async def webrtc_ice_servers(response: Response) -> webrtc.IceServersResponse:
+@router.get("/api/webrtc/ice-servers")
+async def webrtc_ice_servers(response: Response) -> dict[str, object]:
     """STUN and any configured TURN relays for the browser's RTCPeerConnection."""
     response.headers["Cache-Control"] = "no-store"
-    return webrtc.IceServersResponse(ice_servers=await webrtc.ice_servers())
+    body = webrtc.IceServersResponse(ice_servers=await webrtc.ice_servers())
+    return body.model_dump(by_alias=True, exclude_none=True)
 
 
 @router.delete("/api/talk")
