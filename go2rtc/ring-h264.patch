@@ -1,0 +1,48 @@
+--- a/pkg/ring/client.go
++++ b/pkg/ring/client.go
+@@ -193,7 +193,7 @@
+ 	}
+ 
+ 	// Create offer
+-	offer, err := prod.CreateOffer(medias)
++	offer, err := prod.CreateRingOffer(medias)
+ 	if err != nil {
+ 		client.Stop()
+ 		return nil, err
+--- a/pkg/webrtc/client.go
++++ b/pkg/webrtc/client.go
+@@ -7,15 +7,33 @@
+ )
+ 
+ func (c *Conn) CreateOffer(medias []*core.Media) (string, error) {
++	return c.createOffer(medias, "")
++}
++
++func (c *Conn) CreateRingOffer(medias []*core.Media) (string, error) {
++	return c.createOffer(medias, webrtc.MimeTypeH264)
++}
++
++func (c *Conn) createOffer(medias []*core.Media, videoMime string) (string, error) {
+ 	// 1. Create transeivers with proper kind and direction
+ 	for _, media := range medias {
+ 		var err error
+ 		switch media.Direction {
+ 		case core.DirectionRecvonly:
+-			_, err = c.pc.AddTransceiverFromKind(
++			var tr *webrtc.RTPTransceiver
++			tr, err = c.pc.AddTransceiverFromKind(
+ 				webrtc.NewRTPCodecType(media.Kind),
+ 				webrtc.RTPTransceiverInit{Direction: webrtc.RTPTransceiverDirectionRecvonly},
+ 			)
++			if err == nil && media.Kind == core.KindVideo && videoMime != "" {
++				var codecs []webrtc.RTPCodecParameters
++				for _, codec := range tr.Receiver().GetParameters().Codecs {
++					if codec.MimeType == videoMime {
++						codecs = append(codecs, codec)
++					}
++				}
++				err = tr.SetCodecPreferences(codecs)
++			}
+ 		case core.DirectionSendonly:
+ 			_, err = c.pc.AddTransceiverFromTrack(
+ 				NewTrack(media.Kind),
