@@ -469,12 +469,13 @@ def test_routes_send_what_the_handler_returns(app):
         events,
         push,
         recordings,
+        replies,
         ring,
         settings,
         setup,
     )
 
-    routers = [auth, cameras, events, push, recordings, ring, settings, setup, talk]
+    routers = [auth, cameras, events, push, recordings, replies, ring, settings, setup, talk]
     routes = [r for m in routers for r in m.router.routes if isinstance(r, APIRoute)]
     assert len(routes) > 30
     assert all(isinstance(r, routing.PlainRoute) for r in routes)

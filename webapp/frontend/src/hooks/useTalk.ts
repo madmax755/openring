@@ -69,6 +69,8 @@ export function useTalk(link: LiveMic | null) {
   const wantTransmit = useRef(false)
   const idleTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const transmitTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const playbackGen = useRef(0)
+  const [playing, setPlaying] = useState(false)
   const mounted = useRef(true)
   const linkRef = useLatest(link)
 
@@ -76,18 +78,20 @@ export function useTalk(link: LiveMic | null) {
     (reason?: string) => {
       clearTimeout(idleTimer.current)
       clearTimeout(transmitTimer.current)
+      playbackGen.current += 1
       wantTransmit.current = false
       const s = session.current
       session.current = null
       starting.current = null
       if (s) {
         s.timers.forEach(clearTimeout)
-        linkRef.current?.send(null).catch(() => {
-          /* the live view has ended */
-        })
         s.track.stop() // the browser's mic indicator goes off
       }
+      linkRef.current?.send(null).catch(() => {
+        /* the live view has ended */
+      })
       if (!mounted.current) return
+      setPlaying(false)
       setTransmitting(false)
       setPhase(p => (p === 'error' ? p : 'idle'))
       if (reason) setNotice(reason)
@@ -197,6 +201,41 @@ export function useTalk(link: LiveMic | null) {
     idleTimer.current = setTimeout(() => end(), TALK_IDLE_CLOSE_MS)
   }, [end])
 
+  const stopPlayback = useCallback(() => {
+    playbackGen.current += 1
+    setPlaying(false)
+    if (!wantTransmit.current) {
+      linkRef.current?.send(null).catch(() => {
+        /* the live view has ended */
+      })
+    }
+  }, [linkRef])
+
+  /** Send a pre-recorded clip through the doorbell. Stops the microphone first. */
+  const playTrack = useCallback(
+    async (track: MediaStreamTrack) => {
+      const live = linkRef.current
+      if (!live) throw new Error('The live view is not connected.')
+      playbackGen.current += 1
+      const gen = playbackGen.current
+      wantTransmit.current = false
+      clearTimeout(transmitTimer.current)
+      applyTransmit()
+      setNotice(null)
+      setProblem(null)
+      setPlaying(true)
+      try {
+        await live.attach(track)
+        if (gen !== playbackGen.current) return
+        await live.send(track)
+      } catch (e) {
+        if (gen === playbackGen.current) setPlaying(false)
+        throw e
+      }
+    },
+    [applyTransmit, linkRef],
+  )
+
   /** Start transmitting, opening the session first if needed. */
   const press = useCallback(() => {
     if (micAvailability()) {
@@ -204,6 +243,8 @@ export function useTalk(link: LiveMic | null) {
       setPhase('error')
       return
     }
+    playbackGen.current += 1
+    setPlaying(false)
     clearTimeout(idleTimer.current)
     wantTransmit.current = true
     clearTimeout(transmitTimer.current)
@@ -264,5 +305,21 @@ export function useTalk(link: LiveMic | null) {
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- see above
   }, [link, end])
 
-  return { phase, transmitting, problem, detail, notice, press, release, toggle, end, reset }
+  return {
+    phase,
+    transmitting,
+    playing,
+    problem,
+    detail,
+    notice,
+    press,
+    release,
+    toggle,
+    end,
+    reset,
+    playTrack,
+    stopPlayback,
+  }
 }
+
+export type TalkHandle = ReturnType<typeof useTalk>

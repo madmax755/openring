@@ -159,6 +159,10 @@ VAPID_FILE = Path(os.getenv("VAPID_FILE", str(SETTINGS_FILE.parent / "vapid.json
 PUSH_FILE = Path(os.getenv("PUSH_FILE", str(SETTINGS_FILE.parent / "push_subscriptions.json")))
 
 
+# Named doorbell replies recorded in the dashboard and played from the live view.
+REPLIES_DIR = Path(os.getenv("REPLIES_DIR", str(SETTINGS_FILE.parent / "replies")))
+
+
 # How long a viewer may wait for a camera to wake up. Battery doorbells were
 # measured at up to ~26 s from request to first frame.
 STREAM_WAKE_TIMEOUT = float(os.getenv("STREAM_WAKE_TIMEOUT", "60"))

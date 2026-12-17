@@ -21,6 +21,7 @@ import CameraEditor from '@/components/CameraEditor'
 import NotificationSettings, { IosInstallGuide } from '@/components/NotificationSettings'
 import { Field, NumberField, Row, Section, ToggleRow } from '@/components/SettingsParts'
 import LiveSettings from '@/components/LiveSettings'
+import CannedRepliesSettings from '@/components/settings/CannedRepliesSettings'
 import { ThemeSegmented } from '@/components/ThemeToggle'
 import { useLatest } from '@/hooks/useLatest'
 import { api, errorMessage } from '@/lib/api'
@@ -231,6 +232,7 @@ export default function SettingsSheet({
                 />
               )}
             </LiveSettings>
+            {open && <CannedRepliesSettings />}
             <DebugSettings />
 
             {loading && (

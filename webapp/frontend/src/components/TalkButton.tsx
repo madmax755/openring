@@ -1,14 +1,13 @@
 import { useEffect, useRef, useState, type RefObject } from 'react'
 import { Loader2, Mic, MicOff } from 'lucide-react'
-import { PROBLEM_TEXT, useTalk } from '@/hooks/useTalk'
-import type { LiveMic } from '@/lib/ringLive'
+import { PROBLEM_TEXT, type TalkHandle } from '@/hooks/useTalk'
 import type { EffectCleanup } from '@/lib/utils'
 
 /**
  * Hold (phones) or click (desktop) to speak through the doorbell.
  *
  * Shown on a playing live view, in the card and in the large view. The
- * microphone goes over the live view's own connection (`link`). While it is
+ * microphone goes over the live view's own connection. While it is
  * open the live view's own sound is muted, walkie-talkie style: a phone
  * speaker playing the visitor right next to its microphone otherwise feeds
  * them back to the doorbell. Letting go unmutes it, so the reply is heard even
@@ -17,12 +16,11 @@ import type { EffectCleanup } from '@/lib/utils'
 export default function TalkButton({
   label,
   mediaRoot,
-  link,
+  talk,
   compact = false,
 }: {
   label: string
-  /** The live view's connection, which the microphone is added to. */
-  link: LiveMic | null
+  talk: TalkHandle
   /** Contains the live view's <video>, which is muted while transmitting. */
   mediaRoot: RefObject<HTMLElement | null>
   /**
@@ -32,14 +30,13 @@ export default function TalkButton({
    */
   compact?: boolean
 }) {
-  const talk = useTalk(link)
   const holdMode = useHoldMode()
   const pointerActive = useRef(false)
 
   // Half duplex: mute the live audio while the microphone is open.
   useEffect((): EffectCleanup => {
     const videos = Array.from(mediaRoot.current?.querySelectorAll('video') ?? [])
-    if (!talk.transmitting) return undefined
+    if (!talk.transmitting && !talk.playing) return undefined
     videos.forEach(v => {
       v.muted = true
     })
@@ -48,7 +45,7 @@ export default function TalkButton({
         v.muted = false
       })
     }
-  }, [talk.transmitting, mediaRoot])
+  }, [talk.transmitting, talk.playing, mediaRoot])
 
   const busy = talk.phase === 'starting' || talk.phase === 'connecting'
   const unavailable = talk.problem === 'insecure' || talk.problem === 'unsupported'

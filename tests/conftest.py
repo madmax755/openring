@@ -95,6 +95,7 @@ def app(tmp_path, monkeypatch):
         "SECRET_FILE": tmp_path / "webapp" / "secret.key",
         "VAPID_FILE": tmp_path / "webapp" / "vapid.json",
         "PUSH_FILE": tmp_path / "webapp" / "push_subscriptions.json",
+        "REPLIES_DIR": tmp_path / "webapp" / "replies",
     }
     for name, path in paths.items():
         monkeypatch.setattr(config, name, path)

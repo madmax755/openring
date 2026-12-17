@@ -47,6 +47,8 @@ On plain HTTP, the Notifications screen shows an **Open the secure address** but
 
 A message about needing a secure connection means the page is on plain HTTP (`window.isSecureContext` is false). Switch to HTTPS; the app has no workaround.
 
+Saved replies (a named clip played through the doorbell) need the same HTTPS microphone permission to record. Playing one from the live view does not need the microphone.
+
 ## Snooze
 
 Pause **all** alerts (doorbell included) without changing your usual rules.

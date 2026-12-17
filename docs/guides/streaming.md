@@ -28,6 +28,10 @@ You normally don't configure anything. openring watches MQTT for cameras and add
 
 To rename or hide a camera, use **Settings → Cameras** — no file editing needed.
 
+## Saved replies
+
+Record a short message in **Settings → Saved replies**, give it a name, and play it through the doorbell from a playing live view. A speech-bubble button sits at the **bottom-right** of the picture (next to Talk). The clip is sent over the same talk connection as the microphone, so the live view must be playing first. Replies last up to 20 seconds and are stored on the server (`data/webapp/replies/`), so a recording made on a computer can be played from a phone.
+
 ## Battery cameras
 
 Battery doorbells sleep to save power and can take 20 seconds or more to send the first frame; the live view shows *Camera waking up…* meanwhile. For recordings the recorder wakes the camera through ring-mqtt and waits up to [`STREAM_WAKE_TIMEOUT`](/configuration/environment#commonly-changed) seconds (60 by default). If a camera regularly needs longer than a minute, raise it for the recorder (the webapp uses it for event pictures):

@@ -44,6 +44,10 @@ Clips: `data/videos/<device_id>/`. See [Recording & NAS](/guides/recording).
 
 Talk needs HTTPS for the microphone. See [Live streaming](/guides/streaming), [Phone](/guide/phone#two-way-talk-microphone) and the [design notes](/development/two-way-talk).
 
+## Saved replies
+
+Named clips recorded in the dashboard and played through the doorbell from the live view. Stored in `data/webapp/replies/` (audio files plus `index.json`). Up to 30 replies, 20 seconds each. Recording needs HTTPS, the same as Talk.
+
 ## App access {#access}
 
 | Setting | Default | Notes |
