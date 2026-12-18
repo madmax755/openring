@@ -45,19 +45,23 @@ export default function RepliesMenu({
     }
   }, [open, onOpen])
 
-  const bottom = compact ? 'bottom-3 right-3' : 'bottom-[calc(var(--ctl-b,0.75rem)+0.75rem)] right-3'
-  const size = compact ? 'h-12 w-12' : 'h-16 w-16'
-  const icon = compact ? 'h-5 w-5' : 'h-7 w-7'
+  // The panel is a sibling of the button inside a box as wide as the picture.
+  // Measuring it from the button alone made it a few dozen pixels wide.
+  const place = compact
+    ? 'inset-x-3 bottom-3'
+    : 'inset-x-3 bottom-[calc(var(--ctl-b,0.75rem)+0.75rem)]'
+  const size = compact ? 'h-11 w-11' : 'h-12 w-12'
+  const icon = compact ? 'h-4 w-4' : 'h-5 w-5'
   const playing = playingId !== null
 
   return (
-    <div ref={root} className={`pointer-events-none absolute z-20 ${bottom}`}>
+    <div ref={root} className={`pointer-events-none absolute z-20 flex flex-col items-end ${place}`}>
       {open && (
-        <div className="pointer-events-auto absolute bottom-full right-0 mb-2 w-[min(16rem,calc(100%-1.5rem))] overflow-hidden rounded-2xl bg-black/85 text-white shadow-pop ring-1 ring-white/15 animate-fade-in">
+        <div className="pointer-events-auto mb-2 w-full max-w-xs overflow-hidden rounded-2xl bg-black/85 text-white shadow-pop ring-1 ring-white/15 animate-fade-in">
           <p className="px-3 pt-3 text-[11px] font-semibold uppercase tracking-wider text-white/60">
             Saved replies
           </p>
-          <div className="max-h-48 overflow-y-auto overscroll-contain p-2">
+          <div className={`overflow-y-auto overscroll-contain p-2 ${compact ? 'max-h-32' : 'max-h-64'}`}>
             {replies === null && !loadError && (
               <p className="flex items-center gap-2 px-2 py-3 text-sm text-white/70">
                 <Loader2 className="h-4 w-4 animate-spin" /> Loading…
@@ -98,12 +102,12 @@ export default function RepliesMenu({
         aria-haspopup="dialog"
         title="Saved replies"
         onClick={() => (playing && !open ? onStop() : setOpen(v => !v))}
-        className={`pointer-events-auto relative flex ${size} touch-none select-none items-center justify-center rounded-full text-white shadow-[0_10px_30px_-6px_rgba(0,0,0,0.6)] transition-[transform,background-color] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring active:scale-95 ${
+        className={`pointer-events-auto flex ${size} select-none items-center justify-center rounded-full text-white shadow-[0_10px_30px_-6px_rgba(0,0,0,0.6)] transition-[transform,background-color] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring active:scale-95 ${
           playing
             ? 'bg-red-600 ring-4 ring-red-500/40'
             : open
-              ? 'bg-black/70 ring-1 ring-white/25'
-              : 'bg-black/50 ring-1 ring-white/15 backdrop-blur hover:bg-black/70'
+              ? 'bg-black/70 text-white ring-1 ring-white/25'
+              : 'bg-black/55 text-white/90 ring-1 ring-white/10 hover:bg-black/70 hover:text-white'
         }`}
       >
         {playing ? (
