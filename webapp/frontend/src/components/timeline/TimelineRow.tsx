@@ -92,7 +92,7 @@ const TimelineRow = memo(function TimelineRow({
             onClick={onToggle}
             tabIndex={-1}
             aria-hidden
-            className="relative h-12 w-[4.5rem] shrink-0 overflow-hidden rounded-xl bg-muted"
+            className="relative h-12 w-18 shrink-0 overflow-hidden rounded-xl bg-muted"
           >
             <img
               src={thumb}
@@ -217,7 +217,7 @@ const TimelineRow = memo(function TimelineRow({
                       setClipIndex(i)
                     }}
                     className={cn(
-                      "relative h-9 min-w-0 flex-1 rounded-lg px-2 text-[13px] after:absolute after:-inset-y-1 after:inset-x-0 after:content-[''] font-medium tabular-nums transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                      "relative h-9 min-w-0 flex-1 rounded-lg px-2 text-[13px] after:absolute after:-inset-y-1 after:inset-x-0 after:content-[''] font-medium tabular-nums transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring",
                       i === index
                         ? 'bg-card text-foreground shadow-card'
                         : 'text-muted-foreground hover:text-foreground',

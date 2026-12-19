@@ -1,5 +1,6 @@
 import { defineConfig, type Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
+import tailwindcss from '@tailwindcss/vite'
 import path from 'path'
 import { createHash } from 'crypto'
 import { existsSync, readFileSync, writeFileSync } from 'fs'
@@ -8,7 +9,7 @@ import { existsSync, readFileSync, writeFileSync } from 'fs'
 // same value into the backend image, so the UI, the CHANGELOG and the Ring
 // User-Agent cannot drift apart.
 function packageVersion(): string {
-  const pkg: unknown = JSON.parse(readFileSync(path.resolve(__dirname, 'package.json'), 'utf-8'))
+  const pkg: unknown = JSON.parse(readFileSync(path.resolve(import.meta.dirname, 'package.json'), 'utf-8'))
   if (typeof pkg === 'object' && pkg !== null && 'version' in pkg && typeof pkg.version === 'string') {
     return pkg.version
   }
@@ -16,37 +17,12 @@ function packageVersion(): string {
 }
 const version = packageVersion()
 
-// Code that the first paint does not need is split off — but into two files,
-// not one per component. Left to itself Rollup produced nine chunks, four of
-// them needed just to open the phone's bottom sheet, and on a Pi Zero every
-// extra request costs more than the few kilobytes it saves.
-//   admin  – settings sheet and setup wizard (rarely opened)
-//   panels – everything else that is loaded on demand: the mobile sheet, the
-//            recordings list and the Radix dialog machinery behind them
-// Anything the entry point imports statically stays in the main bundle; that
-// is decided from the module graph, so it cannot silently drag a lazy chunk
-// into the first load. (It has to be named explicitly: Rollup otherwise moves
-// a manual chunk's dependencies — React included — into that chunk with it.)
+// Lazy roots named for the on-demand sheets. Under Rolldown, groups must not
+// capture dependencies recursively: that pulled shared first-paint modules into
+// admin and made the entry preload it. Exclusive deps still form their own
+// automatic chunks; shared first-paint deps stay with the entry.
 const ADMIN_ROOTS = /\/components\/(SettingsSheet|SetupWizard)\.tsx$/u
-
-type ModuleInfo = { isEntry: boolean; importers: readonly string[]; dynamicImporters: readonly string[] }
-
-function chunkFor(id: string, getModuleInfo: (id: string) => ModuleInfo | null): string {
-  const roots = new Set<string>()
-  const seen = new Set<string>()
-  const queue = [id]
-  for (let current = queue.pop(); current !== undefined; current = queue.pop()) {
-    if (seen.has(current)) continue
-    seen.add(current)
-    const info = getModuleInfo(current)
-    if (!info) continue
-    if (info.isEntry) return 'index' // part of the first load
-    if (info.dynamicImporters.length > 0) roots.add(current) // a lazy() target
-    queue.push(...info.importers)
-  }
-  if (roots.size === 0) return 'index'
-  return [...roots].every(root => ADMIN_ROOTS.test(root)) ? 'admin' : 'panels'
-}
+const PANEL_ROOTS = /\/components\/LiveSetupSheet\.tsx$/u
 
 /**
  * public/sw.js is copied to dist/ as is; this fills in its two placeholders.
@@ -101,16 +77,27 @@ function serviceWorkerBuild(): Plugin {
 
 export default defineConfig({
   define: { __APP_VERSION__: JSON.stringify(version) },
-  plugins: [react(), serviceWorkerBuild()],
+  plugins: [tailwindcss(), react(), serviceWorkerBuild()],
   build: {
-    rollupOptions: {
+    // Vite 8 / Rolldown: Rollup's function-form manualChunks is gone. Groups with
+    // recursive deps would pull shared first-paint modules into admin (and the
+    // entry would preload it). Keep recursion off so only the lazy roots are
+    // named admin/panels; exclusive deps follow via automatic splitting and
+    // shared first-paint deps stay in the entry graph.
+    rolldownOptions: {
       output: {
-        manualChunks: (id, { getModuleInfo }) => chunkFor(id, getModuleInfo),
+        codeSplitting: {
+          includeDependenciesRecursively: false,
+          groups: [
+            { name: 'admin', test: ADMIN_ROOTS, priority: 20 },
+            { name: 'panels', test: PANEL_ROOTS, priority: 10 },
+          ],
+        },
       },
     },
   },
   resolve: {
-    alias: { '@': path.resolve(__dirname, './src') },
+    alias: { '@': path.resolve(import.meta.dirname, './src') },
   },
   server: {
     proxy: {

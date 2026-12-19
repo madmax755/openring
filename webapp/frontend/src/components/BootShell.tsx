@@ -16,8 +16,8 @@ interface Props {
  */
 export default function BootShell({ error, onRetry }: Props) {
   return (
-    <div className="min-h-[100dvh]">
-      <header className="sticky top-0 z-30 border-b bg-background/80 pt-[var(--safe-top)]">
+    <div className="min-h-dvh">
+      <header className="sticky top-0 z-30 border-b bg-background/80 pt-(--safe-top)">
         <div className="mx-auto flex h-14 max-w-[1600px] items-center px-safe">
           <span className="flex items-center gap-2.5">
             <LogoMark />

@@ -100,7 +100,7 @@ export default function RepliesMenu({
         aria-haspopup="dialog"
         title="Saved replies"
         onClick={() => (playing && !open ? onStop() : setOpen(v => !v))}
-        className={`pointer-events-auto flex ${size} select-none items-center justify-center rounded-full text-white shadow-[0_10px_30px_-6px_rgba(0,0,0,0.6)] transition-[transform,background-color] duration-150 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring active:scale-95 ${
+        className={`pointer-events-auto flex ${size} select-none items-center justify-center rounded-full text-white shadow-[0_10px_30px_-6px_rgba(0,0,0,0.6)] transition-[transform,background-color] duration-150 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring active:scale-95 ${
           playing
             ? 'bg-red-600 ring-4 ring-red-500/40'
             : open

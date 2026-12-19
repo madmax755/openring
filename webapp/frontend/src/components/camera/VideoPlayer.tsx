@@ -229,7 +229,7 @@ export default function VideoPlayer({
       {hasPicture && (
         <button
           type="button"
-          className="absolute bottom-[var(--ctl-b,0.75rem)] left-3 z-10 flex h-11 w-11 items-center justify-center rounded-full bg-black/55 text-white/90 ring-1 ring-white/10 transition-colors hover:bg-black/70 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className="absolute bottom-(--ctl-b,0.75rem) left-3 z-10 flex h-11 w-11 items-center justify-center rounded-full bg-black/55 text-white/90 ring-1 ring-white/10 transition-colors hover:bg-black/70 hover:text-white focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
           aria-label={muted ? `Turn sound on: ${label}` : `Turn sound off: ${label}`}
           aria-pressed={!muted}
           title={muted ? 'Sound on' : 'Sound off'}

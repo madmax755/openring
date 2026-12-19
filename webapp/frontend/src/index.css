@@ -1,6 +1,118 @@
-@tailwind base;
-@tailwind components;
-@tailwind utilities;
+@import 'tailwindcss';
+
+/* Enough room for the large live view to be a framed dialog rather than the
+   whole screen; a phone in landscape is wide but not tall. */
+@custom-variant roomy (@media (min-width: 640px) and (min-height: 560px));
+@custom-variant short (@media (max-height: 500px));
+
+/*
+ * Theme tokens → utilities (bg-background, text-primary, shadow-card, …).
+ * `@theme inline` keeps utilities as hsl(var(--…)) / var(--shadow-…) so the
+ * light/dark palettes below can swap the channel values without regenerating
+ * classes. Raw HSL channels stay on :root as --background, --primary, etc.
+ */
+@theme inline {
+  --color-elevated: hsl(var(--elevated));
+  --color-success: hsl(var(--success));
+  --color-warning: hsl(var(--warning));
+  --color-motion: hsl(var(--motion));
+  --color-person: hsl(var(--person));
+  --color-border: hsl(var(--border));
+  --color-input: hsl(var(--input));
+  --color-ring: hsl(var(--ring));
+  --color-background: hsl(var(--background));
+  --color-foreground: hsl(var(--foreground));
+  --color-primary: hsl(var(--primary));
+  --color-primary-foreground: hsl(var(--primary-foreground));
+  --color-secondary: hsl(var(--secondary));
+  --color-secondary-foreground: hsl(var(--secondary-foreground));
+  --color-muted: hsl(var(--muted));
+  --color-muted-foreground: hsl(var(--muted-foreground));
+  --color-accent: hsl(var(--accent));
+  --color-accent-foreground: hsl(var(--accent-foreground));
+  --color-destructive: hsl(var(--destructive));
+  --color-destructive-foreground: hsl(var(--destructive-foreground));
+  --color-card: hsl(var(--card));
+  --color-card-foreground: hsl(var(--card-foreground));
+
+  --shadow-card: var(--shadow-card);
+  --shadow-pop: var(--shadow-pop);
+
+  --radius-lg: var(--radius);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-sm: calc(var(--radius) - 4px);
+
+  --animate-slide-in-right: slide-in-right 0.2s ease;
+  --animate-slide-out-right: slide-out-right 0.2s ease;
+  --animate-fade-in: fade-in 0.15s ease;
+  --animate-rise-in: rise-in 0.22s cubic-bezier(0.2, 0.8, 0.2, 1);
+  --animate-pop-in: pop-in 0.16s cubic-bezier(0.2, 0.8, 0.2, 1);
+  --animate-breathe: breathe 2.4s ease-in-out infinite;
+}
+
+@keyframes slide-in-right {
+  from {
+    transform: translateX(100%);
+  }
+  to {
+    transform: translateX(0);
+  }
+}
+@keyframes slide-out-right {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(100%);
+  }
+}
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@keyframes rise-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+@keyframes pop-in {
+  from {
+    opacity: 0;
+    transform: scale(0.97) translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+@keyframes breathe {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.35;
+  }
+}
+
+@utility px-safe {
+  /* Page gutters that also clear a landscape notch. */
+  padding-left: max(1rem, var(--safe-left));
+  padding-right: max(1rem, var(--safe-right));
+  @media (min-width: 640px) {
+    padding-left: max(1.5rem, var(--safe-left));
+    padding-right: max(1.5rem, var(--safe-right));
+  }
+}
 
 /*
  * Two palettes, one set of names. Dark is the default; light follows the
@@ -185,19 +297,5 @@
   .animate-spin {
     animation-duration: 1s !important;
     animation-iteration-count: infinite !important;
-  }
-}
-
-@layer utilities {
-  /* Page gutters that also clear a landscape notch. */
-  .px-safe {
-    padding-left: max(1rem, var(--safe-left));
-    padding-right: max(1rem, var(--safe-right));
-  }
-  @media (min-width: 640px) {
-    .px-safe {
-      padding-left: max(1.5rem, var(--safe-left));
-      padding-right: max(1.5rem, var(--safe-right));
-    }
   }
 }

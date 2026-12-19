@@ -274,7 +274,7 @@ function CameraCard({
   }
 
   const liveBadge = (
-    <span className="pointer-events-none flex items-center gap-1.5 rounded-full bg-red-600 px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wider text-white shadow">
+    <span className="pointer-events-none flex items-center gap-1.5 rounded-full bg-red-600 px-2.5 py-1 text-[11px] font-semibold uppercase tracking-wider text-white shadow-sm">
       <span className="h-1.5 w-1.5 rounded-full bg-white animate-breathe" />
       Live
     </span>
@@ -312,11 +312,11 @@ function CameraCard({
                 // picture may use, so a portrait feed never overflows. --ctl-b lifts
                 // the controls on the picture clear of the home indicator where the
                 // picture reaches the bottom of the screen (a phone in landscape).
-                `relative flex h-full w-full flex-col bg-black text-white focus:outline-none
-               [--avail-h:calc(100dvh_-_3.5rem_-_var(--safe-top)_-_var(--safe-bottom))]
+                `relative flex h-full w-full flex-col bg-black text-white focus:outline-hidden
+               [--avail-h:calc(100dvh-3.5rem-var(--safe-top)-var(--safe-bottom))]
                short:[--avail-h:100dvh]
                short:[--ctl-b:max(0.75rem,var(--safe-bottom))]
-               roomy:h-auto roomy:max-w-6xl roomy:overflow-hidden roomy:rounded-2xl roomy:shadow-pop roomy:ring-1 roomy:ring-white/10 roomy:[--avail-h:calc(100dvh_-_9rem)]`
+               roomy:h-auto roomy:max-w-6xl roomy:overflow-hidden roomy:rounded-2xl roomy:shadow-pop roomy:ring-1 roomy:ring-white/10 roomy:[--avail-h:calc(100dvh-9rem)]`
               : undefined
           }
           onClick={expanded ? e => e.stopPropagation() : undefined}
@@ -325,7 +325,7 @@ function CameraCard({
             // Over the picture in landscape on a phone, above it otherwise.
             <div
               className="z-10 flex shrink-0 items-center gap-2 pb-2 pl-[max(0.75rem,var(--safe-left))] pr-[max(0.75rem,var(--safe-right))] pt-[max(0.5rem,var(--safe-top))]
-              short:absolute short:inset-x-0 short:top-0 short:bg-gradient-to-b short:from-black/70 short:to-transparent
+              short:absolute short:inset-x-0 short:top-0 short:bg-linear-to-b short:from-black/70 short:to-transparent
               roomy:pt-2"
             >
               <span className="min-w-0 truncate pl-1 text-[15px] font-semibold">{camera.name}</span>
@@ -354,13 +354,13 @@ function CameraCard({
           <div
             className={
               expanded
-                ? 'flex min-h-0 flex-1 items-center justify-center pb-[var(--safe-bottom)] roomy:pb-0'
+                ? 'flex min-h-0 flex-1 items-center justify-center pb-(--safe-bottom) roomy:pb-0'
                 : undefined
             }
           >
             <div
               className={`relative overflow-hidden bg-black ${
-                expanded ? 'mx-auto w-[min(100%,calc(var(--avail-h)_*_var(--aspect)))] max-w-full' : ''
+                expanded ? 'mx-auto w-[min(100%,calc(var(--avail-h)*var(--aspect)))] max-w-full' : ''
               }`}
               style={{ aspectRatio: aspect, ['--aspect' as string]: aspect }}
             >
@@ -397,7 +397,7 @@ function CameraCard({
               ) : (
                 <button
                   type="button"
-                  className="group/play relative block h-full w-full text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                  className="group/play relative block h-full w-full text-white focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                   aria-label={`Start live stream: ${camera.name}`}
                   onClick={start}
                 >
@@ -426,7 +426,7 @@ function CameraCard({
                   )}
                   <span
                     aria-hidden
-                    className="absolute inset-0 bg-gradient-to-t from-black/60 via-transparent to-black/30"
+                    className="absolute inset-0 bg-linear-to-t from-black/60 via-transparent to-black/30"
                   />
                   <span className="absolute inset-0 flex flex-col items-center justify-center gap-3">
                     <span className="flex h-16 w-16 items-center justify-center rounded-full bg-white/95 text-neutral-900 shadow-[0_10px_30px_-6px_rgba(0,0,0,0.6)] transition-transform duration-150 group-hover/play:scale-105 group-active/play:scale-95">
@@ -516,7 +516,7 @@ function CameraCard({
       {/* Wraps the chips onto their own line when the name and the last
           activity would otherwise be cut short (small phones). */}
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3.5">
-        <div className="min-w-[9.5rem] flex-1">
+        <div className="min-w-38 flex-1">
           <h3 className="truncate text-[15px] font-semibold tracking-tight">{camera.name}</h3>
           <LastActivity event={lastEvent} />
         </div>

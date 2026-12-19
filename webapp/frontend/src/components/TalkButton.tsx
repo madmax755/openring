@@ -129,14 +129,14 @@ export default function TalkButton({
         onLostPointerCapture={onPointerEnd}
         onContextMenu={e => e.preventDefault()}
         title={showText ? undefined : action}
-        className={`pointer-events-auto relative flex ${size} touch-none select-none items-center justify-center rounded-full text-white shadow-[0_10px_30px_-6px_rgba(0,0,0,0.6)] transition-[transform,background-color] duration-150 [-webkit-touch-callout:none] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring active:scale-95 ${
+        className={`pointer-events-auto relative flex ${size} touch-none select-none items-center justify-center rounded-full text-white shadow-[0_10px_30px_-6px_rgba(0,0,0,0.6)] transition-[transform,background-color] duration-150 [-webkit-touch-callout:none] focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring active:scale-95 ${
           transmittingLive
             ? 'scale-105 bg-red-600 ring-4 ring-red-500/40'
             : talk.transmitting
               ? 'bg-red-600/70 ring-1 ring-white/20'
               : unavailable
                 ? 'cursor-not-allowed bg-black/50 text-white/50 ring-1 ring-white/10'
-                : 'bg-black/50 ring-1 ring-white/15 backdrop-blur hover:bg-black/70'
+                : 'bg-black/50 ring-1 ring-white/15 backdrop-blur-sm hover:bg-black/70'
         }`}
       >
         {transmittingLive && (

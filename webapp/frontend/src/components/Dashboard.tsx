@@ -371,7 +371,7 @@ export default function Dashboard({ onConnectionRefused }: Props) {
   ))
 
   return (
-    <div className="min-h-[100dvh]">
+    <div className="min-h-dvh">
       <a
         href="#activity"
         className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-lg focus:bg-card focus:px-4 focus:py-2 focus:shadow-pop"
@@ -380,7 +380,7 @@ export default function Dashboard({ onConnectionRefused }: Props) {
       </a>
 
       {/* Header */}
-      <header className="sticky top-0 z-30 border-b bg-background/80 pt-[var(--safe-top)] backdrop-blur-md">
+      <header className="sticky top-0 z-30 border-b bg-background/80 pt-(--safe-top) backdrop-blur-md">
         <div className="relative mx-auto flex h-14 max-w-[1600px] items-center gap-1 px-safe">
           <h1>
             <Wordmark />
@@ -472,7 +472,7 @@ export default function Dashboard({ onConnectionRefused }: Props) {
           ) : cameras.length > 1 && !isDesktop ? (
             // Swipe between cameras on a phone; the next one peeks in at the edge.
             <div
-              className="-mx-4 flex snap-x snap-mandatory gap-3 overflow-x-auto overscroll-x-contain px-4 pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
+              className="-mx-4 flex snap-x snap-mandatory gap-3 overflow-x-auto overscroll-x-contain px-4 pb-1 scrollbar-none [&::-webkit-scrollbar]:hidden"
               aria-label="Cameras — swipe for more"
             >
               {cards.map(card => (
@@ -495,7 +495,7 @@ export default function Dashboard({ onConnectionRefused }: Props) {
           aria-label="Activity"
           className={cn(
             'mt-8 scroll-mt-[calc(4.5rem+var(--safe-top))] lg:mt-0',
-            'lg:sticky lg:top-[calc(3.5rem+1.5rem)] lg:-mr-2 lg:h-[calc(100dvh-3.5rem-3rem)] lg:overscroll-contain lg:overflow-y-auto lg:pr-2',
+            'lg:sticky lg:top-20 lg:-mr-2 lg:h-[calc(100dvh-3.5rem-3rem)] lg:overscroll-contain lg:overflow-y-auto lg:pr-2',
           )}
         >
           <h2 className="mb-3 text-lg font-semibold tracking-tight">Activity</h2>
@@ -516,7 +516,7 @@ export default function Dashboard({ onConnectionRefused }: Props) {
       {!isDesktop && (
         <nav
           aria-label="Sections"
-          className="fixed inset-x-0 bottom-0 z-30 border-t bg-background/85 pb-[var(--safe-bottom)] backdrop-blur-md"
+          className="fixed inset-x-0 bottom-0 z-30 border-t bg-background/85 pb-(--safe-bottom) backdrop-blur-md"
         >
           <div className={cn('mx-auto grid max-w-md', snooze.supported ? 'grid-cols-4' : 'grid-cols-3')}>
             <NavButton
@@ -630,7 +630,7 @@ function NavButton({
       onPointerDown={onWarm}
       aria-current={active ? 'true' : undefined}
       className={cn(
-        'flex min-h-[56px] flex-col items-center justify-center gap-1 text-[11px] font-medium transition-colors focus-visible:outline-none focus-visible:text-foreground',
+        'flex min-h-[56px] flex-col items-center justify-center gap-1 text-[11px] font-medium transition-colors focus-visible:outline-hidden focus-visible:text-foreground',
         active ? 'text-primary' : 'text-muted-foreground active:text-foreground',
       )}
     >
@@ -673,7 +673,7 @@ function EventToast({
     >
       <button
         type="button"
-        className="flex min-w-0 flex-1 items-center gap-3 rounded-l-2xl py-3 pl-3 pr-2 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+        className="flex min-w-0 flex-1 items-center gap-3 rounded-l-2xl py-3 pl-3 pr-2 text-left focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
         title={watch ? 'Watch live' : 'Dismiss'}
         onClick={watch ?? (() => onDismiss(event.id))}
       >
@@ -694,7 +694,7 @@ function EventToast({
         type="button"
         aria-label="Dismiss notification"
         title="Dismiss"
-        className="flex w-12 shrink-0 items-center justify-center rounded-r-2xl text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+        className="flex w-12 shrink-0 items-center justify-center rounded-r-2xl text-muted-foreground hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
         onClick={() => onDismiss(event.id)}
       >
         <X className="h-4 w-4" />

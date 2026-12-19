@@ -58,7 +58,7 @@ export default function StreamStatus({
           className="absolute inset-0 h-full w-full object-cover opacity-45"
         />
       )}
-      <div aria-hidden className="absolute inset-0 bg-gradient-to-t from-black/70 via-black/10 to-black/40" />
+      <div aria-hidden className="absolute inset-0 bg-linear-to-t from-black/70 via-black/10 to-black/40" />
       {/* Compact: on a phone the card's picture is only ~200 px tall, and the
           Stop and expand buttons share it. */}
       <div className="relative flex w-full max-w-[16rem] flex-col items-center gap-2 rounded-2xl bg-black/55 px-4 py-3 ring-1 ring-white/10 animate-fade-in">

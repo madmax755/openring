@@ -37,7 +37,7 @@ export function SnoozeOptions({ onDone, className }: { onDone?: () => void; clas
       onClick={() => {
         void choose(minutes)
       }}
-      className="flex min-h-[48px] w-full items-center gap-3 rounded-xl px-3 text-left text-[15px] transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60"
+      className="flex min-h-[48px] w-full items-center gap-3 rounded-xl px-3 text-left text-[15px] transition-colors hover:bg-accent focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60"
     >
       {busy === minutes ? (
         <Loader2 className="h-4 w-4 animate-spin" />
@@ -106,11 +106,11 @@ export function SnoozeButton({ variant }: { variant: 'nav' | 'header' }) {
         className={
           variant === 'nav'
             ? cn(
-                'flex min-h-[56px] w-full flex-col items-center justify-center gap-1 text-[11px] font-medium transition-colors focus-visible:outline-none focus-visible:text-foreground',
+                'flex min-h-[56px] w-full flex-col items-center justify-center gap-1 text-[11px] font-medium transition-colors focus-visible:outline-hidden focus-visible:text-foreground',
                 active ? 'text-warning' : 'text-muted-foreground active:text-foreground',
               )
             : cn(
-                'flex h-9 items-center gap-1.5 rounded-full px-3 text-[13px] font-medium transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                'flex h-9 items-center gap-1.5 rounded-full px-3 text-[13px] font-medium transition-colors hover:bg-accent focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring',
                 active ? 'bg-warning/10 text-warning' : 'text-muted-foreground',
               )
         }
@@ -176,7 +176,7 @@ export function SnoozeBanner() {
         onClick={() => {
           void resume()
         }}
-        className="-my-1.5 min-h-[44px] shrink-0 rounded-full px-3 font-medium text-warning hover:bg-warning/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        className="-my-1.5 min-h-[44px] shrink-0 rounded-full px-3 font-medium text-warning hover:bg-warning/10 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
       >
         {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Resume'}
       </button>

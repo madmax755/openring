@@ -18,5 +18,5 @@
       "@/*": ["./src/*"]
     }
   },
-  "include": ["vite.config.ts", "tailwind.config.ts", "eslint.config.js", "postcss.config.js"]
+  "include": ["vite.config.ts"]
 }
