@@ -70,7 +70,7 @@ export default function HealthIndicator({ connected, everConnected, cameraCount 
         aria-label={`System status: ${label}`}
         onClick={() => setOpen(o => !o)}
         className={cn(
-          'flex h-11 items-center gap-2 rounded-full px-3 text-[13px] font-medium transition-colors hover:bg-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring lg:h-9',
+          'flex h-11 items-center gap-2 rounded-full px-3 text-[13px] font-medium transition-colors hover:bg-accent focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring lg:h-9',
           state === 'ok' ? 'text-foreground' : 'text-warning',
         )}
       >

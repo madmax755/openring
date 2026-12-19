@@ -30,7 +30,7 @@ export default function AppLogin({ onSuccess }: Props) {
   }
 
   return (
-    <div className="flex min-h-[100dvh] items-center justify-center bg-[radial-gradient(ellipse_at_50%_-10%,hsl(var(--primary)/0.12),transparent_55%)] p-4">
+    <div className="flex min-h-dvh items-center justify-center bg-[radial-gradient(ellipse_at_50%_-10%,hsl(var(--primary)/0.12),transparent_55%)] p-4">
       <div className="w-full max-w-sm space-y-7">
         {/* Logo */}
         <div className="flex flex-col items-center gap-3">

@@ -20,7 +20,7 @@ export default function LiveSetupSheet({
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>
       <SheetContent aria-describedby={undefined}>
-        <div className="box-content flex h-14 shrink-0 items-center border-b px-5 pr-14 pt-[var(--safe-top)]">
+        <div className="box-content flex h-14 shrink-0 items-center border-b px-5 pr-14 pt-(--safe-top)">
           <SheetTitle className="text-base">Set up live view</SheetTitle>
         </div>
         <div className="flex-1 overflow-y-auto overscroll-contain">

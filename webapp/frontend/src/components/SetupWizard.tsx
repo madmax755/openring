@@ -47,7 +47,7 @@ export default function SetupWizard({ onFinished, ringAlreadyAuthenticated, pass
   const stepIndex = STEPS.findIndex(s => s.key === step)
 
   return (
-    <div className="min-h-[100dvh] flex items-center justify-center px-4 py-8 sm:p-6 pt-[max(2rem,var(--safe-top))] pb-[max(2rem,var(--safe-bottom))] bg-[radial-gradient(ellipse_at_50%_-20%,hsl(var(--primary)/0.14),transparent_60%)]">
+    <div className="min-h-dvh flex items-center justify-center px-4 py-8 sm:p-6 pt-[max(2rem,var(--safe-top))] pb-[max(2rem,var(--safe-bottom))] bg-[radial-gradient(ellipse_at_50%_-20%,hsl(var(--primary)/0.14),transparent_60%)]">
       <div className="w-full max-w-lg space-y-6">
         <div className="flex flex-col items-center gap-3">
           <LogoMark className="h-14 w-14 rounded-2xl" />

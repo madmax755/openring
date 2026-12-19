@@ -13,7 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- Dashboard frontend now runs on React 19, lucide-react 1.x, and newer Radix UI packages. `tailwind-merge` stays on v2 while the app is still on Tailwind CSS v3.
+- Dashboard frontend now runs on React 19, lucide-react 1.x, and newer Radix UI packages.
+- Frontend toolchain: Tailwind CSS 4 (Vite plugin, CSS-first theme), Vite 8, Vitest 5, TypeScript 7, and `tailwind-merge` 3.
 
 ### Fixed
 

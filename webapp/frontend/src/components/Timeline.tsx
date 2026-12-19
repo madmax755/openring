@@ -324,7 +324,7 @@ export default function Timeline({
                 setLimit(PAGE_SIZE)
               }}
               className={cn(
-                "relative h-9 min-w-0 flex-1 rounded-lg px-0.5 text-xs after:absolute after:-inset-y-1 after:inset-x-0 after:content-[''] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                "relative h-9 min-w-0 flex-1 rounded-lg px-0.5 text-xs after:absolute after:-inset-y-1 after:inset-x-0 after:content-[''] font-medium transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring",
                 kindFilter === f.key
                   ? 'bg-card text-foreground shadow-card'
                   : 'text-muted-foreground hover:text-foreground',
@@ -355,7 +355,7 @@ export default function Timeline({
               setCameraFilter(e.target.value)
               setLimit(PAGE_SIZE)
             }}
-            className="h-11 w-full rounded-xl border border-input bg-card px-3 text-base text-foreground sm:text-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="h-11 w-full rounded-xl border border-input bg-card px-3 text-base text-foreground sm:text-sm focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
           >
             <option value="all">All cameras</option>
             {deviceIds.map(id => (
@@ -408,7 +408,7 @@ export default function Timeline({
             <section key={day.label} aria-label={day.label} className="mt-4">
               <h3
                 className={cn(
-                  'sticky z-10 -mx-1 bg-background/90 px-1 py-2 text-xs font-semibold uppercase tracking-[0.08em] text-muted-foreground backdrop-blur',
+                  'sticky z-10 -mx-1 bg-background/90 px-1 py-2 text-xs font-semibold uppercase tracking-[0.08em] text-muted-foreground backdrop-blur-sm',
                   stickyClass,
                 )}
               >

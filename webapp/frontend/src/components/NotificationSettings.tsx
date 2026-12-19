@@ -375,7 +375,7 @@ function QuietHoursZone({
       <button
         type="button"
         onClick={onUseBrowser}
-        className="-my-2 min-h-[44px] rounded-full px-2 text-xs font-medium text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        className="-my-2 min-h-[44px] rounded-full px-2 text-xs font-medium text-primary hover:underline focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-ring"
       >
         Use {browserZone}
       </button>
