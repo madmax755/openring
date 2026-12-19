@@ -28,6 +28,10 @@ You normally don't configure anything. openring watches MQTT for cameras and add
 
 To rename or hide a camera, use **Settings → Cameras** — no file editing needed.
 
+## Saved replies
+
+Record a short message in **Settings → Saved replies**, give it a name, and play it through the doorbell from a playing live view. A speech-bubble button sits at the **bottom-right** of the picture (next to Talk). The clip is sent over the same talk connection as the microphone, so the live view must be playing first. Replies last up to 20 seconds and are stored on the server (`data/webapp/replies/`), so a recording made on a computer can be played from a phone.
+
 ## Battery cameras
 
 Battery doorbells sleep to save power and can take 20 seconds or more to send the first frame; the live view shows *Camera waking up…* meanwhile. For recordings the recorder wakes the camera through ring-mqtt and waits up to [`STREAM_WAKE_TIMEOUT`](/configuration/environment#commonly-changed) seconds (60 by default). If a camera regularly needs longer than a minute, raise it for the recorder (the webapp uses it for event pictures):
@@ -93,3 +97,51 @@ Leave them out. ring-mqtt's internal RTSP server runs unauthenticated unless `li
 :::
 
 Streams not working? See [No live stream / black screen](/troubleshooting#no-live-stream-black-screen).
+
+## Diagnose one phone
+
+1. In **Settings → Diagnostics**, turn on **Debug mode**. This immediately
+   restarts any active live views. Close Settings and reproduce the problem.
+2. Return to **Diagnostics** after the timeout. Use **Share** to open the
+   phone’s share sheet, or **Save file** to download a text file. If the
+   browser opens the file, choose **Share → Save to Files**. File sharing
+   may be unavailable on plain HTTP.
+3. Turn off debug mode when finished. This stops capture and keeps the report
+   available. **Clear** discards the events in this tab. Reloading or closing
+   the page also discards them, so export first.
+
+The file combines browser and app version details, playback events, WebRTC
+statistics and server timings for this tab’s attempts. It keeps the latest
+500 events and reports how many older events were dropped. Each attempt has
+its own eight-character ID. Server timings come over the live signalling
+connection, so a failure before it opens may leave only browser events.
+The report excludes camera names, media, raw signalling and credentials.
+Review it before sharing. A second file from a working phone on the same
+camera can help isolate the problem.
+
+The `?debug=1` URL shortcut also enables capture. Remove it before reloading
+to leave diagnostics off. For additional server logs, replace `abcd1234` with
+the ID from the card or report.
+
+```sh
+docker compose logs --since 15m webapp | grep 'live-debug abcd1234'
+```
+
+At the default INFO log level, the server records registration, the go2rtc
+connection, its answer and the number of extra candidates sent. While the
+signalling socket is open, the phone also sends status and counters every two
+seconds for the first minute. The diagnostic samples exclude raw SDP, candidate
+addresses, credentials and media. The last reading stays on screen.
+
+- **ICE checking or failed** after the answer points to connection setup. Compare
+  outgoing, incoming and rejected trickled candidates with the working device.
+- **ICE connected or completed** with no increase in video packets suggests
+  the media is not reaching the receiver.
+- **Packets increasing, decoded stuck at zero** points to incomplete frames or
+  a decoder problem. Compare codec, frames received and packet loss in the logs.
+- **Decoded increasing** with a paused player or `NotAllowedError` points to
+  playback. If the video has dimensions and is playing behind the spinner,
+  check the player's first-frame detection.
+
+A dash means the browser has not supplied that measurement. A nonzero
+`blocked` count with `play=playing` means the muted retry succeeded.

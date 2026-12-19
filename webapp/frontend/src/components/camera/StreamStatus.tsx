@@ -27,6 +27,7 @@ function Elapsed({ since }: { since: number }) {
 }
 
 export default function StreamStatus({
+  debug,
   phase,
   stage,
   reason,
@@ -34,6 +35,7 @@ export default function StreamStatus({
   snapshotUrl,
   onRetry,
 }: {
+  debug?: string
   phase: StreamPhase
   /** 0: request sent; 1: the backend is asking Ring; 2: Ring answered. */
   stage: 0 | 1 | 2
@@ -60,13 +62,20 @@ export default function StreamStatus({
       {/* Compact: on a phone the card's picture is only ~200 px tall, and the
           Stop and expand buttons share it. */}
       <div className="relative flex w-full max-w-[16rem] flex-col items-center gap-2 rounded-2xl bg-black/55 px-4 py-3 ring-1 ring-white/10 animate-fade-in">
+        {debug && <pre className="text-[10px] leading-tight">{debug}</pre>}
         {phase === 'failed' ? (
           <>
-            <span className="flex h-10 w-10 items-center justify-center rounded-full bg-white/10">
-              <VideoOff className="h-5 w-5 text-white/80" />
-            </span>
+            {!debug && (
+              <span className="flex h-10 w-10 items-center justify-center rounded-full bg-white/10">
+                <VideoOff className="h-5 w-5 text-white/80" />
+              </span>
+            )}
             <p className="text-sm font-medium leading-snug" title={reason ?? undefined}>
-              {stage === 2 ? 'The picture did not arrive.' : 'The camera did not respond.'}
+              {debug && reason && reason !== 'The camera did not respond.'
+                ? reason
+                : stage === 2
+                  ? 'The picture did not arrive.'
+                  : 'The camera did not respond.'}
             </p>
             <Button size="sm" className="pointer-events-auto h-11 rounded-full px-4" onClick={onRetry}>
               Try again
@@ -91,7 +100,7 @@ export default function StreamStatus({
                 />
               ))}
             </div>
-            {phase === 'waking' && stage < 2 && (
+            {!debug && phase === 'waking' && stage < 2 && (
               <p className="text-[11px] leading-snug text-white/65">Battery cameras can take up to 30 s.</p>
             )}
           </>

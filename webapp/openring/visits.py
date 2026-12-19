@@ -24,7 +24,7 @@ MAX_EVENT_PARTS = 20
 def _start_of(event: dict[str, Any]) -> float | None:
     try:
         return datetime.fromisoformat(event["timestamp"]).timestamp()
-    except (KeyError, TypeError, ValueError):
+    except KeyError, TypeError, ValueError:
         return None
 
 

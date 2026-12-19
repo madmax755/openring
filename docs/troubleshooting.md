@@ -22,6 +22,29 @@ Or **Settings → Run setup again** → **Checks**.
 6. **Battery cameras** can take 20–30 s (*Camera waking up…*); after a minute without a picture the card offers **Try again**.
 7. go2rtc logs should show **both** WebRTC listeners (TCP and UDP on 8555).
 
+### Connected with audio but zero video packets
+
+Some Ring cameras answer with both H.264 and H.265, then send video only on
+H.265 while go2rtc forwards an empty H.264 track ([go2rtc #1961](https://github.com/AlexxIT/go2rtc/issues/1961)).
+If this affects your camera, try the optional build below. It limits the offer
+to Ring to H.264 for **all** live Ring cameras on this server. Audio, other
+sources and browser codec negotiation stay unchanged. Cameras that require
+H.265 may fail with this option.
+
+Merge this service into `docker-compose.override.yml` and run
+`docker compose up -d --no-deps go2rtc` when no one is watching. The first
+build downloads the pinned upstream source and compiles it locally.
+
+```yaml
+services:
+  go2rtc:
+    build: ./go2rtc
+    image: ring-off-go2rtc:1.10.0-h264
+    pull_policy: build
+```
+
+To return to stock go2rtc, remove those three settings and repeat the command.
+
 ---
 
 ## Push notifications not delivered {#push-notifications-are-not-delivered}

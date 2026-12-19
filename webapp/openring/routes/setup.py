@@ -147,7 +147,7 @@ async def _go2rtc_answers() -> bool:
         resp = await asyncio.wait_for(
             httpclient.http_client().get(f"{config.GO2RTC_URL}/api/streams"), 3
         )
-    except (TimeoutError, httpx.HTTPError, OSError):
+    except TimeoutError, httpx.HTTPError, OSError:
         return False
     return resp.status_code < 400
 

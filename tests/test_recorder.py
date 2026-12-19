@@ -56,7 +56,7 @@ def rec(tmp_path, monkeypatch, caplog):
 class FakeHold:
     """Stands in for RtspHold: a camera that is awake at once."""
 
-    opened: ClassVar[list["FakeHold"]] = []
+    opened: ClassVar[list[FakeHold]] = []
     real: ClassVar[type | None] = None  # the RtspHold this one replaces
 
     def __init__(self, device_id):
@@ -1642,3 +1642,19 @@ def test_the_remux_runs_at_low_priority(rec, monkeypatch, tmp_path):
     if shutil.which("nice"):
         assert seen["cmd"][:3] == ["nice", "-n", "19"]
     assert out.exists()
+
+
+def test_bookmarks_protect_against_retention_and_eviction(rec, monkeypatch, tmp_path, nfs_locks):
+    monkeypatch.setattr(rec, "VIDEO_PATH", tmp_path)
+    monkeypatch.setattr(rec, "load_settings", lambda: {"retention_days": 1})
+    path = tmp_path / "cam" / "clip.mp4"
+    path.parent.mkdir()
+    path.write_bytes(b"x" * rec.MIN_CLIP_BYTES)
+    os.utime(path, (1, 1))
+    marker = path.with_suffix(".mp4.bookmark")
+    marker.touch()
+    assert list(rec._all_clips()) == []
+    assert rec.sweep_once() == (0, 0)
+    assert path.exists()
+    marker.unlink()
+    assert rec.sweep_once() == (1, 0)

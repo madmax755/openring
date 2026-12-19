@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Saved replies** — record a short named message in Settings → Saved replies and play it through the doorbell from the speech-bubble button at the bottom-right of a playing live view. Stored in `data/webapp/replies/`.
+
+### Fixed
+
+- Setup wizard: re-running setup on an install that already has a dashboard password no longer fails at the last step with "Current password is incorrect". The last step now offers **Keep current password and finish**, with an optional **Change password** that asks for the current password. **Continue without a password** is only shown when no password is set. The **Run setup again** confirmation now says that the password and Ring sign-in are kept.
+
 ## [2.0.0] - 2026-12-16
 
 First release as **openring**, a fork of [Ring Off](https://github.com/m4rcelnoel/ring-off) by Marcel Gruber.

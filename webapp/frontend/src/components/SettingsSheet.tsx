@@ -1,3 +1,4 @@
+import DebugSettings from '@/components/settings/DebugSettings'
 import { useEffect, useMemo, useState } from 'react'
 import {
   CheckCircle2,
@@ -20,6 +21,7 @@ import CameraEditor from '@/components/CameraEditor'
 import NotificationSettings, { IosInstallGuide } from '@/components/NotificationSettings'
 import { Field, NumberField, Row, Section, ToggleRow } from '@/components/SettingsParts'
 import LiveSettings from '@/components/LiveSettings'
+import CannedRepliesSettings from '@/components/settings/CannedRepliesSettings'
 import { ThemeSegmented } from '@/components/ThemeToggle'
 import { useLatest } from '@/hooks/useLatest'
 import { api, errorMessage } from '@/lib/api'
@@ -152,7 +154,9 @@ export default function SettingsSheet({
 
   async function rerunSetup() {
     if (
-      !window.confirm('Run setup again? The dashboard is replaced by the setup steps until you finish them.')
+      !window.confirm(
+        'Run setup again? This is harmless: your dashboard password and Ring sign-in are kept. The dashboard is replaced by the setup steps until you finish them.',
+      )
     )
       return
     try {
@@ -228,6 +232,8 @@ export default function SettingsSheet({
                 />
               )}
             </LiveSettings>
+            {open && <CannedRepliesSettings />}
+            <DebugSettings />
 
             {loading && (
               <output className="flex items-center justify-center gap-2 py-6 text-sm text-muted-foreground">

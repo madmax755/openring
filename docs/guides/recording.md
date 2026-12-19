@@ -14,7 +14,13 @@ A few rules worth knowing:
 
 - One recording per camera at a time. Motion walking up and a ring a few seconds later are the same **visit** (`EVENT_MERGE_WINDOW`, default 60 s, set on webapp **and** recorder): if the running clip already showed the visitor at the door for ~30 s, there is no second clip; a late ding still gets a follow-up (at most two extra clips).
 - A failed attempt is retried three times; the log shows ffmpeg's last error line.
-- The recorder keeps **512 MB free** on the recordings volume by deleting the oldest clips. It only skips a recording (log: `not recording`) when deleting would not free enough, e.g. something else filled the disk.
+- The recorder keeps **512 MB free** on the recordings volume by deleting the oldest unbookmarked clips. It only skips a recording (log: `not recording`) when deleting would not free enough, e.g. something else filled the disk.
+
+## Saving a clip
+
+Open a recording in the timeline and select the bookmark beside Download. **Saved** shows bookmarked clips across cameras. Bookmark each clip you want to keep, including any follow-ups in the same visit.
+
+Bookmarks protect the original video from manual deletion, retention and low-disk cleanup. Remove the bookmark to allow deletion again. If protected clips fill the disk, new recordings may stop. When moving recordings, keep each `.mp4.bookmark` file beside its video.
 
 ## Where clips are stored
 

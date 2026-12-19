@@ -81,6 +81,9 @@ jobs:
 
           # 2. Update the checkout. Ignored/untracked files (docker-compose.override.yml,
           #    config/, data/, .env, UPDATE.md) are left alone by reset --hard.
+          # go2rtc/ can be left root-owned after a docker build or a failed
+          # checkout of the custom image files, which then blocks git reset.
+          sudo -n chown -R "$(id -u):$(id -g)" "$APP/go2rtc" 2>/dev/null || true
           git fetch origin main || { echo "::error::git fetch failed; nothing changed"; exit 1; }
           git checkout -q main || rollback
           git reset --hard origin/main || rollback

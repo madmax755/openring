@@ -45,6 +45,18 @@ The live view uses go2rtc on port **8555** (TCP+UDP). After go2rtc's WebRTC answ
 | Proxy on another machine | Docker host LAN IP as seen by clients |
 | LAN + Tailscale | `192.168.1.20,100.x.y.z` |
 
+### Optional TURN relay
+
+WebRTC only falls back to TURN when direct port `8555` candidates fail (for example under iCloud Private Relay, symmetric mobile NAT, or strict firewalls). Set either a self-hosted TURN server (such as `coturn` on TLS port `443`) or Cloudflare Calls TURN on **webapp**:
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `WEBRTC_TURN_URLS` | _(empty)_ | Comma-separated `turns:` / `turn:` URLs, e.g. `turns:turn.example.com:443?transport=tcp,turn:turn.example.com:3478` |
+| `WEBRTC_TURN_SECRET` | _(empty)_ | Shared secret for coturn `use-auth-secret` time-limited HMAC credentials (preferred over static credentials) |
+| `WEBRTC_TURN_USERNAME` / `WEBRTC_TURN_CREDENTIAL` | _(empty)_ | Static TURN credentials when `WEBRTC_TURN_SECRET` is not set |
+| `WEBRTC_TURN_TTL` | `3600` | Credential lifetime in seconds (`60`–`86400`) |
+| `CLOUDFLARE_TURN_KEY_ID` / `CLOUDFLARE_TURN_API_TOKEN` | _(empty)_ | Cloudflare Calls TURN key ID and API token; short-lived credentials are fetched and cached automatically |
+
 See [Exposing openring](/guide/exposing#webrtc-candidate-host).
 
 ## VAPID and push files {#vapid-and-push-files}

@@ -40,14 +40,14 @@ PUSH_UPDATE_WINDOW = 60
 # latest leaves the picture update to the one that is.
 push_seq: dict[str, int] = {}
 # event id → its thumbnail capture while that runs, so a merged part reuses it.
-thumb_tasks: dict[str, "asyncio.Task[bool]"] = {}
+thumb_tasks: dict[str, asyncio.Task[bool]] = {}
 # event id → rank of the highest kind an alert was decided for. Bounded: only
 # events still inside their merge window matter.
 alert_rank: dict[str, int] = {}
 ALERT_RANK_ENTRIES = 64
 
 
-async def _push_event(event: dict[str, Any], thumbnail: "asyncio.Future[bool]") -> None:
+async def _push_event(event: dict[str, Any], thumbnail: asyncio.Future[bool]) -> None:
     # Speed matters for a ding: the alert goes out now, and the picture
     # follows as an in-place update of the same notification.
     event_id = str(event.get("id", ""))
@@ -96,7 +96,7 @@ def alert_due(event: dict[str, Any]) -> bool:
     return alert_rules.should_alert(kind, event.get("device_id"))
 
 
-def _thumbnail_for(event: dict[str, Any], *, merged: bool) -> "asyncio.Future[bool]":
+def _thumbnail_for(event: dict[str, Any], *, merged: bool) -> asyncio.Future[bool]:
     """The event's picture: a new capture, or for a merged part the visit's."""
     event_id = str(event.get("id", ""))
     if merged:
@@ -109,7 +109,7 @@ def _thumbnail_for(event: dict[str, Any], *, merged: bool) -> "asyncio.Future[bo
     task = asyncio.create_task(thumbnails.capture_thumbnail(event))
     thumb_tasks[event_id] = task
 
-    def forget(finished: "asyncio.Task[bool]") -> None:
+    def forget(finished: asyncio.Task[bool]) -> None:
         if thumb_tasks.get(event_id) is finished:
             del thumb_tasks[event_id]
 

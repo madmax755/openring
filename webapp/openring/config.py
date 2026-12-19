@@ -76,6 +76,19 @@ WEBRTC_PORT = int(os.getenv("WEBRTC_PORT", "8555"))
 WEBRTC_CANDIDATE_HOST = os.getenv("WEBRTC_CANDIDATE_HOST", "").strip()
 
 
+# Optional TURN relay(s) for browsers that cannot reach port 8555 directly
+# (e.g. iCloud Private Relay, symmetric mobile NAT, strict firewalls). WebRTC
+# only uses TURN when direct host/srflx candidates fail.
+WEBRTC_TURN_URLS = os.getenv("WEBRTC_TURN_URLS", "").strip()
+WEBRTC_TURN_SECRET = os.getenv("WEBRTC_TURN_SECRET", "").strip()
+WEBRTC_TURN_USERNAME = os.getenv("WEBRTC_TURN_USERNAME", "").strip()
+WEBRTC_TURN_CREDENTIAL = os.getenv("WEBRTC_TURN_CREDENTIAL", "").strip()
+
+# Optional Cloudflare Calls TURN API credentials (short-lived relays on 443/3478).
+CLOUDFLARE_TURN_KEY_ID = os.getenv("CLOUDFLARE_TURN_KEY_ID", "").strip()
+CLOUDFLARE_TURN_API_TOKEN = os.getenv("CLOUDFLARE_TURN_API_TOKEN", "").strip()
+
+
 def _env_int(name: str, default: int, low: int, high: int) -> int:
     """An integer tuning knob; a typo falls back to the default instead of
     taking the whole app down at import time."""
@@ -84,6 +97,9 @@ def _env_int(name: str, default: int, low: int, high: int) -> int:
     except ValueError:
         log.warning("Ignoring %s: not a number", name)
         return default
+
+
+WEBRTC_TURN_TTL = _env_int("WEBRTC_TURN_TTL", 3600, 60, 86400)
 
 
 # One event per doorbell visit (visits.py): anything on the same camera within
@@ -112,7 +128,7 @@ def _app_version(base: Path = WEBAPP_DIR) -> str:
         pass
     try:  # running from a checkout
         return json.loads((base / "frontend" / "package.json").read_text())["version"]
-    except (OSError, ValueError, KeyError, TypeError):  # missing, not JSON, or no version
+    except OSError, ValueError, KeyError, TypeError:  # missing, not JSON, or no version
         return "dev"
 
 
@@ -141,6 +157,10 @@ VAPID_FILE = Path(os.getenv("VAPID_FILE", str(SETTINGS_FILE.parent / "vapid.json
 
 
 PUSH_FILE = Path(os.getenv("PUSH_FILE", str(SETTINGS_FILE.parent / "push_subscriptions.json")))
+
+
+# Named doorbell replies recorded in the dashboard and played from the live view.
+REPLIES_DIR = Path(os.getenv("REPLIES_DIR", str(SETTINGS_FILE.parent / "replies")))
 
 
 # How long a viewer may wait for a camera to wake up. Battery doorbells were

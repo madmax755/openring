@@ -129,7 +129,7 @@ def load_sessions() -> None:
     a cookie by anyone who can read the data directory or a backup of it."""
     try:
         stored = json.loads(config.SESSIONS_FILE.read_text())
-    except (OSError, ValueError):  # none yet, or not JSON
+    except OSError, ValueError:  # none yet, or not JSON
         return
     if not isinstance(stored, dict) or not isinstance(stored.get("sessions"), dict):
         return

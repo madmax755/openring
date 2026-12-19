@@ -30,6 +30,14 @@ export function setUnauthorizedHandler(handler: (() => void) | null) {
   unauthorizedHandler = handler
 }
 
+function requestBody(body: unknown): { headers?: Record<string, string>; body?: BodyInit } {
+  if (body === undefined) return {}
+  if (body instanceof Blob) {
+    return body.type ? { headers: { 'Content-Type': body.type }, body } : { body }
+  }
+  return { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }
+}
+
 function failureMessage(status: number, data: unknown): string {
   const detail = isRecord(data) ? data.detail : undefined
   if (typeof detail === 'string' && detail) return detail
@@ -62,8 +70,7 @@ async function request<T>(
     try {
       res = await fetch(path, {
         method,
-        headers: body !== undefined ? { 'Content-Type': 'application/json' } : undefined,
-        body: body !== undefined ? JSON.stringify(body) : undefined,
+        ...requestBody(body),
         signal: controller.signal,
       })
       text = await res.text()
@@ -106,6 +113,8 @@ async function request<T>(
 export const api = {
   get: <T>(path: string) => request<T>(path),
   post: <T>(path: string, body: unknown) => request<T>(path, 'POST', body),
+  postBlob: <T>(path: string, body: Blob) => request<T>(path, 'POST', body),
+  patch: <T>(path: string, body: unknown) => request<T>(path, 'PATCH', body),
   delete: <T>(path: string) => request<T>(path, 'DELETE'),
 }
 

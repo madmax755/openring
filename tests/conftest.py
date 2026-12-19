@@ -5,6 +5,7 @@ time, so tests redirect those settings at runtime rather than relying on the
 environment. Module state is reset around every test.
 """
 
+import fcntl
 import json
 import sys
 from pathlib import Path
@@ -94,6 +95,7 @@ def app(tmp_path, monkeypatch):
         "SECRET_FILE": tmp_path / "webapp" / "secret.key",
         "VAPID_FILE": tmp_path / "webapp" / "vapid.json",
         "PUSH_FILE": tmp_path / "webapp" / "push_subscriptions.json",
+        "REPLIES_DIR": tmp_path / "webapp" / "replies",
     }
     for name, path in paths.items():
         monkeypatch.setattr(config, name, path)
@@ -152,3 +154,16 @@ def mqtt_handler(app, monkeypatch):
         on_message(client, None, Msg(topic, payload))
 
     return deliver
+
+
+@pytest.fixture
+def nfs_locks(monkeypatch):
+    """Enforce the NFS exclusive lock requirement on local test files."""
+    flock = fcntl.flock
+
+    def lock(file, operation):
+        if operation & fcntl.LOCK_EX and not file.writable():
+            raise OSError("NFS requires write access for exclusive locks")
+        return flock(file, operation)
+
+    monkeypatch.setattr(fcntl, "flock", lock)

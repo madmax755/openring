@@ -2,11 +2,12 @@
 name = "openring-webapp"
 version = "2.0.0"
 description = "openring backend: API, auth, MQTT events, go2rtc proxy, notifications"
-requires-python = ">=3.11"
+requires-python = ">=3.14"
 dependencies = [
     "fastapi>=0.115.0",
     "uvicorn[standard]>=0.30.0",
     "ring-doorbell>=0.9.0",
+    "firebase-messaging>=0.4.5",
     "httpx>=0.27.0",
     "websockets>=13.0",
     "paho-mqtt>=2.0.0",

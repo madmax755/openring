@@ -5,6 +5,7 @@ import RingAuthForm from '@/components/RingAuthForm'
 import CameraEditor from '@/components/CameraEditor'
 import { AlertsStep } from '@/components/setup/AlertsStep'
 import { DoneStep } from '@/components/setup/DoneStep'
+import { setPasswordBody, type FinishChoice } from '@/lib/setupFinish'
 import { api } from '@/lib/api'
 import { LogoMark } from '@/components/Brand'
 import type { Discovered, Preflight, PreflightCheck } from '@/types'
@@ -23,14 +24,18 @@ const STEPS: { key: Step; label: string }[] = [
 interface Props {
   onFinished: () => void
   ringAlreadyAuthenticated: boolean
+  /** A dashboard password exists already (setup re-run): the last step keeps it unless changed. */
+  passwordAlreadySet: boolean
 }
 
-export default function SetupWizard({ onFinished, ringAlreadyAuthenticated }: Props) {
+export default function SetupWizard({ onFinished, ringAlreadyAuthenticated, passwordAlreadySet }: Props) {
   const [step, setStep] = useState<Step>(ringAlreadyAuthenticated ? 'discovery' : 'preflight')
 
-  const finish = async (password: string) => {
-    if (password) {
-      await api.post('/api/app/set-password', { password })
+  const finish = async ({ password, currentPassword = '' }: FinishChoice) => {
+    const body = setPasswordBody({ password, currentPassword })
+    if (body) {
+      // Changing an existing password needs the current one; on a fresh install it is empty.
+      await api.post('/api/app/set-password', body)
       // Log straight in, otherwise the very next request is blocked by the
       // password we just set and setup can never be marked complete.
       await api.post('/api/app/login', { password })
@@ -86,7 +91,7 @@ export default function SetupWizard({ onFinished, ringAlreadyAuthenticated }: Pr
           {step === 'discovery' && <DiscoveryStep onNext={() => setStep('cameras')} />}
           {step === 'cameras' && <CameraStep onNext={() => setStep('alerts')} />}
           {step === 'alerts' && <AlertsStep onNext={() => setStep('done')} />}
-          {step === 'done' && <DoneStep onFinish={finish} />}
+          {step === 'done' && <DoneStep onFinish={finish} passwordAlreadySet={passwordAlreadySet} />}
         </div>
       </div>
     </div>

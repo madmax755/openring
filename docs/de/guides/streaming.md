@@ -16,6 +16,10 @@ WebRTC-Video geht direkt vom Browser zu go2rtc auf Port **8555** (TCP und UDP). 
 
 Ein Hintergrund-Tab beendet das Live-Bild nach 30 Sekunden und startet es beim Zurückkommen neu; Akku-Kameras fragen nach 5 Minuten **Still watching?**. Die Ring-Sitzung einer Kamera bleibt nach dem letzten Zuschauer noch `STREAM_LINGER_SECONDS` (20 s) bestehen.
 
+## Gespeicherte Antworten {#saved-replies}
+
+Unter **Settings → Saved replies** eine kurze Nachricht aufnehmen, benennen und im Live-Bild über den Sprechblasen-Knopf unten rechts durch die Klingel abspielen. Die Aufnahme liegt auf dem Server (`data/webapp/replies/`), höchstens 20 Sekunden.
+
 ## Automatische Erkennung {#auto-discovery}
 
 Normalerweise musst du nichts einrichten. openring beobachtet MQTT und trägt jede Kamera automatisch in `config/go2rtc.yaml` ein. Stack starten, anmelden – nach wenigen Sekunden sind die Kameras da.
