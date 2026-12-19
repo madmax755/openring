@@ -47,9 +47,7 @@ export default function RepliesMenu({
 
   // The panel is a sibling of the button inside a box as wide as the picture.
   // Measuring it from the button alone made it a few dozen pixels wide.
-  const place = compact
-    ? 'inset-x-3 bottom-3'
-    : 'inset-x-3 bottom-[calc(var(--ctl-b,0.75rem)+0.75rem)]'
+  const place = compact ? 'inset-x-3 bottom-3' : 'inset-x-3 bottom-[calc(var(--ctl-b,0.75rem)+0.75rem)]'
   const size = compact ? 'h-11 w-11' : 'h-12 w-12'
   const icon = compact ? 'h-4 w-4' : 'h-5 w-5'
   const playing = playingId !== null
