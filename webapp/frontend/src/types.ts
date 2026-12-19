@@ -20,6 +20,16 @@ export interface Camera {
  */
 export type LiveState = 'ready' | 'setup' | 'reauth' | 'missing' | 'unsupported'
 
+/** A named audio clip recorded in the dashboard and played through the doorbell. */
+export interface CannedReply {
+  id: string
+  name: string
+  mime: string
+  size: number
+  duration_ms: number
+  created: string
+}
+
 export interface TalkStatus {
   enabled: boolean
   status: 'off' | 'ok' | 'reauth'
@@ -79,6 +89,7 @@ export interface RingEvent {
 }
 
 export interface Clip {
+  bookmarked?: boolean
   device_id: string
   filename: string
   path: string

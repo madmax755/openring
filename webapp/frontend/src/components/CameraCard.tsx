@@ -1,7 +1,8 @@
+import { useDebugMode } from '@/lib/debugReport'
 import { memo, useCallback, useEffect, useRef, useState } from 'react'
 import { Maximize2, Play, Square, VideoOff, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
-import TalkButton from '@/components/TalkButton'
+import LiveControls from '@/components/LiveControls'
 import LiveSetupPrompt from '@/components/camera/LiveSetupPrompt'
 import VideoPlayer from '@/components/camera/VideoPlayer'
 import { BatteryIndicator, LastActivity, SnapshotAge, WifiIndicator } from '@/components/camera/indicators'
@@ -58,6 +59,7 @@ function CameraCard({
   onSetUpLive,
   onLiveFailed,
 }: Props) {
+  const debugging = useDebugMode()
   const [active, setActive] = useState(false)
   const [expanded, setExpanded] = useState(false)
   const [stillWatching, setStillWatching] = useState(false)
@@ -364,6 +366,8 @@ function CameraCard({
             >
               {active ? (
                 <VideoPlayer
+                  key={debugging ? 'debug' : 'normal'}
+                  debugging={debugging}
                   streamName={camera.stream}
                   label={camera.name}
                   snapshotUrl={snapshotUrl}
@@ -476,7 +480,7 @@ function CameraCard({
                 is the same element, so expanding or collapsing mid-sentence
                 keeps talking. */}
               {active && hasPicture && (
-                <TalkButton label={camera.name} mediaRoot={dialogRef} link={talkLink} compact={!expanded} />
+                <LiveControls label={camera.name} mediaRoot={dialogRef} link={talkLink} compact={!expanded} />
               )}
 
               {active && stillWatching && (

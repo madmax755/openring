@@ -57,6 +57,7 @@ Checklist:
 - [ ] A line in `CHANGELOG.md` under `[Unreleased]`, written for users
 - [ ] Docs updated if you changed setup, configuration or a user-visible feature
 - [ ] Tried on a real Ring device if you touched streaming, recording, talk or Ring sign-in — and say which model in the PR
+- [ ] Screenshots in the pull request for a non-trivial UI change (before and after; phone width when the layout is the phone's)
 
 ## Architecture
 

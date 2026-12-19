@@ -31,6 +31,7 @@ from openring.routes import cameras as cameras_routes
 from openring.routes import events as events_routes
 from openring.routes import push as push_routes
 from openring.routes import recordings as recordings_routes
+from openring.routes import replies as replies_routes
 from openring.routes import ring as ring_routes
 from openring.routes import settings as settings_routes
 from openring.routes import setup as setup_routes
@@ -63,10 +64,12 @@ class CompressionMiddleware:
         self.gzip = GZipMiddleware(app, minimum_size=minimum_size, compresslevel=compresslevel)
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        path = scope.get("path", "")
         if (
             scope["type"] == "http"
-            and not scope["path"].startswith(_UNCOMPRESSED_PREFIXES)
-            and not scope["path"].endswith(_UNCOMPRESSED_SUFFIXES)
+            and not path.startswith(_UNCOMPRESSED_PREFIXES)
+            and not path.endswith(_UNCOMPRESSED_SUFFIXES)
+            and not (path.startswith("/api/replies/") and path.endswith("/audio"))
         ):
             await self.gzip(scope, receive, send)
         else:
@@ -117,6 +120,7 @@ for router in (
     settings_routes.router,
     push_routes.router,
     recordings_routes.router,
+    replies_routes.router,
     # Two-way talk through go2rtc's Ring source.
     talk.router,
 ):

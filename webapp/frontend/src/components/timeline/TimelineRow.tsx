@@ -1,6 +1,7 @@
 import { memo, useState } from 'react'
 import {
   Bell,
+  Bookmark,
   Download,
   Footprints,
   Image as ImageIcon,
@@ -47,6 +48,8 @@ const TimelineRow = memo(function TimelineRow({
   open,
   deleting,
   onToggle,
+  saving,
+  onBookmark,
   onDelete,
 }: {
   item: TimelineItem
@@ -55,6 +58,8 @@ const TimelineRow = memo(function TimelineRow({
   /** Path of the clip being deleted, if any. */
   deleting: string | null
   onToggle: () => void
+  saving: string | null
+  onBookmark: (clip: Clip) => Promise<void>
   onDelete: (clip: Clip) => void
 }) {
   const meta = KIND_META[item.kind]
@@ -233,6 +238,25 @@ const TimelineRow = memo(function TimelineRow({
                 {formatAbsoluteTime(clips.length > 1 ? clipStart(clip) || item.time : item.time)} ·{' '}
                 {formatBytes(clip.size)}
               </span>
+              <Button
+                size="icon"
+                variant="ghost"
+                className="h-11 w-11 rounded-full"
+                aria-label={clip.bookmarked ? 'Remove bookmark' : 'Bookmark recording'}
+                title={
+                  clip.bookmarked ? 'Remove bookmark and allow deletion' : 'Bookmark to protect from deletion'
+                }
+                disabled={saving !== null || deleting === clip.path}
+                onClick={() => {
+                  void onBookmark(clip)
+                }}
+              >
+                {saving === clip.path ? (
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                ) : (
+                  <Bookmark className={cn('h-4 w-4', clip.bookmarked && 'fill-current text-primary')} />
+                )}
+              </Button>
               <a
                 href={clipUrl(clip)}
                 download={clip.filename}
@@ -246,9 +270,9 @@ const TimelineRow = memo(function TimelineRow({
                 size="icon"
                 variant="ghost"
                 className="h-11 w-11 rounded-full text-destructive hover:bg-destructive/10 hover:text-destructive"
-                title="Delete recording"
+                title={clip.bookmarked ? 'Remove bookmark before deleting' : 'Delete recording'}
                 aria-label={`Delete ${clip.filename}`}
-                disabled={deleting === clip.path}
+                disabled={clip.bookmarked === true || saving === clip.path || deleting === clip.path}
                 onClick={() => onDelete(clip)}
               >
                 {deleting === clip.path ? (

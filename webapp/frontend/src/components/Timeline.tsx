@@ -33,20 +33,21 @@ const PAGE_SIZE = 40
 const FOLLOW_UP_AFTER_MS = [20_000, 80_000, 200_000, 380_000]
 const STALE_AFTER_MS = 60_000
 
-type KindFilter = 'all' | ActivityKind
+type KindFilter = 'all' | 'saved' | ActivityKind
 
 const KIND_FILTERS: { key: KindFilter; label: string }[] = [
   { key: 'all', label: 'All' },
   { key: 'ding', label: 'Rings' },
   { key: 'motion', label: 'Motion' },
   { key: 'person', label: 'People' },
+  { key: 'saved', label: 'Saved' },
 ]
 
 /** Enough to tell whether a re-read of the list brought anything new. */
 function signatureOf(clips: Clip[]): string {
   let bytes = 0
   for (const clip of clips) bytes += clip.size
-  return `${clips.length}:${clips[0]?.path ?? ''}:${bytes}`
+  return `${clips.length}:${clips[0]?.path ?? ''}:${bytes}:${JSON.stringify(clips.filter(c => c.bookmarked).map(c => c.path))}`
 }
 
 export default function Timeline({
@@ -160,6 +161,29 @@ export default function Timeline({
     if (visible && loadedAt.current && Date.now() - loadedAt.current > STALE_AFTER_MS) void load()
   }, [visible, load])
 
+  const [saving, setSaving] = useState<string | null>(null)
+  const toggleBookmark = useCallback(async (clip: Clip) => {
+    setSaving(clip.path)
+    setActionError(null)
+    try {
+      const { bookmarked } = await api.post<{ bookmarked: boolean }>(
+        `/api/recordings/${encodeURIComponent(clip.device_id)}/${encodeURIComponent(clip.filename)}/bookmark`,
+        { bookmarked: !clip.bookmarked },
+      )
+      ++loadSeq.current
+      setBusy(false)
+      setClips(prev => {
+        const next = prev?.map(c => (c.path === clip.path ? { ...c, bookmarked } : c)) ?? null
+        if (next) signature.current = signatureOf(next)
+        return next
+      })
+    } catch (err) {
+      setActionError(`Could not update bookmark: ${errorMessage(err, 'unknown error')}`)
+    } finally {
+      setSaving(null)
+    }
+  }, [])
+
   const deleteClip = useCallback(async (clip: Clip) => {
     if (!window.confirm(`Delete this recording (${clip.filename})? This cannot be undone.`)) return
     setDeleting(clip.path)
@@ -230,10 +254,14 @@ export default function Timeline({
 
   const filtered = useMemo(
     () =>
-      items.filter(
+      (kindFilter === 'saved'
+        ? items.map(i => ({ ...i, clips: i.clips.filter(c => c.bookmarked) }))
+        : items
+      ).filter(
         i =>
           (activeCamera === 'all' || i.device_id === activeCamera) &&
           (kindFilter === 'all' ||
+            (kindFilter === 'saved' && i.clips.length > 0) ||
             i.kind === kindFilter ||
             // "Motion" includes people: a person is motion with a label on it.
             (kindFilter === 'motion' && i.kind === 'person')),
@@ -296,7 +324,7 @@ export default function Timeline({
                 setLimit(PAGE_SIZE)
               }}
               className={cn(
-                "relative h-9 min-w-0 flex-1 rounded-lg px-2 text-[13px] after:absolute after:-inset-y-1 after:inset-x-0 after:content-[''] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                "relative h-9 min-w-0 flex-1 rounded-lg px-0.5 text-xs after:absolute after:-inset-y-1 after:inset-x-0 after:content-[''] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                 kindFilter === f.key
                   ? 'bg-card text-foreground shadow-card'
                   : 'text-muted-foreground hover:text-foreground',
@@ -395,6 +423,8 @@ export default function Timeline({
                     open={openKey === item.key}
                     deleting={deleting}
                     onToggle={() => setOpenKey(k => (k === item.key ? null : item.key))}
+                    saving={saving}
+                    onBookmark={toggleBookmark}
                     onDelete={onDeleteClip}
                   />
                 ))}

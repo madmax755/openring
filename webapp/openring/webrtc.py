@@ -1,13 +1,53 @@
-"""WebRTC ICE candidates for the browser."""
+"""WebRTC ICE candidates and optional TURN relay configuration for the browser."""
 
+import base64
 import contextlib
+import hashlib
+import hmac
 import logging
 import socket
+import time
 from dataclasses import dataclass
 
-from openring import config
+import httpx
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
+
+from openring import config, httpclient
 
 log = logging.getLogger(__name__)
+
+DEFAULT_STUN_URLS: tuple[str, ...] = (
+    "stun:stun.cloudflare.com:3478",
+    "stun:stun.l.google.com:19302",
+)
+
+
+class IceServer(BaseModel):
+    """One RTCIceServer entry returned to the browser."""
+
+    urls: list[str]
+    username: str | None = None
+    credential: str | None = None
+
+
+class IceServersResponse(BaseModel):
+    """Response payload for GET /api/webrtc/ice-servers."""
+
+    model_config = ConfigDict(populate_by_name=True)
+
+    ice_servers: list[IceServer] = Field(alias="iceServers")
+
+
+class _CloudflareIceServer(BaseModel):
+    urls: str | list[str]
+    username: str | None = None
+    credential: str | None = None
+
+
+class _CloudflareIceResponse(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    ice_servers: list[_CloudflareIceServer] | _CloudflareIceServer = Field(alias="iceServers")
 
 
 def _split_host(host_header: str) -> str:
@@ -26,9 +66,85 @@ def _split_host(host_header: str) -> str:
 @dataclass
 class _State:
     unresolved_hosts: str | None = None
+    cloudflare_cache: tuple[list[IceServer], float] | None = None
 
 
 state = _State()
+
+
+def clear_ice_cache() -> None:
+    """Drop cached Cloudflare TURN credentials (used by tests)."""
+    state.cloudflare_cache = None
+
+
+def _turn_hmac_credentials(secret: str, ttl: int, now: float | None = None) -> tuple[str, str]:
+    """Mint coturn REST API (use-auth-secret) time-limited credentials."""
+    expiry = int((time.time() if now is None else now) + ttl)
+    username = f"{expiry}:openring"
+    digest = hmac.new(secret.encode(), username.encode(), hashlib.sha1).digest()
+    credential = base64.b64encode(digest).decode("ascii")
+    return username, credential
+
+
+def _configured_turn_server() -> IceServer | None:
+    urls = [u.strip() for u in config.WEBRTC_TURN_URLS.split(",") if u.strip()]
+    if not urls:
+        return None
+    if config.WEBRTC_TURN_SECRET:
+        username, credential = _turn_hmac_credentials(
+            config.WEBRTC_TURN_SECRET, config.WEBRTC_TURN_TTL
+        )
+        return IceServer(urls=urls, username=username, credential=credential)
+    return IceServer(
+        urls=urls,
+        username=config.WEBRTC_TURN_USERNAME or None,
+        credential=config.WEBRTC_TURN_CREDENTIAL or None,
+    )
+
+
+async def _cloudflare_turn_servers() -> list[IceServer]:
+    key_id = config.CLOUDFLARE_TURN_KEY_ID
+    token = config.CLOUDFLARE_TURN_API_TOKEN
+    if not key_id or not token:
+        return []
+
+    now = time.monotonic()
+    cached = state.cloudflare_cache
+    if cached is not None and now < cached[1]:
+        return list(cached[0])
+
+    url = f"https://rtc.live.cloudflare.com/v1/turn/keys/{key_id}/credentials/generate-ice-servers"
+    try:
+        response = await httpclient.http_client().post(
+            url,
+            headers={"Authorization": f"Bearer {token}"},
+            json={"ttl": config.WEBRTC_TURN_TTL},
+        )
+        response.raise_for_status()
+        parsed = _CloudflareIceResponse.model_validate(response.json())
+    except (httpx.HTTPError, ValidationError, ValueError) as exc:
+        log.warning("Cloudflare TURN credential request failed: %s", type(exc).__name__)
+        return []
+
+    raw_list = parsed.ice_servers if isinstance(parsed.ice_servers, list) else [parsed.ice_servers]
+    servers: list[IceServer] = []
+    for item in raw_list:
+        urls = [item.urls] if isinstance(item.urls, str) else list(item.urls)
+        if urls:
+            servers.append(IceServer(urls=urls, username=item.username, credential=item.credential))
+    if servers:
+        state.cloudflare_cache = (servers, now + max(30.0, config.WEBRTC_TURN_TTL / 2))
+    return servers
+
+
+async def ice_servers() -> list[IceServer]:
+    """STUN defaults plus any configured TURN relay servers."""
+    servers: list[IceServer] = [IceServer(urls=list(DEFAULT_STUN_URLS))]
+    configured = _configured_turn_server()
+    if configured is not None:
+        servers.append(configured)
+    servers.extend(await _cloudflare_turn_servers())
+    return servers
 
 
 def _candidate_addresses(host: str) -> list[str] | None:

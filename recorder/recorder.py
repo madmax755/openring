@@ -16,6 +16,7 @@ half-written or broken file.
 """
 
 import base64
+import fcntl
 import heapq
 import http.client
 import io
@@ -228,8 +229,22 @@ def free_bytes(path: Path) -> int:
         return -1
 
 
+def _delete_unbookmarked(path: Path) -> bool:
+    # The webapp locks the same clip when changing its bookmark.
+    # NFS requires a writable descriptor for LOCK_EX. r+b preserves the video.
+    with path.open("r+b") as clip:
+        fcntl.flock(clip, fcntl.LOCK_EX)
+        # Only a confirmed missing marker permits deletion, even on a flaky NAS.
+        try:
+            path.with_suffix(".mp4.bookmark").lstat()
+        except FileNotFoundError:
+            path.unlink()
+            return True
+        return False
+
+
 def _all_clips() -> Iterator[tuple[float, int, Path]]:
-    """Yield (mtime, size, path) for every finished clip."""
+    """Yield (mtime, size, path) for every evictable finished clip."""
     try:
         device_dirs = [d for d in os.scandir(VIDEO_PATH) if d.is_dir()]
     except OSError:
@@ -244,7 +259,8 @@ def _all_clips() -> Iterator[tuple[float, int, Path]]:
                         stat = entry.stat()
                     except OSError:
                         continue
-                    yield stat.st_mtime, stat.st_size, Path(entry.path)
+                    if not Path(entry.path + ".bookmark").exists():
+                        yield stat.st_mtime, stat.st_size, Path(entry.path)
         except OSError:
             continue
 
@@ -287,8 +303,7 @@ def make_room(device_id: str) -> bool:
         deleted = 0
         for path in plan:
             try:
-                path.unlink()
-                deleted += 1
+                deleted += _delete_unbookmarked(path)
             except OSError as exc:
                 log.warning("[%s] could not delete %s: %s", device_id, path.name, exc)
         log.warning(
@@ -1336,11 +1351,13 @@ def sweep_once() -> tuple[int, int]:
                     stat = entry.stat()
                     if is_part or stat.st_size < MIN_CLIP_BYTES:
                         if idle and stat.st_mtime < stale:
-                            Path(entry.path).unlink()
-                            leftovers += 1
+                            if is_part:
+                                Path(entry.path).unlink()
+                                leftovers += 1
+                            else:
+                                leftovers += _delete_unbookmarked(Path(entry.path))
                     elif cutoff is not None and stat.st_mtime < cutoff:
-                        Path(entry.path).unlink()
-                        expired += 1
+                        expired += _delete_unbookmarked(Path(entry.path))
                 except OSError:
                     continue
     if expired:

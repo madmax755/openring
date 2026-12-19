@@ -12,6 +12,13 @@
 
 services:
 
+  # Ring receives H.265 packets but sends viewers an empty H.264 track
+  # (go2rtc issue #1961). See Troubleshooting before enabling.
+  # go2rtc:
+  #   build: ./go2rtc
+  #   image: ring-off-go2rtc:1.10.0-h264
+  #   pull_policy: build
+
   # ── Recordings on a NAS ─────────────────────────────────────────────────────
   # Both services need the same folder: the recorder writes the clips, the
   # webapp lists, plays and deletes them. Changing only the recorder leaves the
