@@ -105,7 +105,9 @@ function FakeWebSocketCtor(url: string): FakeWebSocket {
     close(code = 1000) {
       if (ws.readyState === 3) return
       ws.readyState = 3
-      ws.dispatchEvent(new CloseEvent('close', { code }))
+      // Vitest's Node worker may not define CloseEvent; the handler only needs `code`.
+      const ev: Event & { code: number } = Object.assign(new Event('close'), { code })
+      ws.dispatchEvent(ev)
     },
   })
   sockets.push(ws)

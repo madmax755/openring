@@ -113,7 +113,7 @@ export default function Dashboard({ onConnectionRefused }: Props) {
   const camerasRef = useLatest(cameras)
   // Arrival time of the latest snapshot message per device.
   const snapshotSeen = useRef<Record<string, number>>({})
-  const resyncTimer = useRef<ReturnType<typeof setTimeout>>()
+  const resyncTimer = useRef<ReturnType<typeof setTimeout>>(undefined)
   const loadSeq = useRef(0)
   const activityRef = useRef<HTMLElement | null>(null)
 
