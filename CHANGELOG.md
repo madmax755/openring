@@ -11,6 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Saved replies** — record a short named message in Settings → Saved replies and play it through the doorbell from the speech-bubble button at the bottom-right of a playing live view. Stored in `data/webapp/replies/`.
 
+### Changed
+
+- Dashboard frontend now runs on React 19, lucide-react 1.x, and newer Radix UI packages. `tailwind-merge` stays on v2 while the app is still on Tailwind CSS v3.
+
 ### Fixed
 
 - Setup wizard: re-running setup on an install that already has a dashboard password no longer fails at the last step with "Current password is incorrect". The last step now offers **Keep current password and finish**, with an optional **Change password** that asks for the current password. **Continue without a password** is only shown when no password is set. The **Run setup again** confirmation now says that the password and Ring sign-in are kept.

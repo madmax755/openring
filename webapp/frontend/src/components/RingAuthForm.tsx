@@ -61,7 +61,7 @@ export default function RingAuthForm({ onSuccess, target = 'ring-mqtt' }: Props)
     }
   }
 
-  async function handleLogin(e: React.FormEvent) {
+  async function handleLogin(e: React.SubmitEvent<HTMLFormElement>) {
     e.preventDefault()
     setLoading(true)
     setError('')
@@ -74,7 +74,7 @@ export default function RingAuthForm({ onSuccess, target = 'ring-mqtt' }: Props)
     }
   }
 
-  async function handleVerify(e: React.FormEvent) {
+  async function handleVerify(e: React.SubmitEvent<HTMLFormElement>) {
     e.preventDefault()
     setLoading(true)
     setError('')
