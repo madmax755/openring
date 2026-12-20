@@ -42,6 +42,8 @@ Clips: `data/videos/<device_id>/`. See [Recording & NAS](/guides/recording).
 | Ring sign-in for go2rtc | done by the setup wizard | Separate from ring-mqtt's; stored in `data/webapp/talk-auth.json`. **Set up live view** / **Sign in again** when missing or refused; **Remove sign-in** forgets it |
 | Start live view automatically | on | `live_autostart`. When the dashboard is visible, start one live view: the camera a link named, otherwise the first |
 
+To browse recordings without waking a battery camera each time you open the dashboard, turn off **Start live view automatically** and select **Save**. You can still start a camera with **Watch live**.
+
 Talk needs HTTPS for the microphone. See [Live streaming](/guides/streaming), [Phone](/guide/phone#two-way-talk-microphone) and the [design notes](/development/two-way-talk).
 
 ## Saved replies

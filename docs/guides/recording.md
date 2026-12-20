@@ -1,6 +1,16 @@
 # Recording & NAS
 
-The **recorder** service listens for motion and doorbell events on MQTT and saves a clip with ffmpeg for each one. The webapp lists, plays and deletes them in the **Recordings** panel (bottom bar on phones).
+The **recorder** service listens for motion and doorbell events on MQTT and saves clips locally. Open **Activity** to browse them. On a phone, tap **Activity** in the bottom bar.
+
+## Find a recording
+
+1. Choose **All dates** beside **Activity**. The number under each date counts matching timeline rows. A visit with several clips counts once.
+2. Use the arrows to skip to the previous or next month with matches, or choose a month by name. Select a highlighted day to see its activity.
+3. Tap a recording to play it. Use the **×** beside the date to return to all dates and keep your other filters.
+
+You can filter by event type, **Saved**, visitor or camera before opening the calendar. The calendar counts update with those filters. The three summary cards always show totals for the whole selected day, or today when viewing all dates.
+
+Dates follow the time zone of the phone or computer viewing the dashboard. A visit that crosses midnight stays on the day it started. A notification's **See event** action clears the filters to open that visit.
 
 ## What gets recorded
 
@@ -37,7 +47,7 @@ Filenames use the container's local time — set [`TZ`](/configuration/environme
 
 ## Store recordings on a NAS
 
-Point **both** the recorder and the webapp at your NAS mount. The recorder writes the clips, the webapp lists, plays and deletes them. If only the recorder moves, clips are saved but the Recordings panel stays empty.
+Point **both** the recorder and the webapp at your NAS mount. The recorder writes the clips and the webapp lists, plays and deletes them. If only the recorder moves, new clips are saved but do not appear in Activity.
 
 Put this in `docker-compose.override.yml`, not in `docker-compose.yml`, so updates keep working:
 

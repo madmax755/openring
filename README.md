@@ -38,7 +38,7 @@ German translations for older pages live under [`docs/de/`](docs/de/). New Engli
 - **[Known faces](docs/configuration/settings.md#known-faces)** — match visitors locally, find their clips by name, and optionally play a saved reply when they arrive or ring
 - **One event per visit** — motion walking up and the ring seconds later are one event (and usually one clip); `EVENT_MERGE_WINDOW` (default 60 s)
 - **Motion & ding recording** — clips on disk, per-type toggles and retention
-- **Recordings browser** — play and delete clips from the UI
+- **[Activity calendar](docs/guides/recording.md#find-a-recording)** — jump to a day, filter by camera or visitor, and play, bookmark or download clips
 - **Push notifications** — Web Push, plus optional ntfy / Gotify. A tap opens that camera live (Talk ready); **See event** opens the clip
 - **Two-way talk** (beta) — microphone over HTTPS; **Talk** on the card live view and the large view, on the live view's own connection
 - **Auto-discovery** — cameras from MQTT added to go2rtc automatically
