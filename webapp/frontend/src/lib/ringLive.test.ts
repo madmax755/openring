@@ -6,6 +6,7 @@ import {
   clearIceServersCache,
   fingerprint,
   loadIceServers,
+  stopLiveWhenHidden,
 } from '@/lib/ringLive'
 
 const sdp = (line: string) =>
@@ -225,7 +226,7 @@ async function startAnsweredLive(video: HTMLVideoElement): Promise<RingLive> {
   return live
 }
 
-describe('RingLive talk reconnection', () => {
+describe('RingLive connection lifecycle', () => {
   beforeEach(() => {
     sockets = []
     peers = []
@@ -239,6 +240,38 @@ describe('RingLive talk reconnection', () => {
 
   afterEach(() => {
     vi.unstubAllGlobals()
+  })
+
+  it('closes both live connections during the visibility event', async () => {
+    const video = Object.assign(new EventTarget(), makeVideo())
+    const doc = Object.assign(new EventTarget(), { hidden: false, pictureInPictureElement: null })
+    vi.stubGlobal('document', doc)
+    vi.stubGlobal('window', new EventTarget())
+    const live = await startAnsweredLive(video)
+    const unlisten = stopLiveWhenHidden(video, () => live.close())
+    doc.hidden = true
+    doc.dispatchEvent(new Event('visibilitychange'))
+    expect(sockets[0]?.readyState).toBe(FakeWebSocketCtor.CLOSED)
+    expect(peers[0]?.closed).toBe(true)
+    unlisten()
+  })
+
+  it('keeps the Picture-in-Picture player alive until it closes', () => {
+    const video = Object.assign(new EventTarget(), makeVideo())
+    const doc: EventTarget & { hidden: boolean; pictureInPictureElement: HTMLVideoElement | null } =
+      Object.assign(new EventTarget(), {
+        hidden: true,
+        pictureInPictureElement: video,
+      })
+    vi.stubGlobal('document', doc)
+    vi.stubGlobal('window', new EventTarget())
+    const stop = vi.fn<(reason?: string) => void>()
+    const unlisten = stopLiveWhenHidden(video, stop)
+    expect(stop).not.toHaveBeenCalled()
+    doc.pictureInPictureElement = null
+    video.dispatchEvent(new Event('leavepictureinpicture'))
+    expect(stop).toHaveBeenCalledOnce()
+    unlisten()
   })
 
   it('reconnects with the microphone attached when /ws/ring closed before Talk', async () => {

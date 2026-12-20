@@ -115,6 +115,21 @@ export interface RingLiveHandlers {
   onFail(reason: string, code?: string): void
 }
 
+/** Close the media and signalling before the browser can suspend the page. */
+export function stopLiveWhenHidden(video: HTMLVideoElement | null, stop: (reason?: string) => void) {
+  const listeners = new AbortController()
+  const options = { signal: listeners.signal }
+  const onVisibility = () => {
+    if (document.hidden && (!video || document.pictureInPictureElement !== video))
+      stop('Stream stopped while this tab was in the background.')
+  }
+  document.addEventListener('visibilitychange', onVisibility, options)
+  video?.addEventListener('leavepictureinpicture', onVisibility, options)
+  window.addEventListener('pagehide', () => stop(), options)
+  onVisibility()
+  return () => listeners.abort()
+}
+
 /** The DTLS fingerprint an SDP declares ("sha-256 AB:CD:…"); '' when there is none.
  *  The same fingerprint in a later answer means the same connection. */
 export function fingerprint(sdp: string | undefined): string {

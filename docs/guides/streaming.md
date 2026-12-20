@@ -18,7 +18,7 @@ A camera's Ring session is shared by everyone watching it and kept up for [`STRE
 
 ## Battery safeguards
 
-- A tab in the background stops the live view after 30 seconds (not in Picture-in-Picture). Coming back starts it again if the dashboard starts live views by itself.
+- The browser closes the live view as soon as the dashboard goes into the background, including when you lock your phone. Picture-in-Picture keeps playing until you close it. Coming back starts the live view again if auto-start is enabled.
 - Battery cameras ask **Still watching?** after 5 minutes and stop a minute later unless you answer.
 - **Stop** ends it; it stays stopped while the tab stays open in front of you.
 

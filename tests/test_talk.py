@@ -1253,6 +1253,12 @@ def test_reset_drops_unconfirmed_stream_even_before_previous_viewer_leaves(
         assert second is not first
         await s.ensure_registered(second)
 
+        # A late answer from the old viewer must not reopen a hold on the
+        # new stream under the discarded entry.
+        s.keep_alive(first)
+        assert first.hold is None
+        s.keep_alive(second)
+
         # The old viewer leaving afterwards must not disturb the new stream.
         s.leave(first)
         assert s.streams["front_door_ring"] is second
@@ -1261,6 +1267,7 @@ def test_reset_drops_unconfirmed_stream_even_before_previous_viewer_leaves(
         await s.close_all()
 
     asyncio.run(scenario())
-    assert no_hold[0].closed
+    assert len(no_hold) == 2
+    assert all(hold.closed for hold in no_hold)
     assert len(calls_of(go2rtc, "PATCH")) == 2
     assert calls_of(go2rtc, "DELETE") == [{"src": "front_door_ring"}, {"src": "front_door_ring"}]

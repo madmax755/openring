@@ -334,8 +334,8 @@ which runs `target: "talk"` (email, password, code).
 - Why one: every live view is a Ring session that wakes a battery doorbell and
   keeps it awake; starting every camera would multiply that for views nobody
   asked for. The others start with their button.
-- The safeguards stay: a hidden tab stops the view after 30 s (not in
-  Picture-in-Picture) and the next *visible* starts it again; battery cameras
+- The browser closes media and signalling when the tab becomes hidden, while
+  Picture-in-Picture keeps playing. Returning to the dashboard can auto-start the view. Battery cameras
   ask *Still watching?* after 5 minutes and stop a minute later; **Stop** ends
   it and it stays stopped while the tab stays visible; the backend keeps the
   Ring session for the 20 s linger, so a quick reload is instant.

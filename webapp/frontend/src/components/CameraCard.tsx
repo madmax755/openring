@@ -41,10 +41,7 @@ interface Props {
   onLiveFailed?: () => void
 }
 
-// A live view keeps a battery doorbell awake for as long as it runs. Nobody
-// watches a hidden tab, and a visible one is asked now and then whether
-// anyone is still there.
-const HIDDEN_STOP_AFTER_MS = 30_000
+// A live view keeps a battery doorbell awake for as long as it runs.
 const STILL_WATCHING_AFTER_MS = 5 * 60_000
 const STILL_WATCHING_GRACE_MS = 60_000
 
@@ -77,7 +74,6 @@ function CameraCard({
   const live = camera.live ?? 'ready'
   const canPlay = live === 'ready'
   const dialogRef = useRef<HTMLDivElement | null>(null)
-  const cardRef = useRef<HTMLElement | null>(null)
   const expandButtonRef = useRef<HTMLButtonElement | null>(null)
   const aspect = useAspect(camera.stream)
   const visible = useDocumentVisible()
@@ -195,60 +191,6 @@ function CameraCard({
     wasExpanded.current = expanded
   }, [expanded])
 
-  // Hidden tab: after half a minute the live view is ended for real (the Ring
-  // session follows after the backend's linger). Shown again, the dashboard
-  // starts it again if it starts live views by itself; otherwise Play does.
-  useEffect((): EffectCleanup => {
-    if (!active) return undefined
-    let hiddenAt = document.hidden ? Date.now() : 0
-    let timer: ReturnType<typeof setTimeout> | undefined
-    // Picture-in-Picture hides the tab while the stream is still being watched.
-    const inPip = () => {
-      const pip = document.pictureInPictureElement
-      return !!pip && !!cardRef.current?.contains(pip)
-    }
-    const halt = () => {
-      if (inPip()) return // re-armed when the PiP window closes
-      stop('Stream stopped while this tab was in the background.')
-    }
-    const arm = () => {
-      timer = setTimeout(halt, HIDDEN_STOP_AFTER_MS)
-    }
-    const onVisibility = () => {
-      clearTimeout(timer)
-      if (document.hidden) {
-        hiddenAt = Date.now()
-        arm()
-      } else {
-        // Background timers are throttled, sometimes frozen: check the clock too.
-        if (hiddenAt && Date.now() - hiddenAt >= HIDDEN_STOP_AFTER_MS && !inPip()) halt()
-        hiddenAt = 0
-      }
-    }
-    // PiP closed while the tab is still in the background: the viewer has
-    // stopped watching now, so the countdown starts from here.
-    const onLeavePip = () => {
-      if (!document.hidden) return
-      clearTimeout(timer)
-      hiddenAt = Date.now()
-      arm()
-    }
-    const onPageHide = () => stop()
-    const card = cardRef.current
-    if (hiddenAt) arm()
-    document.addEventListener('visibilitychange', onVisibility)
-    window.addEventListener('pagehide', onPageHide)
-    // Fired on the <video>; listened for in the capture phase so it is seen
-    // whether or not the event bubbles in this browser.
-    card?.addEventListener('leavepictureinpicture', onLeavePip, true)
-    return () => {
-      clearTimeout(timer)
-      document.removeEventListener('visibilitychange', onVisibility)
-      window.removeEventListener('pagehide', onPageHide)
-      card?.removeEventListener('leavepictureinpicture', onLeavePip, true)
-    }
-  }, [active, stop])
-
   // Visible tab, battery camera: ask after a while, stop if nobody answers.
   // Mains-powered cameras are left alone — a wall tablet showing the front
   // door all day is a fair use of one.
@@ -281,10 +223,7 @@ function CameraCard({
   )
 
   return (
-    <article
-      ref={cardRef}
-      className="group relative w-full overflow-hidden rounded-2xl border border-border bg-card shadow-card"
-    >
+    <article className="group relative w-full overflow-hidden rounded-2xl border border-border bg-card shadow-card">
       {/* These two wrappers are always rendered so the player keeps its place
           in the tree; expanded, they become the backdrop and the dialog. No
           transform or filter may sit on them or above them: either would make
@@ -374,6 +313,7 @@ function CameraCard({
                   onPictureChange={setHasPicture}
                   onTalkLink={setTalkLink}
                   onFailed={onFailed}
+                  onStop={stop}
                 />
               ) : live !== 'ready' ? (
                 <div className="relative h-full w-full">

@@ -501,6 +501,7 @@ class RtspKeepAlive:
             asyncio.create_task(self._drain(reader)),
             asyncio.create_task(self._keepalive()),
         ]
+        log.info("Ring live view opened the RTSP keep-alive for %s", self.name)
         return True
 
     async def _describe(self) -> tuple[asyncio.StreamReader | None, str]:
@@ -544,6 +545,8 @@ class RtspKeepAlive:
         )
 
     def close(self) -> None:
+        if self.is_open:
+            log.info("Ring live view released the RTSP keep-alive for %s", self.name)
         for task in self._tasks:
             task.cancel()
         self._tasks = []
@@ -630,6 +633,10 @@ class _Sessions:
 
     def keep_alive(self, entry: RingStream) -> None:
         """The Ring session is up: hold it through the linger period too."""
+        # An answer can arrive after a retry replaced this entry. A hold
+        # opened now would target the new stream and outlive its cleanup.
+        if self.streams.get(entry.name) is not entry:
+            return
         if entry.hold_task is not None and not entry.hold_task.done():
             return
         if entry.hold is not None and entry.hold.is_open:
@@ -663,7 +670,7 @@ class _Sessions:
         if entry.hold_task is not None and not entry.hold_task.done():
             entry.hold_task.cancel()
         if entry.hold is not None:
-            entry.hold.close()  # go2rtc stops the Ring producer
+            entry.hold.close()
         entry.hold = entry.hold_task = None
         task = asyncio.ensure_future(_unregister(entry.name))
         self.removing[entry.name] = task

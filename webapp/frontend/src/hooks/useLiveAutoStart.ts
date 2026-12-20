@@ -12,9 +12,8 @@ export interface AutoStartRequest {
 
 /**
  * Auto-start: whenever the dashboard is visible — opened, or shown again
- * after the tab was in the background (where the card stops its live view
- * after 30 s) — start ONE live view: the camera a link or notification
- * named, otherwise the first that can play. Each live view is a Ring session
+ * after the tab was in the background — start ONE live view: the camera a link
+ * or notification named, otherwise the first that can play. Each live view is a Ring session
  * that wakes a battery doorbell and keeps it awake, so several cameras are
  * never started at once; the others start with a tap. A deep link waiting
  * for the camera list (`linkPending`) goes first: it opens its own camera large.
