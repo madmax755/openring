@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { buildTimeline, clipSeconds, countToday, eventKind, faceLabel } from '@/lib/timeline'
+import { countDay } from '@/lib/activityDates'
+import { buildTimeline, clipSeconds, eventKind, faceLabel } from '@/lib/timeline'
 import type { Clip, RingEvent } from '@/types'
 
 const event = (id: string, timestamp: string, extra: Partial<RingEvent> = {}): RingEvent => ({
@@ -299,11 +300,12 @@ describe('buildTimeline: visits', () => {
   })
 })
 
-describe('countToday', () => {
-  it('counts only today, and person events as motion too', () => {
+describe('countDay', () => {
+  it('counts only the selected day, and person events as motion too', () => {
     const now = new Date(2026, 0, 2, 12, 0).getTime()
     const items = buildTimeline(
       [
+        event('newer', new Date(2026, 0, 3).toISOString()),
         event('d', new Date(2026, 0, 2, 11, 0).toISOString(), { kind: 'ding' }),
         event('p', new Date(2026, 0, 2, 10, 0).toISOString(), { person_detected: true }),
         event('m', new Date(2026, 0, 2, 9, 0).toISOString()),
@@ -311,7 +313,7 @@ describe('countToday', () => {
       ],
       [],
     )
-    expect(countToday(items, now)).toEqual({ ding: 1, motion: 2, person: 1 })
+    expect(countDay(items, now)).toEqual({ ding: 1, motion: 2, person: 1 })
   })
 
   it('counts a visit once, by its most important part', () => {
@@ -323,7 +325,7 @@ describe('countToday', () => {
       ],
       [],
     )
-    expect(countToday(items, now)).toEqual({ ding: 1, motion: 0, person: 0 })
+    expect(countDay(items, now)).toEqual({ ding: 1, motion: 0, person: 0 })
   })
 })
 
@@ -352,7 +354,7 @@ describe('visit faces', () => {
     expect(items[0]?.clips[0]?.bookmarked).toBe(true)
     expect(items[0]?.auto_reply).toBe('sent')
     expect(faceLabel(items[0]!, { ben: 'Ben', sam: 'Sam' })).toBe('Looks like Ben, Sam')
-    expect(countToday(items, now)).toEqual({ ding: 1, motion: 0, person: 1 })
+    expect(countDay(items, now)).toEqual({ ding: 1, motion: 0, person: 1 })
   })
 
   it('shows updated names on standalone recordings and drops forgotten names', () => {

@@ -269,28 +269,3 @@ export function buildTimeline(events: RingEvent[], clips: Clip[]): TimelineItem[
   items.sort((a, b) => b.time - a.time)
   return items
 }
-
-export interface DayCounts {
-  ding: number
-  motion: number
-  person: number
-}
-
-/** Counts for the calendar day containing `now`. Person events count as motion too. */
-export function countToday(items: TimelineItem[], now: number): DayCounts {
-  const start = new Date(now)
-  start.setHours(0, 0, 0, 0)
-  const from = start.getTime()
-  const counts = { ding: 0, motion: 0, person: 0 }
-  for (const item of items) {
-    if (item.time < from) break // sorted newest first
-    if (item.kind === 'ding') {
-      counts.ding++
-      if (item.face_detected) counts.person++
-    } else {
-      counts.motion++
-      if (item.kind === 'person') counts.person++
-    }
-  }
-  return counts
-}
