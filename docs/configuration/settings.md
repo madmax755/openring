@@ -60,6 +60,16 @@ New visits use the event picture and, when available, a second frame about three
 
 Look for **Looks like Ben** on camera cards, in-app alerts and timeline rows. Use **All visitors** in Activity to filter by name. A detected face without a clear match is labeled **Unrecognized face**. Names stay out of phone push messages and webhooks.
 
+### Add a face from a recording
+
+1. In **Activity**, open a clip. Choose **Saved** to find bookmarked clips. Seek to a clear view of someone who has agreed to be added, then select **Add face**. This pauses the clip at that frame.
+2. Tap or drag the square over one face. Use **Crop size** to leave a little room around the head. Check the preview. On a keyboard, use the arrow keys to move the square.
+3. Enter a name and select **Save face**, or choose someone under **Add to** and select **Add photo**. For a group, choose **Add another face** to reuse the same frame.
+
+You can also open an event picture in **Activity** or use the face icon beside the camera name on a snapshot or live camera card. The live stream keeps playing while you edit the frozen picture.
+
+Only the crop goes to your server when you save. The original recording and its labels stay as they were. Saving a face leaves recognition and reply settings unchanged. To match future visits, turn on **Settings → Known faces → Recognize visitors**.
+
 ### Automatic playback
 
 The server sends the reply through the camera that saw the person, even with the dashboard closed. Set up **Live view & talk** for that camera. Use the updated Compose file so go2rtc can read `./data/webapp/replies` at `/replies` read-only. If you moved the reply folder, update that mount as well.

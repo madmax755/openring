@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Switch } from '@/components/ui/switch'
 import { api, errorMessage } from '@/lib/api'
+import { MAX_FACE_PHOTOS, saveFacePhoto } from '@/lib/faces'
 import type { Camera, CannedReply, FaceLibrary, KnownPerson } from '@/types'
 
 type Choices = { cameras: Camera[]; replies: CannedReply[] | null }
@@ -175,9 +176,7 @@ function AddPerson({
 
   async function add() {
     if (!photo || !name.trim()) return
-    const result = await change(() =>
-      api.postBlob('/api/faces', photo, { 'X-Face-Name': encodeURIComponent(name.trim()) }),
-    )
+    const result = await change(() => saveFacePhoto(photo, { name }))
     const added = result?.people.at(-1)
     if (added) onAdded(added.id)
   }
@@ -197,7 +196,7 @@ function AddPerson({
       <Field
         id="face-photo"
         label="Reference photo"
-        hint="One clear face, looking at the camera. JPEG, PNG or WebP up to 8 MB."
+        hint="One clear face. JPEG, PNG or WebP up to 8 MB. You can also open a clip in Activity and choose Add face."
       >
         <Input
           id="face-photo"
@@ -268,7 +267,7 @@ function EditPerson({
       <Field id="edit-person" label="Name">
         <Input id="edit-person" value={name} maxLength={40} onChange={e => setName(e.target.value)} />
       </Field>
-      {person.photo_count < 5 && (
+      {person.photo_count < MAX_FACE_PHOTOS && (
         <Field
           id="extra-photo"
           label="Add another photo"
@@ -283,7 +282,7 @@ function EditPerson({
             onChange={e => {
               const photo = e.target.files?.[0]
               e.target.value = ''
-              if (photo) void change(() => api.postBlob(`${url}/photos`, photo))
+              if (photo) void change(() => saveFacePhoto(photo, { personId: person.id }))
             }}
           />
         </Field>

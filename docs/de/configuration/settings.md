@@ -42,6 +42,10 @@ Siehe [Push-Benachrichtigungen](/de/guides/notifications).
 
 Die Gesichtserkennung ist zunächst ausgeschaltet. Aktiviere **Settings → Known faces → Recognize visitors**. Füge mit Zustimmung der Person ihren Namen und ein Foto mit genau einem gut erkennbaren Gesicht hinzu. Pro Person sind bis zu fünf Bilder möglich. Die Auswertung erfolgt lokal mit YuNet und SFace. Nach der Auswertung speichert der Server nur die Merkmale des Gesichts, den Namen und die Regel in `data/webapp/faces.json`.
 
+Öffne unter **Activity** eine Aufnahme oder ein Ereignisbild. Unter **Saved** findest du Aufnahmen mit Lesezeichen. Wähle **Add face**, um das Video anzuhalten. Verschiebe den Rahmen auf ein Gesicht und prüfe den Ausschnitt mit **Crop size**. Gib einen Namen ein und wähle **Save face** oder füge mit **Add to → Add photo** ein weiteres Foto zu einer bekannten Person hinzu. Mit **Add another face** kannst du dasselbe Standbild erneut verwenden.
+
+Das Gesichtssymbol neben dem Kameranamen funktioniert auch mit einem Schnappschuss oder dem laufenden Livebild. Erst beim Speichern wird der gewählte Ausschnitt an deinen Server gesendet. Die Aufnahme, ihre Zuordnungen und die Einstellungen für die Gesichtserkennung bleiben unverändert.
+
 Bei Bewegung oder Klingeln wertet openring das Ereignisbild und, falls verfügbar, etwa drei Sekunden später ein weiteres Bild aus. Über **All visitors** kannst du neue Aufnahmen nach Namen filtern. **Forget** entfernt die Person, ihre Zuordnungen und die Regel. Aufnahmen und Vorschaubilder bleiben erhalten.
 
 Unter **Saved replies** kannst du eine Antwort aufnehmen. Öffne danach den Eintrag der Person, wähle unter **Automatic reply** die Antwort, den Auslöser und bei Bedarf eine einzelne Kamera. Bestätige mit **Save changes**. Die Wiedergabe funktioniert bei geschlossenem Dashboard. Dafür müssen die Live-Ansicht eingerichtet und das Verzeichnis `./data/webapp/replies` wie in der aktuellen Compose-Datei unter `/replies` für go2rtc lesbar sein.
