@@ -61,7 +61,7 @@ const TimelineRow = memo(function TimelineRow({
   open: boolean
   /** Path of the clip being deleted, if any. */
   deleting: string | null
-  onToggle: () => void
+  onToggle: (key: string) => void
   saving: string | null
   onBookmark: (clip: Clip) => Promise<void>
   onDelete: (clip: Clip) => void
@@ -85,6 +85,12 @@ const TimelineRow = memo(function TimelineRow({
   const openable = !!clip || !!thumb
   const time = formatClockTime(item.time)
 
+  function toggle() {
+    setFailed(false)
+    if (!open) setClipIndex(0)
+    onToggle(item.key)
+  }
+
   return (
     <li
       data-key={item.key}
@@ -94,7 +100,7 @@ const TimelineRow = memo(function TimelineRow({
         {thumb ? (
           <button
             type="button"
-            onClick={onToggle}
+            onClick={toggle}
             tabIndex={-1}
             aria-hidden
             className="relative h-12 w-18 shrink-0 overflow-hidden rounded-xl bg-muted"
@@ -158,11 +164,7 @@ const TimelineRow = memo(function TimelineRow({
                     ? `Play clip from ${time}`
                     : `Show picture from ${time}`
             }
-            onClick={() => {
-              setFailed(false)
-              if (!open) setClipIndex(0)
-              onToggle()
-            }}
+            onClick={toggle}
           >
             {open ? (
               <X className="h-4 w-4" />

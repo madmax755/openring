@@ -70,6 +70,9 @@ export default function Timeline({
   const [actionError, setActionError] = useState<string | null>(null)
   // The one row that is open: its clip playing, or its picture shown large.
   const [openKey, setOpenKey] = useState<string | null>(null)
+  const toggleRow = useCallback((key: string) => {
+    setOpenKey(current => (current === key ? null : key))
+  }, [])
   const [deleting, setDeleting] = useState<string | null>(null)
   const [personFilter, setPersonFilter] = useState('')
   const [cameraFilter, setCameraFilter] = useState('all')
@@ -458,7 +461,7 @@ export default function Timeline({
                     name={showCameraName ? cameraName(cameras, item.device_id) : null}
                     open={openKey === item.key}
                     deleting={deleting}
-                    onToggle={() => setOpenKey(k => (k === item.key ? null : item.key))}
+                    onToggle={toggleRow}
                     saving={saving}
                     onBookmark={toggleBookmark}
                     onDelete={onDeleteClip}
