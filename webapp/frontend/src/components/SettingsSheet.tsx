@@ -28,6 +28,7 @@ import { ThemeSegmented } from '@/components/ThemeToggle'
 import { useLatest } from '@/hooks/useLatest'
 import { api, errorMessage } from '@/lib/api'
 import { isIos, isStandalone, promptInstall, usePwa } from '@/lib/pwa'
+import { settingsPayload } from '@/lib/settingsPayload'
 import { seedSnooze } from '@/lib/snooze'
 import { parseLeadingInt, type EffectCleanup } from '@/lib/utils'
 import { APP_AUTHOR, APP_NAME, APP_REPO, APP_VERSION, APP_YEAR } from '@/version'
@@ -43,20 +44,6 @@ interface Props {
   cameras?: Camera[]
 }
 
-// Notification rules from the push contract. Posted back only when the server
-// sent them, so an older backend is not handed keys it does not know.
-const OPTIONAL_KEYS = [
-  'notify_on_person',
-  'notify_motion_cooldown',
-  'quiet_hours_enabled',
-  'quiet_hours_start',
-  'quiet_hours_end',
-  'quiet_hours_allow_ding',
-  'quiet_hours_tz',
-  'notify_muted_cameras',
-  'dashboard_url',
-] as const
-
 type Toggle =
   | 'record_motion'
   | 'record_ding'
@@ -64,25 +51,6 @@ type Toggle =
   | 'notify_on_ding'
   | 'notify_on_low_battery'
   | 'notify_on_connection_lost'
-
-/** Exactly what POST /api/settings receives; also what "unsaved changes" compares. */
-function payload(settings: Settings) {
-  return {
-    record_motion: settings.record_motion,
-    record_ding: settings.record_ding,
-    record_duration: settings.record_duration,
-    retention_days: settings.retention_days,
-    notify_url: settings.notify_url,
-    notify_on_motion: settings.notify_on_motion,
-    notify_on_ding: settings.notify_on_ding,
-    notify_on_low_battery: settings.notify_on_low_battery,
-    low_battery_threshold: settings.low_battery_threshold,
-    notify_on_connection_lost: settings.notify_on_connection_lost,
-    ...Object.fromEntries(
-      OPTIONAL_KEYS.filter(key => settings[key] !== undefined).map(key => [key, settings[key]]),
-    ),
-  }
-}
 
 // A stable default: a fresh [] per render would be a new prop value every time.
 const NO_CAMERAS: Camera[] = []
@@ -100,15 +68,22 @@ export default function SettingsSheet({
   const [currentPassword, setCurrentPassword] = useState('')
   const [pwError, setPwError] = useState('')
   const [saving, setSaving] = useState(false)
-  const [saved, setSaved] = useState(false)
+  const [recentlySaved, setRecentlySaved] = useState(false)
   const [error, setError] = useState('')
   const [pwSaving, setPwSaving] = useState(false)
   const [pwSaved, setPwSaved] = useState(false)
 
   const dirty = useMemo(
-    () => !!settings && JSON.stringify(payload(settings)) !== baseline,
+    () => !!settings && JSON.stringify(settingsPayload(settings)) !== baseline,
     [settings, baseline],
   )
+  const saved = recentlySaved && !dirty
+  useEffect((): EffectCleanup => {
+    if (!recentlySaved) return undefined
+    const timer = setTimeout(() => setRecentlySaved(false), 2000)
+    return () => clearTimeout(timer)
+  }, [recentlySaved])
+
   // Closing (Back, X, Escape) keeps unsaved edits for the next opening
   // instead of throwing them away unasked; the bar still says they are unsaved.
   const dirtyRef = useLatest(dirty)
@@ -122,7 +97,7 @@ export default function SettingsSheet({
         const s = await api.get<Settings>('/api/settings')
         if (cancelled) return
         setSettings(s)
-        setBaseline(JSON.stringify(payload(s)))
+        setBaseline(JSON.stringify(settingsPayload(s)))
         seedSnooze(s)
       } catch (e) {
         // Without the settings, "Save" silently did nothing; say why.
@@ -139,14 +114,13 @@ export default function SettingsSheet({
     if (!settings) return
     setSaving(true)
     setError('')
-    setSaved(false)
+    setRecentlySaved(false)
     try {
-      const body = payload(settings)
+      const body = settingsPayload(settings)
       await api.post('/api/settings', body)
       onSaved?.(body)
       setBaseline(JSON.stringify(body))
-      setSaved(true)
-      setTimeout(() => setSaved(false), 2000)
+      setRecentlySaved(true)
     } catch (e) {
       setError(errorMessage(e, 'Save failed'))
     } finally {

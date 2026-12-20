@@ -206,9 +206,14 @@ export function buildTimeline(events: RingEvent[], clips: Clip[]): TimelineItem[
   const claimed = new Set<string>() // clip paths
   const loose: TimedClip[] = []
   for (const clip of clips) {
+    const cameraVisits = visitsByDevice.get(clip.device_id)
+    if (!cameraVisits?.[0]) continue
     const start = parse(clip.started)
     if (!Number.isFinite(start)) continue // old-style name: cannot be matched
-    const best = closestVisit(visitsByDevice.get(clip.device_id) ?? [], start)
+    // Visits are oldest first. Earlier recordings cannot match or follow a
+    // matched clip, so keep them out of both searches and list them below.
+    if (start < cameraVisits[0].start - MATCH_BEFORE_MS) continue
+    const best = closestVisit(cameraVisits, start)
     if (best) {
       best.clips.push({ clip, start })
       claimed.add(clip.path)
@@ -263,29 +268,4 @@ export function buildTimeline(events: RingEvent[], clips: Clip[]): TimelineItem[
   }
   items.sort((a, b) => b.time - a.time)
   return items
-}
-
-export interface DayCounts {
-  ding: number
-  motion: number
-  person: number
-}
-
-/** Counts for the calendar day containing `now`. Person events count as motion too. */
-export function countToday(items: TimelineItem[], now: number): DayCounts {
-  const start = new Date(now)
-  start.setHours(0, 0, 0, 0)
-  const from = start.getTime()
-  const counts = { ding: 0, motion: 0, person: 0 }
-  for (const item of items) {
-    if (item.time < from) break // sorted newest first
-    if (item.kind === 'ding') {
-      counts.ding++
-      if (item.face_detected) counts.person++
-    } else {
-      counts.motion++
-      if (item.kind === 'person') counts.person++
-    }
-  }
-  return counts
 }

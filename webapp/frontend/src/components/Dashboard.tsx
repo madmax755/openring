@@ -488,7 +488,6 @@ export default function Dashboard({ onConnectionRefused }: Props) {
             'lg:sticky lg:top-20 lg:-mr-2 lg:h-[calc(100dvh-3.5rem-3rem)] lg:overscroll-contain lg:overflow-y-auto lg:pr-2',
           )}
         >
-          <h2 className="mb-3 text-lg font-semibold tracking-tight">Activity</h2>
           <Timeline
             events={events}
             faceNames={faceNames}

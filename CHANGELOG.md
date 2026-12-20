@@ -9,17 +9,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Activity calendar** — choose **All dates** to jump to a day. The calendar shows how many visits and recordings match your filters on each date.
 - **Add face** — pause a recording, frame one face, and save it to a new or existing person. You can also use an event picture, camera snapshot or live view.
 - **Known faces** — opt in under Settings to match doorbell and motion events locally. Filter activity and recordings by name and optionally play a saved reply for a visitor. Automatic playback needs live view and the updated go2rtc volume in `docker-compose.yml`.
 - **Saved replies** — record a short named message in Settings → Saved replies and play it through the doorbell from the speech-bubble button at the bottom-right of a playing live view. Stored in `data/webapp/replies/`.
 
 ### Changed
 
+- Activity loads faster with large recording libraries. Camera status updates no longer redraw unchanged timeline rows.
 - Dashboard frontend now runs on React 19, lucide-react 1.x, and newer Radix UI packages.
 - Frontend toolchain: Tailwind CSS 4 (Vite plugin, CSS-first theme), Vite 8, Vitest 5, TypeScript 7, and `tailwind-merge` 3.
 
 ### Fixed
 
+- **Start live view automatically** now enables Save when changed on its own and keeps your choice after a reload.
 - Live view closes when the dashboard goes into the background, including when a phone locks. A late answer from an abandoned retry can no longer leave a Ring stream running after the last viewer leaves.
 - Setup wizard: re-running setup on an install that already has a dashboard password no longer fails at the last step with "Current password is incorrect". The last step now offers **Keep current password and finish**, with an optional **Change password** that asks for the current password. **Continue without a password** is only shown when no password is set. The **Run setup again** confirmation now says that the password and Ring sign-in are kept.
 

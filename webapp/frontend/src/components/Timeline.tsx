@@ -1,14 +1,27 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Bell, Footprints, Loader2, PersonStanding, RefreshCw, Video } from 'lucide-react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  Bell,
+  CalendarDays,
+  ChevronDown,
+  Footprints,
+  Loader2,
+  PersonStanding,
+  RefreshCw,
+  Video,
+  X,
+} from 'lucide-react'
 import TimelineRow from '@/components/timeline/TimelineRow'
 import { Button } from '@/components/ui/button'
+import { countDay, itemsOnDay } from '@/lib/activityDates'
 import { api, ApiError, errorMessage } from '@/lib/api'
 import { cameraName } from '@/lib/cameras'
-import { formatDayLabel, useDocumentVisible, useNow } from '@/lib/time'
-import { buildTimeline, countToday, faceLabel, type ActivityKind, type TimelineItem } from '@/lib/timeline'
+import { formatDayLabel, localDay, useDocumentVisible, useNow } from '@/lib/time'
+import { buildTimeline, faceLabel, type ActivityKind, type TimelineItem } from '@/lib/timeline'
 import { useLatest } from '@/hooks/useLatest'
 import { cn, type EffectCleanup } from '@/lib/utils'
 import type { Camera, Clip, RingEvent } from '@/types'
+
+const ActivityCalendar = lazy(() => import('@/components/timeline/ActivityCalendar'))
 
 interface Props {
   events: RingEvent[]
@@ -70,13 +83,18 @@ export default function Timeline({
   const [actionError, setActionError] = useState<string | null>(null)
   // The one row that is open: its clip playing, or its picture shown large.
   const [openKey, setOpenKey] = useState<string | null>(null)
+  const toggleRow = useCallback((key: string) => {
+    setOpenKey(current => (current === key ? null : key))
+  }, [])
   const [deleting, setDeleting] = useState<string | null>(null)
   const [personFilter, setPersonFilter] = useState('')
   const [cameraFilter, setCameraFilter] = useState('all')
   const [kindFilter, setKindFilter] = useState<KindFilter>('all')
+  const [selectedDay, setSelectedDay] = useState<number | null>(null)
+  const [calendarOpen, setCalendarOpen] = useState(false)
   const [limit, setLimit] = useState(PAGE_SIZE)
   const visible = useDocumentVisible()
-  const now = useNow()
+  const today = localDay(useNow())
 
   const loadSeq = useRef(0)
   const loadedAt = useRef(0)
@@ -226,6 +244,21 @@ export default function Timeline({
   const items = useMemo(() => buildTimeline(events, clips ?? []), [events, clips])
   const itemsRef = useLatest(items)
 
+  function chooseDay(date: number | null) {
+    setCalendarOpen(false)
+    setSelectedDay(date)
+    setLimit(PAGE_SIZE)
+    setOpenKey(null)
+  }
+
+  const clearFilters = useCallback(() => {
+    setKindFilter('all')
+    setCameraFilter('all')
+    setPersonFilter('')
+    setSelectedDay(null)
+    setCalendarOpen(false)
+  }, [])
+
   // Deep link: clear the filters that could hide the event, page far enough
   // down to reach it, open it, and scroll to it once it is rendered.
   const pendingScroll = useRef<string | null>(null)
@@ -234,9 +267,7 @@ export default function Timeline({
     // A deep link arrives from outside (a notification tap): it resets the
     // filters once, as a click on them would, rather than being derived state.
     // oxlint-disable-next-line react/set-state-in-effect -- see above
-    setKindFilter('all')
-    setCameraFilter('all')
-    setPersonFilter('')
+    clearFilters()
     // Any event of a visit opens the visit's row (older ring/motion pairs
     // are merged on display, under the first one's key).
     const index = itemsRef.current.findIndex(i => i.eventIds.includes(focusEvent.id))
@@ -244,7 +275,7 @@ export default function Timeline({
     if (index >= 0) setLimit(l => Math.max(l, Math.ceil((index + 1) / PAGE_SIZE) * PAGE_SIZE))
     setOpenKey(key)
     pendingScroll.current = key
-  }, [focusEvent, itemsRef])
+  }, [focusEvent, itemsRef, clearFilters])
   useEffect(() => {
     const key = pendingScroll.current
     if (!key) return
@@ -253,7 +284,11 @@ export default function Timeline({
     pendingScroll.current = null
     row.scrollIntoView({ block: 'center', behavior: 'smooth' })
   })
-  const today = useMemo(() => countToday(items, now), [items, now])
+  // Summary cards always cover the whole day, independent of the list filters.
+  const summaryDay = selectedDay ?? today
+  const counts = useMemo(() => countDay(items, summaryDay), [items, summaryDay])
+  const dayLabel = useMemo(() => formatDayLabel(summaryDay, today), [summaryDay, today])
+  const dateFilterLabel = selectedDay === null ? 'All dates' : dayLabel
 
   // Cameras that appear in the data, named where the camera list knows them.
   const deviceIds = useMemo(() => Array.from(new Set(items.map(i => i.device_id))), [items])
@@ -267,7 +302,7 @@ export default function Timeline({
   }, [items, faceNames])
   const activePerson = people.includes(personFilter) ? personFilter : ''
 
-  const filtered = useMemo(
+  const matches = useMemo(
     () =>
       (kindFilter === 'saved'
         ? items.map(i => ({ ...i, clips: i.clips.filter(c => c.bookmarked) }))
@@ -286,45 +321,101 @@ export default function Timeline({
     [items, activeCamera, activePerson, kindFilter],
   )
 
+  const filtered = useMemo(
+    () => (selectedDay === null ? matches : itemsOnDay(matches, selectedDay)),
+    [matches, selectedDay],
+  )
+
   // Only the visible slice is grouped — and only it is ever turned into DOM.
   const days = useMemo(() => {
-    const groups: { label: string; items: TimelineItem[] }[] = []
+    const groups: { start: number | null; label: string; items: TimelineItem[] }[] = []
     let last: (typeof groups)[number] | undefined
     for (const item of filtered.slice(0, limit)) {
-      const label = formatDayLabel(item.time, now)
-      if (last && last.label === label) last.items.push(item)
+      const start = item.time ? localDay(item.time) : null
+      if (last && last.start === start) last.items.push(item)
       else {
-        last = { label, items: [item] }
+        const label = start === null ? 'Unknown date' : formatDayLabel(start, today)
+        last = { start, label, items: [item] }
         groups.push(last)
       }
     }
     return groups
-  }, [filtered, limit, now])
+  }, [filtered, limit, today])
 
   const loading = clips === null && events.length === 0
   const remaining = filtered.length - Math.min(limit, filtered.length)
   const showCameraName = deviceIds.length > 1
+  const noBookmarks =
+    kindFilter === 'saved' && matches.length === 0 && !activePerson && activeCamera === 'all'
 
   return (
     <div>
-      {/* Today at a glance */}
+      <div className="mb-2 flex items-center justify-between gap-2">
+        <h2 className="text-lg font-semibold tracking-tight">Activity</h2>
+        <div className="flex min-w-0 items-center gap-1">
+          <Button
+            variant={selectedDay === null ? 'outline' : 'soft'}
+            className="h-11 min-w-0 rounded-full px-3.5 text-[13px]"
+            aria-haspopup="dialog"
+            aria-expanded={calendarOpen}
+            aria-label={`Filter by date, ${dateFilterLabel}`}
+            disabled={matches.length === 0}
+            onClick={() => setCalendarOpen(true)}
+          >
+            <CalendarDays className="h-4 w-4 shrink-0" />
+            <span className="truncate">{dateFilterLabel}</span>
+            <ChevronDown className="h-3.5 w-3.5 shrink-0" />
+          </Button>
+          {selectedDay !== null && (
+            <Button
+              size="icon"
+              variant="ghost"
+              className="h-11 w-11 shrink-0 rounded-full"
+              aria-label="Clear date filter"
+              onClick={() => chooseDay(null)}
+            >
+              <X className="h-4 w-4" />
+            </Button>
+          )}
+        </div>
+      </div>
+      {calendarOpen && (
+        <Suspense fallback={<output className="text-sm text-muted-foreground">Opening calendar…</output>}>
+          <ActivityCalendar
+            items={matches}
+            selected={selectedDay}
+            today={today}
+            onSelect={chooseDay}
+            onClose={() => setCalendarOpen(false)}
+          />
+        </Suspense>
+      )}
+
       <div className="grid grid-cols-3 gap-2">
         <Stat
-          label={today.ding === 1 ? 'Ring' : 'Rings'}
-          value={today.ding}
+          label={counts.ding === 1 ? 'Ring' : 'Rings'}
+          value={counts.ding}
+          showToday={selectedDay === null}
           tint="text-primary"
           icon={Bell}
         />
-        <Stat label="Motion" value={today.motion} tint="text-motion" icon={Footprints} />
         <Stat
-          label={today.person === 1 ? 'Person' : 'People'}
-          value={today.person}
+          label="Motion"
+          value={counts.motion}
+          showToday={selectedDay === null}
+          tint="text-motion"
+          icon={Footprints}
+        />
+        <Stat
+          label={counts.person === 1 ? 'Person' : 'People'}
+          value={counts.person}
+          showToday={selectedDay === null}
           tint="text-person"
           icon={PersonStanding}
         />
       </div>
       <p className="sr-only">
-        Today: {today.ding} rings, {today.motion} motion, {today.person} people.
+        {dayLabel}: {counts.ding} rings, {counts.motion} motion, {counts.person} people.
       </p>
 
       {/* Filters */}
@@ -429,18 +520,33 @@ export default function Timeline({
             <Video className="h-5 w-5 text-muted-foreground" />
           </span>
           <p className="mt-1 text-[15px] font-medium">
-            {items.length === 0 ? 'All quiet' : 'Nothing matches this filter'}
+            {items.length === 0 ? 'All quiet' : noBookmarks ? 'No saved clips yet' : 'No matching activity'}
           </p>
           <p className="max-w-xs text-sm text-muted-foreground">
             {items.length === 0
               ? 'Rings, motion and their recordings will show up here.'
-              : 'Try another visitor, type or camera.'}
+              : noBookmarks
+                ? 'Open a recording and tap the bookmark to keep it here.'
+                : 'Try a different date, visitor, type or camera.'}
           </p>
+          {items.length > 0 && (
+            <Button
+              variant="outline"
+              className="mt-2 h-11 rounded-full"
+              onClick={() => {
+                clearFilters()
+                setLimit(PAGE_SIZE)
+                setOpenKey(null)
+              }}
+            >
+              Clear filters
+            </Button>
+          )}
         </div>
       ) : (
         <>
           {days.map(day => (
-            <section key={day.label} aria-label={day.label} className="mt-4">
+            <section key={day.start ?? 'unknown'} aria-label={day.label} className="mt-4">
               <h3
                 className={cn(
                   'sticky z-10 -mx-1 bg-background/90 px-1 py-2 text-xs font-semibold uppercase tracking-[0.08em] text-muted-foreground backdrop-blur-sm',
@@ -448,6 +554,11 @@ export default function Timeline({
                 )}
               >
                 {day.label}
+                {selectedDay !== null && (
+                  <span className="ml-2 font-normal normal-case tracking-normal">
+                    · {filtered.length} {filtered.length === 1 ? 'result' : 'results'}
+                  </span>
+                )}
               </h3>
               <ul className="space-y-2">
                 {day.items.map(item => (
@@ -458,7 +569,7 @@ export default function Timeline({
                     name={showCameraName ? cameraName(cameras, item.device_id) : null}
                     open={openKey === item.key}
                     deleting={deleting}
-                    onToggle={() => setOpenKey(k => (k === item.key ? null : item.key))}
+                    onToggle={toggleRow}
                     saving={saving}
                     onBookmark={toggleBookmark}
                     onDelete={onDeleteClip}
@@ -492,11 +603,13 @@ export default function Timeline({
 function Stat({
   label,
   value,
+  showToday,
   tint,
   icon: Icon,
 }: {
   label: string
   value: number
+  showToday: boolean
   tint: string
   icon: typeof Bell
 }) {
@@ -507,7 +620,7 @@ function Stat({
         <span className="truncate">{label}</span>
       </div>
       <p className="mt-1 text-2xl font-semibold tabular-nums tracking-tight">{value}</p>
-      <p className="text-[11px] text-muted-foreground">today</p>
+      {showToday && <p className="text-[11px] text-muted-foreground">today</p>}
     </div>
   )
 }
