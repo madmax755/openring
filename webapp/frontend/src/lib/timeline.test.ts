@@ -49,6 +49,46 @@ describe('buildTimeline', () => {
     expect(items[0]?.clips.map(c => c.filename)).toEqual(['late.mp4'])
   })
 
+  it("matches from five seconds before a camera's oldest visit and keeps earlier clips separate", () => {
+    const first = clip('first.mp4', '2026-01-01T09:59:55Z', '2026-01-01T10:02:00Z')
+    const followUp = clip('next.mp4', '2026-01-01T10:02:01Z', '2026-01-01T10:04:00Z')
+    const earlier = clip('earlier.mp4', '2026-01-01T09:59:54.999Z', '2026-01-01T10:00:25Z')
+    const items = buildTimeline(
+      [
+        event('later', '2026-01-01T11:00:00Z'),
+        event('garden', '2026-01-01T10:30:00Z', { device_id: 'garden' }),
+        event('first', '2026-01-01T10:00:00Z'),
+      ],
+      [followUp, first, earlier],
+    )
+    expect(items.find(i => i.key === 'e:first')?.clips).toEqual([first, followUp])
+    expect(items.filter(i => !i.event).map(i => i.clips)).toEqual([[earlier]])
+  })
+
+  it('skips follow-up checks for archived clips even when another camera has older events', () => {
+    let endReads = 0
+    const recent = {
+      ...clip('recent.mp4', '2026-01-01T10:00:00Z', '2026-01-01T10:00:30Z'),
+      get created() {
+        endReads++
+        return '2026-01-01T10:00:30Z'
+      },
+    }
+    const archive = Array.from({ length: 100 }, (_, i) =>
+      clip(`old-${i}.mp4`, '2026-01-01T09:00:00Z', '2026-01-01T09:00:30Z'),
+    )
+    const items = buildTimeline(
+      [
+        event('cam', '2026-01-01T10:00:00Z'),
+        event('garden', '2026-01-01T08:00:00Z', { device_id: 'garden' }),
+      ],
+      [recent, ...archive],
+    )
+    expect(items).toHaveLength(102)
+    // Count work directly instead of relying on a timing threshold in CI.
+    expect(endReads).toBeLessThanOrEqual(1)
+  })
+
   it('gives a clip to the visit it started closest to, not to both', () => {
     const items = buildTimeline(
       [event('e1', '2026-01-01T10:00:00Z'), event('e2', '2026-01-01T10:01:30Z')],
