@@ -35,6 +35,7 @@ interface Props {
   autoStartEnabled?: boolean
   /** This camera's most recent event, for the "Rang 4 min ago" line. */
   lastEvent?: RingEvent
+  faceNames: Record<string, string>
   /** Opens the Ring sign-in for go2rtc that the live view needs. */
   onSetUpLive?: () => void
   /** The live view failed in a way a fresh camera list may explain (sign-in). */
@@ -53,6 +54,7 @@ function CameraCard({
   autoStart = 0,
   autoStartEnabled = false,
   lastEvent,
+  faceNames,
   onSetUpLive,
   onLiveFailed,
 }: Props) {
@@ -458,7 +460,7 @@ function CameraCard({
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3.5">
         <div className="min-w-38 flex-1">
           <h3 className="truncate text-[15px] font-semibold tracking-tight">{camera.name}</h3>
-          <LastActivity event={lastEvent} />
+          <LastActivity event={lastEvent} faceNames={faceNames} />
         </div>
         <div className="flex shrink-0 items-center gap-1.5">
           {batteryLevel !== null && <BatteryIndicator level={batteryLevel} />}

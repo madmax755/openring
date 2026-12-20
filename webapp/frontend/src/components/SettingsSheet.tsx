@@ -21,6 +21,8 @@ import CameraEditor from '@/components/CameraEditor'
 import NotificationSettings, { IosInstallGuide } from '@/components/NotificationSettings'
 import { Field, NumberField, Row, Section, ToggleRow } from '@/components/SettingsParts'
 import LiveSettings from '@/components/LiveSettings'
+import FaceSettings from '@/components/settings/FaceSettings'
+import { useCannedReplies } from '@/hooks/useCannedReplies'
 import CannedRepliesSettings from '@/components/settings/CannedRepliesSettings'
 import { ThemeSegmented } from '@/components/ThemeToggle'
 import { useLatest } from '@/hooks/useLatest'
@@ -232,7 +234,7 @@ export default function SettingsSheet({
                 />
               )}
             </LiveSettings>
-            {open && <CannedRepliesSettings />}
+            {open && <VisitorSettings cameras={cameras} />}
             <DebugSettings />
 
             {loading && (
@@ -485,5 +487,15 @@ function InstallSection() {
         <IosInstallGuide reason="install" />
       )}
     </Section>
+  )
+}
+
+function VisitorSettings({ cameras }: { cameras: Camera[] }) {
+  const saved = useCannedReplies()
+  return (
+    <>
+      <CannedRepliesSettings saved={saved} />
+      <FaceSettings cameras={cameras} replies={saved.replies} />
+    </>
   )
 }

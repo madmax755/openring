@@ -22,7 +22,7 @@ const RECONNECT_MAX_MS = 30_000
 // in the background does not need them; it catches up from the `history` and
 // `device_states` messages the server sends on every (re)connect.
 const HIDDEN_CLOSE_MS = 60_000
-const MAX_EVENTS = 100
+const MAX_EVENTS = 200
 
 // The socket's payloads come from this app's own backend, so beyond what the
 // code below relies on (an object, an event's id) their shape is trusted.
@@ -44,7 +44,18 @@ function snapshotTime(version: number, openedAt: number): number | null {
   return Date.now() - openedAt > 3_000 ? Date.now() : null
 }
 
+function namesFrom(data: unknown): Record<string, string> {
+  const names: Record<string, string> = {}
+  if (isRecord(data)) {
+    for (const [id, name] of Object.entries(data)) {
+      if (typeof name === 'string') names[id] = name
+    }
+  }
+  return names
+}
+
 export function useEvents(handlers: EventHandlers = {}) {
+  const [faceNames, setFaceNames] = useState<Record<string, string>>({})
   const [events, setEvents] = useState<RingEvent[]>([])
   const [deviceStates, setDeviceStates] = useState<DeviceStates>({})
   // The server's event history has arrived at least once: from then on, an
@@ -79,9 +90,12 @@ export function useEvents(handlers: EventHandlers = {}) {
 
       if (msg.type === 'history') {
         if (isRingEventList(msg.data)) {
+          setFaceNames(namesFrom(msg.face_names))
           setEvents(msg.data)
           setHistoryLoaded(true)
         }
+      } else if (msg.type === 'face_names') {
+        setFaceNames(namesFrom(msg.data))
       } else if (msg.type === 'event') {
         const event = msg.data
         if (!isRingEvent(event)) return
@@ -230,5 +244,5 @@ export function useEvents(handlers: EventHandlers = {}) {
     }
   }, [handlersRef])
 
-  return { events, deviceStates, connected, historyLoaded }
+  return { events, faceNames, deviceStates, connected, historyLoaded }
 }

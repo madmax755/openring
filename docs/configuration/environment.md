@@ -19,6 +19,7 @@ Where both **webapp** and **recorder** read a name (`TZ`, `STREAM_WAKE_TIMEOUT`,
 | `STREAM_LINGER_SECONDS` | webapp | `20` | Keep a camera's Ring live session up after the last viewer leaves (`0` = stop immediately) |
 | `EVENT_MERGE_WINDOW` | webapp, recorder | `60` | Seconds from the start of an event within which further motion or a ring on the same camera joins it: one visit is one event and, where possible, one clip. `0` keeps them separate. Set on **both** services. |
 | `MQTT_HOST` / `MQTT_PORT` | webapp, recorder | `mosquitto` / `1883` | Broker address |
+| `FACE_MODEL_DIR` | webapp | `/app/models` | Directory containing the YuNet and SFace weights installed during the webapp build |
 | `VIDEO_PATH` | webapp, recorder | `/videos` | Recordings directory **inside** the container |
 
 ### `TZ`

@@ -4,13 +4,13 @@ import ReplyRecorderForm from '@/components/replies/ReplyRecorderForm'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Section } from '@/components/SettingsParts'
-import { useCannedReplies } from '@/hooks/useCannedReplies'
+import type { useCannedReplies } from '@/hooks/useCannedReplies'
 import { errorMessage } from '@/lib/api'
 import { MAX_REPLY_NAME, formatReplyDuration, replyAudioUrl, trimReplyName } from '@/lib/replies'
 import type { CannedReply } from '@/types'
 
-export default function CannedRepliesSettings() {
-  const { replies, error, create, rename, remove } = useCannedReplies()
+export default function CannedRepliesSettings({ saved }: { saved: ReturnType<typeof useCannedReplies> }) {
+  const { replies, error, create, rename, remove } = saved
   const [actionError, setActionError] = useState<string | null>(null)
   const [editingId, setEditingId] = useState<string | null>(null)
   const [draft, setDraft] = useState('')
@@ -36,7 +36,7 @@ export default function CannedRepliesSettings() {
   }
 
   async function removeReply(reply: CannedReply) {
-    if (!window.confirm(`Delete "${reply.name}"? This cannot be undone.`)) return
+    if (!window.confirm(`Delete "${reply.name}"? This also removes automatic replies using it.`)) return
     setBusyId(reply.id)
     setActionError(null)
     try {

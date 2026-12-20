@@ -23,6 +23,8 @@ WORKDIR /app
 # Hash-pinned, exported from uv.lock (bun run lock).
 COPY requirements.txt .
 RUN pip install --no-cache-dir --require-hashes -r requirements.txt
+COPY openring/face_models.py ./openring/face_models.py
+RUN python -m openring.face_models
 COPY openring/ ./openring/
 COPY --from=frontend /version.txt ./version.txt
 COPY --from=frontend /frontend/dist ./static

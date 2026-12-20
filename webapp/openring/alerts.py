@@ -5,7 +5,16 @@ import logging
 import time
 from typing import Any
 
-from openring import alert_rules, event_store, push, settings_store, thumbnails, visits, webhooks
+from openring import (
+    alert_rules,
+    event_store,
+    push,
+    recognition,
+    settings_store,
+    thumbnails,
+    visits,
+    webhooks,
+)
 
 log = logging.getLogger(__name__)
 
@@ -131,6 +140,7 @@ async def process_event(event: dict[str, Any], *, merged: bool = False) -> None:
             asyncio.create_task(_push_event(event, thumbnail)),
             asyncio.create_task(webhooks.notify_url_event(event, thumbnail)),
         ]
+    jobs.append(asyncio.create_task(recognition.process_visit(event, thumbnail, merged=merged)))
     if not merged:
         try:
             await thumbnail

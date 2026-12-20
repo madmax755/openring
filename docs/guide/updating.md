@@ -45,6 +45,7 @@ Copy these **before** wiping a disk or moving hosts:
 | **`data/webapp/vapid.json`** | Web Push **VAPID keypair**. If you lose it, the server generates a new pair and **existing browser push subscriptions stop working** until every device re-enables notifications. |
 | **`data/webapp/push_subscriptions.json`** | Registered devices for Web Push. |
 | **`data/webapp/settings.json`** | Recording, alerts, password hash, camera names, quiet hours, dashboard URL, snooze. |
+| **`data/webapp/faces.json`**, **`clip-faces.sqlite3`**, **`replies/`** | Known face templates, names, rules, recording labels and saved audio. Keep backups private. |
 | **`data/webapp/secret.key`** | Signs public thumbnail URLs for notification pictures. |
 | **`data/webapp/sessions.json`** | Logged-in dashboard sessions (optional; users can log in again). |
 | **`data/webapp/events.json`**, **`snapshots/`**, **`thumbnails/`** | Event feed and images (optional but nice to keep). |

@@ -8,6 +8,7 @@ import {
   Loader2,
   PersonStanding,
   Play,
+  ScanFace,
   Trash2,
   X,
 } from 'lucide-react'
@@ -44,6 +45,7 @@ const thumbnailUrl = (event: RingEvent) => `/api/events/${encodeURIComponent(eve
 /** One row: a visit with its picture and clips, or a recording on its own. Opens in place. */
 const TimelineRow = memo(function TimelineRow({
   item,
+  visitor,
   name,
   open,
   deleting,
@@ -53,6 +55,7 @@ const TimelineRow = memo(function TimelineRow({
   onDelete,
 }: {
   item: TimelineItem
+  visitor: string | null
   name: string | null
   open: boolean
   /** Path of the clip being deleted, if any. */
@@ -115,6 +118,14 @@ const TimelineRow = memo(function TimelineRow({
         )}
         <div className="min-w-0 flex-1">
           <p className="truncate text-[15px] font-medium leading-tight">{meta.title}</p>
+          {visitor && (
+            <p className="mt-1 flex items-center gap-1 text-[13px] font-medium text-person">
+              <ScanFace aria-hidden className="h-3.5 w-3.5 shrink-0" />
+              <span className={open ? 'break-words min-w-0' : 'truncate'} title={visitor}>
+                {visitor}
+              </span>
+            </p>
+          )}
           <p className="mt-0.5 truncate text-[13px] text-muted-foreground">
             <time
               dateTime={new Date(item.time).toISOString()}
@@ -167,6 +178,15 @@ const TimelineRow = memo(function TimelineRow({
 
       {open && openable && (
         <div className="mt-3 animate-fade-in">
+          {item.auto_reply && (
+            <p className="mb-2 text-[13px] text-muted-foreground">
+              {item.auto_reply === 'sent'
+                ? 'Automatic reply sent'
+                : item.auto_reply === 'unavailable'
+                  ? 'Automatic reply unavailable. Set up live view for this camera.'
+                  : 'Automatic reply failed. Check the saved reply and camera connection.'}
+            </p>
+          )}
           {!clip ? (
             <img
               src={thumb ?? undefined}

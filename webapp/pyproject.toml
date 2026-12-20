@@ -16,6 +16,9 @@ dependencies = [
     "pywebpush>=2.0",
     # Time zone data for quiet hours; slim images may lack /usr/share/zoneinfo.
     "tzdata>=2024.1",
+    "opencv-python-headless>=4.12,<5",
+    "numpy>=2.3",
+    "pillow>=12",
 ]
 
 [tool.uv]

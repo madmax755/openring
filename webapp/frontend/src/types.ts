@@ -68,7 +68,31 @@ export interface EventPart {
   person_detected?: boolean
 }
 
-export interface RingEvent {
+export interface FaceRule {
+  reply_id: string
+  ring_only: boolean
+  device_id: string | null
+}
+
+export interface KnownPerson {
+  id: string
+  name: string
+  photo_count: number
+  rule: FaceRule | null
+}
+
+export interface FaceLibrary {
+  enabled: boolean
+  people: KnownPerson[]
+}
+
+export interface FaceActivity {
+  face_ids?: string[]
+  face_detected?: boolean
+  auto_reply?: 'sent' | 'unavailable' | 'failed'
+}
+
+export interface RingEvent extends FaceActivity {
   id: string
   device_id: string
   location_id: string
@@ -88,7 +112,7 @@ export interface RingEvent {
   thumbnail_url?: string
 }
 
-export interface Clip {
+export interface Clip extends FaceActivity {
   bookmarked?: boolean
   device_id: string
   filename: string

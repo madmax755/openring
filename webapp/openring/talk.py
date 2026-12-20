@@ -999,3 +999,32 @@ async def _live_session(websocket: WebSocket, src: str, *, reset: bool = False) 
         removal = pool.removing.get(entry.name)
         if removal is not None:
             await asyncio.wait({removal}, timeout=5)
+
+
+async def play_saved_reply(device_id: str, filename: str) -> bool:
+    """Send a local recording through Ring even when no dashboard is open.
+
+    go2rtc's Stream.Play connects the Ring backchannel before starting FFmpeg.
+    A file source is paced in real time. Only server-generated basenames may
+    enter this URL, never user-supplied names, paths or FFmpeg options.
+    """
+    if not re.fullmatch(r"[0-9a-f]{32}\.(webm|ogg|m4a|mp3|wav|aac)", filename):
+        raise TalkError("Invalid saved reply file.")
+    src = next((s for s, d in go2rtc.go2rtc_streams().items() if d == device_id), None)
+    if src is None or await _camera_state(device_id) != "ready":
+        return False
+    camera = load_state()["cameras"][device_id]
+    pool = sessions()
+    entry = pool.join(src, device_id, camera["camera_id"])
+    try:
+        await pool.ensure_registered(entry)
+        status, _ = await _go2rtc(
+            "POST",
+            "/api/streams",
+            {"dst": entry.name, "src": f"ffmpeg:/replies/{filename}#audio=opus"},
+        )
+        if not 200 <= status < 300:
+            raise TalkError("go2rtc could not start the saved reply.")
+    finally:
+        pool.leave(entry)
+    return True

@@ -1271,3 +1271,32 @@ def test_reset_drops_unconfirmed_stream_even_before_previous_viewer_leaves(
     assert all(hold.closed for hold in no_hold)
     assert len(calls_of(go2rtc, "PATCH")) == 2
     assert calls_of(go2rtc, "DELETE") == [{"src": "front_door_ring"}, {"src": "front_door_ring"}]
+
+
+def test_saved_reply_uses_ring_backchannel_without_viewers(talk, front_door, go2rtc):
+    enable_directly(talk)
+    filename = "a" * 32 + ".webm"
+
+    async def run():
+        assert await talk.play_saved_reply(DEVICE, filename)
+        assert talk.sessions().streams["front_door_ring"].viewers == 0
+        await talk.shutdown()
+
+    asyncio.run(run())
+    assert go2rtc.methods() == [
+        ("GET", "/api/ring"),
+        ("PATCH", "/api/streams"),
+        ("POST", "/api/streams"),
+        ("DELETE", "/api/streams"),
+    ]
+    assert go2rtc.calls[2][2] == {
+        "src": f"ffmpeg:/replies/{filename}#audio=opus",
+        "dst": "front_door_ring",
+    }
+
+
+def test_saved_reply_needs_live_setup_and_a_server_filename(talk, front_door, go2rtc):
+    assert not asyncio.run(talk.play_saved_reply(DEVICE, "a" * 32 + ".ogg"))
+    with pytest.raises(talk.TalkError):
+        asyncio.run(talk.play_saved_reply(DEVICE, "../other.webm#video=copy"))
+    assert not go2rtc.calls

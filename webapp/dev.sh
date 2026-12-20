@@ -25,4 +25,7 @@ export RTSP_HOST="${RTSP_HOST:-localhost}"
 
 mkdir -p ../data/webapp ../data/videos ../data/ring-mqtt
 
+# The image preinstalls the local face models. Cache them here for host runs.
+python -m openring.face_models || echo "Face models unavailable. Other features can still run." >&2
+
 exec uvicorn openring.app:app --reload --port "${PORT:-8080}"

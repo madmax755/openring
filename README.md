@@ -35,6 +35,7 @@ German translations for older pages live under [`docs/de/`](docs/de/). New Engli
 - **Live view** — starts by itself when you open the dashboard; WebRTC through go2rtc's own Ring connection, picture, sound and talk on one session
 - **Snapshot previews** on camera cards before you open a stream
 - **Person detection** badges in the event feed
+- **[Known faces](docs/configuration/settings.md#known-faces)** — match visitors locally, find their clips by name, and optionally play a saved reply when they arrive or ring
 - **One event per visit** — motion walking up and the ring seconds later are one event (and usually one clip); `EVENT_MERGE_WINDOW` (default 60 s)
 - **Motion & ding recording** — clips on disk, per-type toggles and retention
 - **Recordings browser** — play and delete clips from the UI
@@ -259,7 +260,8 @@ openring is based on **[Ring Off](https://github.com/m4rcelnoel/ring-off)** by M
 | Project | Purpose |
 |---|---|
 | [ring-mqtt](https://github.com/tsightler/ring-mqtt) | Ring ↔ MQTT + RTSP |
-| [go2rtc](https://github.com/AlexxIT/go2rtc) | Live stream relay |
+| [go2rtc](https://github.com/AlexxIT/go2rtc) | Live stream relay and automatic reply playback |
+| [OpenCV Zoo](https://github.com/opencv/opencv_zoo) | YuNet face detection and SFace recognition |
 | [Eclipse Mosquitto](https://mosquitto.org) | MQTT broker |
 
 ### Stack

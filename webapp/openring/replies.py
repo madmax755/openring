@@ -1,8 +1,8 @@
 """Named doorbell replies recorded in the dashboard.
 
 Stored under REPLIES_DIR (audio plus an index) so a reply recorded on one
-device can be played from another. Playing happens in the browser, over the
-live view's existing talk backchannel.
+device can be played from another. Manual playback uses the browser's
+live view. Face rules send the same recordings to go2rtc directly.
 """
 
 from __future__ import annotations
