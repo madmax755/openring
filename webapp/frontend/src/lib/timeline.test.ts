@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildTimeline, clipSeconds, countToday, eventKind } from '@/lib/timeline'
+import { buildTimeline, clipSeconds, countToday, eventKind, faceLabel } from '@/lib/timeline'
 import type { Clip, RingEvent } from '@/types'
 
 const event = (id: string, timestamp: string, extra: Partial<RingEvent> = {}): RingEvent => ({
@@ -284,5 +284,48 @@ describe('countToday', () => {
       [],
     )
     expect(countToday(items, now)).toEqual({ ding: 1, motion: 0, person: 0 })
+  })
+})
+
+describe('visit faces', () => {
+  const now = new Date(2026, 0, 2, 12).getTime()
+  const start = new Date(now - 60_000).toISOString()
+  const ring = new Date(now - 50_000).toISOString()
+  const known = { face_ids: ['ben'], face_detected: true }
+
+  it('keeps a ring and its clip together with names from each visit part', () => {
+    const items = buildTimeline(
+      [
+        event('motion', start, known),
+        event('ding', ring, {
+          kind: 'ding',
+          thumbnail: true,
+          face_detected: true,
+          face_ids: ['ben', 'sam'],
+          auto_reply: 'sent',
+        }),
+      ],
+      [clip('door.mp4', start, ring, { bookmarked: true })],
+    )
+    expect(items).toHaveLength(1)
+    expect(items[0]?.kind).toBe('ding')
+    expect(items[0]?.clips[0]?.bookmarked).toBe(true)
+    expect(items[0]?.auto_reply).toBe('sent')
+    expect(faceLabel(items[0]!, { ben: 'Ben', sam: 'Sam' })).toBe('Looks like Ben, Sam')
+    expect(countToday(items, now)).toEqual({ ding: 1, motion: 0, person: 1 })
+  })
+
+  it('shows updated names on standalone recordings and drops forgotten names', () => {
+    const [item] = buildTimeline([], [clip('door.mp4', start, ring, known)])
+    expect(item?.kind).toBe('person')
+    expect(faceLabel(item!, { ben: 'Benjamin' })).toBe('Looks like Benjamin')
+    expect(faceLabel(item!, {})).toBe('Unrecognized face')
+  })
+
+  it('distinguishes an unknown visitor from a motion event without a face', () => {
+    const unknown = event('unknown', start, { face_detected: true, face_ids: [] })
+    expect(eventKind(unknown)).toBe('person')
+    expect(faceLabel(unknown, {})).toBe('Unrecognized face')
+    expect(faceLabel(event('plain', start), {})).toBeNull()
   })
 })

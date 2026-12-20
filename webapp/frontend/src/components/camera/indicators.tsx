@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react'
 import { BatteryFull, BatteryLow, BatteryMedium, Wifi, WifiLow, type LucideIcon } from 'lucide-react'
 import { formatAbsoluteTime, formatRelativeTime, useNow } from '@/lib/time'
+import { eventKind, faceLabel } from '@/lib/timeline'
 import type { RingEvent } from '@/types'
 
 const TONE = {
@@ -73,15 +74,17 @@ const ACTIVITY_VERB: Record<string, string> = {
 }
 
 /** "Doorbell rang 4 min ago" — ticks with the shared clock. */
-export function LastActivity({ event }: { event?: RingEvent }) {
+export function LastActivity({ event, faceNames }: { event?: RingEvent; faceNames: Record<string, string> }) {
   const now = useNow()
   if (!event) return <p className="mt-0.5 text-[13px] text-muted-foreground">No activity yet</p>
-  const kind = event.kind === 'ding' ? 'ding' : event.person_detected ? 'person' : 'motion'
+  const kind = eventKind(event)
+  const label = faceLabel(event, faceNames)
   return (
     <p
       className="mt-0.5 truncate text-[13px] text-muted-foreground"
       title={formatAbsoluteTime(event.timestamp)}
     >
+      {label && <span className="font-medium text-person">{label} · </span>}
       {ACTIVITY_VERB[kind]} {formatRelativeTime(event.timestamp, now)}
     </p>
   )

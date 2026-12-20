@@ -9,6 +9,7 @@ config/go2rtc.yaml
 docker-compose.override.yml
 
 # Runtime data (created automatically on first run)
+webapp/models/
 data/
 
 # Python

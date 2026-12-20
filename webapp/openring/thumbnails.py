@@ -276,3 +276,23 @@ async def capture_thumbnail(event: dict[str, Any]) -> bool:
     event_store.save_events()
     await ws_hub.broadcast({"type": "event_update", "data": event})
     return True
+
+
+async def additional_frame(
+    device_id: str, since: float, *, wait_for_ring: bool = False
+) -> bytes | None:
+    """A later frame for recognition, without waking a sleeping camera."""
+    stream = _stream_name_for(device_id)
+    if stream:
+        # Motion recording can be off while ding recording is on. The ring
+        # that joined an earlier motion may be what brings this camera up.
+        if wait_for_ring and stream_will_be_up(device_id, "ding"):
+            deadline = asyncio.get_running_loop().time() + config.STREAM_WAKE_TIMEOUT
+            await _wait_stream_active(device_id, deadline)
+        if event_store.stream_statuses.get(device_id) == "active":
+            image = await fetch_frame(stream)
+            if image is not None:
+                return image
+    if snapshot_times.get(device_id, 0) > since:
+        return event_store.snapshots.get(device_id)
+    return None

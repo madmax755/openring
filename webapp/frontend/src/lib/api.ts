@@ -60,6 +60,7 @@ async function request<T>(
   method = 'GET',
   body?: unknown,
   timeoutMs = DEFAULT_TIMEOUT_MS,
+  headers?: Record<string, string>,
 ): Promise<T> {
   const controller = new AbortController()
   // Covers the body too: a stalled download is as stuck as a stalled connect.
@@ -68,9 +69,11 @@ async function request<T>(
     let res: Response
     let text: string
     try {
+      const payload = requestBody(body)
       res = await fetch(path, {
         method,
-        ...requestBody(body),
+        ...payload,
+        headers: { ...payload.headers, ...headers },
         signal: controller.signal,
       })
       text = await res.text()
@@ -113,7 +116,8 @@ async function request<T>(
 export const api = {
   get: <T>(path: string) => request<T>(path),
   post: <T>(path: string, body: unknown) => request<T>(path, 'POST', body),
-  postBlob: <T>(path: string, body: Blob) => request<T>(path, 'POST', body),
+  postBlob: <T>(path: string, body: Blob, headers?: Record<string, string>) =>
+    request<T>(path, 'POST', body, DEFAULT_TIMEOUT_MS, headers),
   patch: <T>(path: string, body: unknown) => request<T>(path, 'PATCH', body),
   delete: <T>(path: string) => request<T>(path, 'DELETE'),
 }

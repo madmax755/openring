@@ -7,11 +7,12 @@ from pathlib import Path
 
 from fastapi import HTTPException
 
-from openring import config
+from openring import clip_faces, config
 
 
 def list_recordings() -> list[dict]:
     clips = []
+    scanned: set[str] = set()
     try:
         device_dirs = sorted(os.scandir(config.VIDEO_PATH), key=lambda e: e.name)
     except OSError:
@@ -21,6 +22,7 @@ def list_recordings() -> list[dict]:
             if not device_dir.is_dir():
                 continue
             entries = list(os.scandir(device_dir.path))
+            scanned.add(device_dir.name)
             found = [e for e in entries if e.name.endswith(".mp4")]
             markers = {e.name for e in entries if e.name.endswith(".bookmark")}
         except OSError:
@@ -29,6 +31,7 @@ def list_recordings() -> list[dict]:
             try:
                 stat = clip.stat()
             except OSError:
+                scanned.discard(device_dir.name)
                 # Removed by the recorder's retention sweep since it was
                 # listed; that used to fail the whole request.
                 continue
@@ -44,6 +47,7 @@ def list_recordings() -> list[dict]:
                     "kind": "ding" if "_ding" in clip.name[:-4] else "motion",
                 }
             )
+    clip_faces.attach(clips, scanned)
     return clips
 
 

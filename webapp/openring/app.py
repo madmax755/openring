@@ -29,6 +29,7 @@ from openring import (
 from openring.routes import auth as auth_routes
 from openring.routes import cameras as cameras_routes
 from openring.routes import events as events_routes
+from openring.routes import faces as faces_routes
 from openring.routes import push as push_routes
 from openring.routes import recordings as recordings_routes
 from openring.routes import replies as replies_routes
@@ -42,6 +43,9 @@ logging.basicConfig(
     level=os.getenv("LOG_LEVEL", "INFO").upper(),
     format="%(asctime)s %(levelname)s %(name)s: %(message)s",
 )
+# Ring stream registration (including automatic replies) passes the Ring
+# credential in the query string. HTTPX's INFO log prints the entire URL.
+logging.getLogger("httpx").setLevel(logging.WARNING)
 log = logging.getLogger(__name__)
 
 # Already compressed (JPEG, mp4) or a live multipart stream that must not be
@@ -117,6 +121,7 @@ for router in (
     ring_routes.router,
     cameras_routes.router,
     events_routes.router,
+    faces_routes.router,
     settings_routes.router,
     push_routes.router,
     recordings_routes.router,

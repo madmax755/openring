@@ -23,6 +23,8 @@ This builds `webapp` and `recorder` from source and tags them `ring-off-webapp:d
 ## Backend hot-reload
 
 ```bash
+# Create the shared reply directory as your user before go2rtc mounts it.
+mkdir -p data/webapp/replies
 # Infrastructure only — the dev override publishes its ports on localhost
 docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d mosquitto ring-mqtt go2rtc
 
@@ -32,6 +34,8 @@ uv run ./dev.sh
 ```
 
 `dev.sh` wraps `uvicorn openring.app:app --reload --port 8080`. The defaults in `openring/config.py` are container paths (`/config`, `/videos`) and Docker host names (`mosquitto`, `go2rtc`) that don't resolve on a dev machine, so `dev.sh` points them at the repository's own `config/` and `data/` folders and at the ports `docker-compose.dev.yml` publishes on localhost.
+
+The webapp image and `dev.sh` fetch checksum-pinned [OpenCV Zoo](https://github.com/opencv/opencv_zoo) weights and licenses for YuNet and SFace (about 39 MB). A checkout caches them in `webapp/models/`. To prepare them manually, run `uv run python -m openring.face_models` from `webapp/`. Matching runs offline.
 
 Override any variable by exporting it first, e.g. `PORT=8081 ./dev.sh`. See [Environment variables](/configuration/environment) for the full list.
 

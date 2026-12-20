@@ -1,10 +1,10 @@
 import { isRecord } from '@/lib/guards'
-import type { Clip, EventPart, RingEvent } from '@/types'
+import type { Clip, EventPart, FaceActivity, RingEvent } from '@/types'
 
 export type ActivityKind = 'ding' | 'motion' | 'person'
 
 /** One row: a visit (one or more events) with its clips, or a clip on its own. */
-export interface TimelineItem {
+export interface TimelineItem extends FaceActivity {
   key: string
   kind: ActivityKind
   device_id: string
@@ -56,7 +56,13 @@ export function clipSeconds(clip: Clip): number | null {
 
 export function eventKind(event: RingEvent): ActivityKind {
   if (event.kind === 'ding') return 'ding'
-  return event.person_detected ? 'person' : 'motion'
+  return event.person_detected || event.face_detected ? 'person' : 'motion'
+}
+
+export function faceLabel(item: FaceActivity, names: Record<string, string>): string | null {
+  const matches = item.face_ids?.map(id => names[id]).filter(Boolean)
+  if (matches?.length) return `Looks like ${matches.join(', ')}`
+  return item.face_detected ? 'Unrecognized face' : null
 }
 
 interface Part {
@@ -234,6 +240,9 @@ export function buildTimeline(events: RingEvent[], clips: Clip[]): TimelineItem[
       time: Number.isFinite(visit.start) ? visit.start : 0,
       event,
       eventIds: visit.events.map(e => e.id),
+      face_ids: [...new Set(visit.events.flatMap(e => e.face_ids ?? []))],
+      face_detected: visit.events.some(e => e.face_detected),
+      auto_reply: visit.events.find(e => e.auto_reply)?.auto_reply,
       rangAfter: secondsBeforeRing(visit, kind),
       clips: visit.clips.map(c => c.clip),
     })
@@ -242,7 +251,9 @@ export function buildTimeline(events: RingEvent[], clips: Clip[]): TimelineItem[
     if (claimed.has(clip.path)) continue
     items.push({
       key: `c:${clip.path}`,
-      kind: clip.kind,
+      kind: clip.kind === 'motion' && clip.face_detected ? 'person' : clip.kind,
+      face_ids: clip.face_ids,
+      face_detected: clip.face_detected,
       device_id: clip.device_id,
       time: clipStart(clip) || 0,
       eventIds: [],
@@ -268,8 +279,10 @@ export function countToday(items: TimelineItem[], now: number): DayCounts {
   const counts = { ding: 0, motion: 0, person: 0 }
   for (const item of items) {
     if (item.time < from) break // sorted newest first
-    if (item.kind === 'ding') counts.ding++
-    else {
+    if (item.kind === 'ding') {
+      counts.ding++
+      if (item.face_detected) counts.person++
+    } else {
       counts.motion++
       if (item.kind === 'person') counts.person++
     }

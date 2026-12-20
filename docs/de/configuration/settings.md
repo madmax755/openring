@@ -38,6 +38,16 @@ Siehe [Aufnahmen & NAS](/de/guides/recording).
 
 Siehe [Push-Benachrichtigungen](/de/guides/notifications).
 
+## Bekannte Gesichter {#known-faces}
+
+Die Gesichtserkennung ist zunächst ausgeschaltet. Aktiviere **Settings → Known faces → Recognize visitors**. Füge mit Zustimmung der Person ihren Namen und ein Foto mit genau einem gut erkennbaren Gesicht hinzu. Pro Person sind bis zu fünf Bilder möglich. Die Auswertung erfolgt lokal mit YuNet und SFace. Nach der Auswertung speichert der Server nur die Merkmale des Gesichts, den Namen und die Regel in `data/webapp/faces.json`.
+
+Bei Bewegung oder Klingeln wertet openring das Ereignisbild und, falls verfügbar, etwa drei Sekunden später ein weiteres Bild aus. Über **All visitors** kannst du neue Aufnahmen nach Namen filtern. **Forget** entfernt die Person, ihre Zuordnungen und die Regel. Aufnahmen und Vorschaubilder bleiben erhalten.
+
+Unter **Saved replies** kannst du eine Antwort aufnehmen. Öffne danach den Eintrag der Person, wähle unter **Automatic reply** die Antwort, den Auslöser und bei Bedarf eine einzelne Kamera. Bestätige mit **Save changes**. Die Wiedergabe funktioniert bei geschlossenem Dashboard. Dafür müssen die Live-Ansicht eingerichtet und das Verzeichnis `./data/webapp/replies` wie in der aktuellen Compose-Datei unter `/replies` für go2rtc lesbar sein.
+
+Eine stärkere Übereinstimmung ist für die Wiedergabe erforderlich. Pro Besuch gibt es höchstens einen Versuch, pro Kamera höchstens einen pro Minute. Verwechslungen sind möglich. Verwende keine vertraulichen Informationen oder Türcodes in der Antwort.
+
 ## App Access {#access}
 
 | Einstellung | Standard | Bedeutung |

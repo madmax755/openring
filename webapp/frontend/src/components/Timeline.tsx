@@ -5,13 +5,14 @@ import { Button } from '@/components/ui/button'
 import { api, ApiError, errorMessage } from '@/lib/api'
 import { cameraName } from '@/lib/cameras'
 import { formatDayLabel, useDocumentVisible, useNow } from '@/lib/time'
-import { buildTimeline, countToday, type ActivityKind, type TimelineItem } from '@/lib/timeline'
+import { buildTimeline, countToday, faceLabel, type ActivityKind, type TimelineItem } from '@/lib/timeline'
 import { useLatest } from '@/hooks/useLatest'
 import { cn, type EffectCleanup } from '@/lib/utils'
 import type { Camera, Clip, RingEvent } from '@/types'
 
 interface Props {
   events: RingEvent[]
+  faceNames: Record<string, string>
   cameras: Camera[]
   /** Time (ms) of the latest motion/ding event; 0 if none since the page loaded. */
   lastEventAt: number
@@ -46,12 +47,17 @@ const KIND_FILTERS: { key: KindFilter; label: string }[] = [
 /** Enough to tell whether a re-read of the list brought anything new. */
 function signatureOf(clips: Clip[]): string {
   let bytes = 0
-  for (const clip of clips) bytes += clip.size
-  return `${clips.length}:${clips[0]?.path ?? ''}:${bytes}:${JSON.stringify(clips.filter(c => c.bookmarked).map(c => c.path))}`
+  const labels = []
+  for (const clip of clips) {
+    bytes += clip.size
+    if (clip.bookmarked || clip.face_ids?.length) labels.push([clip.path, clip.bookmarked, clip.face_ids])
+  }
+  return `${clips.length}:${clips[0]?.path ?? ''}:${bytes}:${JSON.stringify(labels)}`
 }
 
 export default function Timeline({
   events,
+  faceNames,
   cameras,
   lastEventAt,
   stickyClass = 'top-0',
@@ -65,6 +71,7 @@ export default function Timeline({
   // The one row that is open: its clip playing, or its picture shown large.
   const [openKey, setOpenKey] = useState<string | null>(null)
   const [deleting, setDeleting] = useState<string | null>(null)
+  const [personFilter, setPersonFilter] = useState('')
   const [cameraFilter, setCameraFilter] = useState('all')
   const [kindFilter, setKindFilter] = useState<KindFilter>('all')
   const [limit, setLimit] = useState(PAGE_SIZE)
@@ -229,6 +236,7 @@ export default function Timeline({
     // oxlint-disable-next-line react/set-state-in-effect -- see above
     setKindFilter('all')
     setCameraFilter('all')
+    setPersonFilter('')
     // Any event of a visit opens the visit's row (older ring/motion pairs
     // are merged on display, under the first one's key).
     const index = itemsRef.current.findIndex(i => i.eventIds.includes(focusEvent.id))
@@ -252,6 +260,13 @@ export default function Timeline({
   // A filter for a camera whose items are all gone would hide everything.
   const activeCamera = deviceIds.includes(cameraFilter) ? cameraFilter : 'all'
 
+  const people = useMemo(() => {
+    const ids = [...new Set(items.flatMap(i => i.face_ids ?? []))].filter(id => faceNames[id])
+    ids.sort((a, b) => (faceNames[a] ?? '').localeCompare(faceNames[b] ?? ''))
+    return ids
+  }, [items, faceNames])
+  const activePerson = people.includes(personFilter) ? personFilter : ''
+
   const filtered = useMemo(
     () =>
       (kindFilter === 'saved'
@@ -259,14 +274,16 @@ export default function Timeline({
         : items
       ).filter(
         i =>
+          (!activePerson || i.face_ids?.includes(activePerson)) &&
           (activeCamera === 'all' || i.device_id === activeCamera) &&
           (kindFilter === 'all' ||
             (kindFilter === 'saved' && i.clips.length > 0) ||
             i.kind === kindFilter ||
+            (kindFilter === 'person' && i.face_detected === true) ||
             // "Motion" includes people: a person is motion with a label on it.
             (kindFilter === 'motion' && i.kind === 'person')),
       ),
-    [items, activeCamera, kindFilter],
+    [items, activeCamera, activePerson, kindFilter],
   )
 
   // Only the visible slice is grouped — and only it is ever turned into DOM.
@@ -347,6 +364,24 @@ export default function Timeline({
         >
           <RefreshCw className={`h-4 w-4 ${busy ? 'animate-spin' : ''}`} />
         </Button>
+        {people.length > 0 && (
+          <select
+            aria-label="Filter by person"
+            value={activePerson}
+            onChange={e => {
+              setPersonFilter(e.target.value)
+              setLimit(PAGE_SIZE)
+            }}
+            className="h-11 w-full min-w-0 rounded-xl border border-input bg-card px-3 text-base text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:text-sm"
+          >
+            <option value="">All visitors</option>
+            {people.map(id => (
+              <option key={id} value={id}>
+                {faceNames[id]}
+              </option>
+            ))}
+          </select>
+        )}
         {deviceIds.length > 1 && (
           <select
             aria-label="Filter by camera"
@@ -399,7 +434,7 @@ export default function Timeline({
           <p className="max-w-xs text-sm text-muted-foreground">
             {items.length === 0
               ? 'Rings, motion and their recordings will show up here.'
-              : 'Try another type or camera.'}
+              : 'Try another visitor, type or camera.'}
           </p>
         </div>
       ) : (
@@ -419,6 +454,7 @@ export default function Timeline({
                   <TimelineRow
                     key={item.key}
                     item={item}
+                    visitor={faceLabel(item, faceNames)}
                     name={showCameraName ? cameraName(cameras, item.device_id) : null}
                     open={openKey === item.key}
                     deleting={deleting}

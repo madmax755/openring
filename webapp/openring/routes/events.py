@@ -8,7 +8,7 @@ from typing import Any
 from fastapi import HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import Response
 
-from openring import event_store, routing, security, thumbnails, ws_hub
+from openring import event_store, faces, routing, security, thumbnails, ws_hub
 from openring.routes import cameras as cameras_routes
 
 router = routing.router()
@@ -73,8 +73,9 @@ async def events_ws(websocket: WebSocket) -> None:
         await websocket.close(code=1008)
         return
     await websocket.accept()
+    names = await asyncio.to_thread(faces.names)
     ws_hub.ws_clients.add(websocket)
-    await websocket.send_json({"type": "history", "data": event_store.events})
+    await websocket.send_json({"type": "history", "data": event_store.events, "face_names": names})
     await websocket.send_json({"type": "device_states", "data": event_store.device_states})
     try:
         # The browser left: WebSocketDisconnect, or RuntimeError once the

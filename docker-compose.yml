@@ -66,6 +66,8 @@ services:
       # exist yet, a file bind-mount makes Docker silently create a *directory*
       # in its place. The webapp creates the file on first start.
       - ./config:/config:ro
+      # Automatic face replies use go2rtc’s audio backchannel.
+      - ./data/webapp/replies:/replies:ro
     depends_on:
       ring-mqtt:
         condition: service_started

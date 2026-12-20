@@ -48,6 +48,30 @@ Talk needs HTTPS for the microphone. See [Live streaming](/guides/streaming), [P
 
 Named clips recorded in the dashboard and played through the doorbell from the live view. Stored in `data/webapp/replies/` (audio files plus `index.json`). Up to 30 replies, 20 seconds each. Recording needs HTTPS, the same as Talk.
 
+## Known faces {#known-faces}
+
+Face recognition starts **off**. It runs on the webapp server using OpenCV YuNet and SFace. No API key is needed.
+
+1. Turn on **Recognize visitors**. Add a name and a clear photo of one person who has agreed to be added. Use JPEG, PNG or WebP up to 8 MB and 16 megapixels.
+2. Open a person's row to rename them or add photos in different lighting. You can save up to five photos per person and 50 people.
+3. For an automatic greeting, record a message under **Saved replies**. Choose it under **Automatic reply**, choose **Motion or doorbell ring** or **Doorbell ring only**, and optionally limit the rule to one camera. Select **Save changes**. Choose **Off** to remove the rule.
+
+New visits use the event picture and, when available, a second frame about three seconds later. Matching uses an active recording stream or a recent Ring snapshot. A sleeping camera stays asleep if there is no recording. Without a fresh image, the visit stays unlabeled. Existing clips are not rescanned.
+
+Look for **Looks like Ben** on camera cards, in-app alerts and timeline rows. Use **All visitors** in Activity to filter by name. A detected face without a clear match is labeled **Unrecognized face**. Names stay out of phone push messages and webhooks.
+
+### Automatic playback
+
+The server sends the reply through the camera that saw the person, even with the dashboard closed. Set up **Live view & talk** for that camera. Use the updated Compose file so go2rtc can read `./data/webapp/replies` at `/replies` read-only. If you moved the reply folder, update that mount as well.
+
+Playback requires a stronger match than a label. Groups and ambiguous matches skip the greeting. A visit can trigger one attempt, with a one-minute cooldown per camera. Open the visit for the send result. A sent message means go2rtc accepted playback. Notification snooze and quiet hours only affect notifications.
+
+Treat matches as suggestions. A photograph or a similar-looking person can fool the model. Anyone nearby can hear an automatic reply, so avoid private information and entry codes.
+
+### Stored data
+
+The server discards uploaded photos after extracting numeric face templates. Names, templates and rules live in `data/webapp/faces.json`. Visits and the recording index use person IDs. Protect dashboard access and backups. Turning recognition off pauses matching and replies. **Forget** removes that person's templates, rule and name from the dashboard. Existing camera pictures, clips and previous backups remain.
+
 ## App access {#access}
 
 | Setting | Default | Notes |

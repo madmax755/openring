@@ -1,17 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import {
-  Bell,
-  Clock,
-  Footprints,
-  Info,
-  Loader2,
-  PersonStanding,
-  RefreshCw,
-  Settings,
-  Video,
-  VideoOff,
-  X,
-} from 'lucide-react'
+import { Clock, Info, Loader2, RefreshCw, Settings, Video, VideoOff } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Wordmark } from '@/components/Brand'
 import CameraCard from '@/components/CameraCard'
@@ -26,6 +14,7 @@ import { useLiveAutoStart } from '@/hooks/useLiveAutoStart'
 import { api, errorMessage } from '@/lib/api'
 import { takeBoot } from '@/lib/boot'
 import { findCamera, mergeCameras } from '@/lib/cameras'
+import EventToast from '@/components/EventToast'
 import { useMediaQuery } from '@/lib/time'
 import { clearRoute, parseRoute, type Route } from '@/lib/route'
 import { loadSnooze, useSnooze } from '@/lib/snooze'
@@ -182,7 +171,7 @@ export default function Dashboard({ onConnectionRefused }: Props) {
     [camerasRef],
   )
 
-  const { events, deviceStates, connected, historyLoaded } = useEvents({
+  const { events, faceNames, deviceStates, connected, historyLoaded } = useEvents({
     onEvent: ev => {
       setLastEventAt(Date.now())
       // Only the event is stored; the camera name is looked up when rendering.
@@ -364,6 +353,7 @@ export default function Dashboard({ onConnectionRefused }: Props) {
       expandRequest={expandRequest?.cameraId === cam.id ? expandRequest.token : 0}
       autoStart={autoStart?.cameraId === cam.id ? autoStart.token : 0}
       autoStartEnabled={!!autoStartEnabled}
+      faceNames={faceNames}
       lastEvent={cam.device_id ? lastEventByDevice[cam.device_id] : undefined}
       onSetUpLive={openLiveSetup}
       onLiveFailed={reloadCameras}
@@ -501,6 +491,7 @@ export default function Dashboard({ onConnectionRefused }: Props) {
           <h2 className="mb-3 text-lg font-semibold tracking-tight">Activity</h2>
           <Timeline
             events={events}
+            faceNames={faceNames}
             cameras={cameras}
             lastEventAt={lastEventAt}
             focusEvent={focusEvent}
@@ -555,7 +546,8 @@ export default function Dashboard({ onConnectionRefused }: Props) {
         {toasts.map(event => (
           <EventToast
             key={event.id}
-            event={event}
+            event={events.find(e => e.id === event.id) ?? event}
+            faceNames={faceNames}
             camera={findCamera(cameras, event.device_id)}
             onWatch={watchLive}
             onDismiss={removeToast}
@@ -637,68 +629,5 @@ function NavButton({
       <Icon className="h-[22px] w-[22px]" strokeWidth={active ? 2.25 : 1.75} />
       {label}
     </button>
-  )
-}
-
-/** A ring or motion toast; a ring offers the camera's large live view. */
-function EventToast({
-  event,
-  camera,
-  onWatch,
-  onDismiss,
-}: {
-  event: RingEvent
-  camera: Camera | undefined
-  onWatch: (cameraId: string, toastId: string) => void
-  onDismiss: (toastId: string) => void
-}) {
-  const isPerson = event.kind === 'motion' && event.person_detected
-  const tint =
-    event.kind === 'ding'
-      ? 'bg-primary/10 text-primary'
-      : isPerson
-        ? 'bg-person/10 text-person'
-        : 'bg-motion/10 text-motion'
-  const Icon = event.kind === 'ding' ? Bell : isPerson ? PersonStanding : Footprints
-  // Someone is at the door: one tap to the large live view. The stream
-  // is usually already running for the recording, so it starts fast.
-  // Only ever on a tap — nothing here wakes a camera by itself.
-  const watch = event.kind === 'ding' && camera ? () => onWatch(camera.id, event.id) : null
-  return (
-    <div
-      className={cn(
-        'pointer-events-auto flex items-stretch rounded-2xl border bg-elevated shadow-pop animate-rise-in',
-        event.kind === 'ding' && 'border-primary/40',
-      )}
-    >
-      <button
-        type="button"
-        className="flex min-w-0 flex-1 items-center gap-3 rounded-l-2xl py-3 pl-3 pr-2 text-left focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-        title={watch ? 'Watch live' : 'Dismiss'}
-        onClick={watch ?? (() => onDismiss(event.id))}
-      >
-        <span className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${tint}`}>
-          <Icon className="h-[18px] w-[18px]" />
-        </span>
-        <span className="min-w-0 flex-1">
-          <span className="block truncate text-[15px] font-semibold">
-            {event.kind === 'motion' ? (isPerson ? 'Person detected' : 'Motion detected') : 'Doorbell rang'}
-          </span>
-          <span className="block truncate text-[13px] text-muted-foreground">
-            {camera?.name ?? event.device_id}
-            {watch && <span className="font-medium text-primary"> · Tap to watch live</span>}
-          </span>
-        </span>
-      </button>
-      <button
-        type="button"
-        aria-label="Dismiss notification"
-        title="Dismiss"
-        className="flex w-12 shrink-0 items-center justify-center rounded-r-2xl text-muted-foreground hover:text-foreground focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-        onClick={() => onDismiss(event.id)}
-      >
-        <X className="h-4 w-4" />
-      </button>
-    </div>
   )
 }

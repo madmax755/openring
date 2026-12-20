@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Known faces** — opt in under Settings to match doorbell and motion events locally. Filter activity and recordings by name and optionally play a saved reply for a visitor. Automatic playback needs live view and the updated go2rtc volume in `docker-compose.yml`.
 - **Saved replies** — record a short named message in Settings → Saved replies and play it through the doorbell from the speech-bubble button at the bottom-right of a playing live view. Stored in `data/webapp/replies/`.
 
 ### Changed
