@@ -1,4 +1,4 @@
-import { memo, useState } from 'react'
+import { memo, useRef, useState } from 'react'
 import {
   Bell,
   Bookmark,
@@ -12,6 +12,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react'
+import AddFaceButton from '@/components/AddFaceButton'
 import { Button } from '@/components/ui/button'
 import { buttonVariants } from '@/components/ui/button-variants'
 import { formatAbsoluteTime, formatClockTime } from '@/lib/time'
@@ -77,6 +78,7 @@ const TimelineRow = memo(function TimelineRow({
   const seconds =
     lengths.length > 0 && lengths.every(l => l !== null) ? lengths.reduce((sum, l) => sum + l, 0) : null
   const [failed, setFailed] = useState(false)
+  const media = useRef<HTMLDivElement>(null)
   const [thumbFailed, setThumbFailed] = useState(false)
   // The event's own picture, taken once the camera was awake (backend §1).
   const thumb = item.event?.thumbnail && !thumbFailed ? thumbnailUrl(item.event) : null
@@ -177,7 +179,7 @@ const TimelineRow = memo(function TimelineRow({
       </div>
 
       {open && openable && (
-        <div className="mt-3 animate-fade-in">
+        <div ref={media} className="mt-3 animate-fade-in">
           {item.auto_reply && (
             <p className="mb-2 text-[13px] text-muted-foreground">
               {item.auto_reply === 'sent'
@@ -253,56 +255,63 @@ const TimelineRow = memo(function TimelineRow({
             </div>
           )}
           {clip && (
-            <div className="mt-2 flex items-center gap-1">
-              <span className="flex-1 truncate pl-1 text-xs text-muted-foreground tabular-nums">
-                {formatAbsoluteTime(clips.length > 1 ? clipStart(clip) || item.time : item.time)} ·{' '}
-                {formatBytes(clip.size)}
-              </span>
-              <Button
-                size="icon"
-                variant="ghost"
-                className="h-11 w-11 rounded-full"
-                aria-label={clip.bookmarked ? 'Remove bookmark' : 'Bookmark recording'}
-                title={
-                  clip.bookmarked ? 'Remove bookmark and allow deletion' : 'Bookmark to protect from deletion'
-                }
-                disabled={saving !== null || deleting === clip.path}
-                onClick={() => {
-                  void onBookmark(clip)
-                }}
-              >
-                {saving === clip.path ? (
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                ) : (
-                  <Bookmark className={cn('h-4 w-4', clip.bookmarked && 'fill-current text-primary')} />
-                )}
-              </Button>
-              <a
-                href={clipUrl(clip)}
-                download={clip.filename}
-                className={cn(buttonVariants({ variant: 'ghost', size: 'icon' }), 'h-11 w-11 rounded-full')}
-                title="Download"
-                aria-label={`Download ${clip.filename}`}
-              >
-                <Download className="h-4 w-4" />
-              </a>
-              <Button
-                size="icon"
-                variant="ghost"
-                className="h-11 w-11 rounded-full text-destructive hover:bg-destructive/10 hover:text-destructive"
-                title={clip.bookmarked ? 'Remove bookmark before deleting' : 'Delete recording'}
-                aria-label={`Delete ${clip.filename}`}
-                disabled={clip.bookmarked === true || saving === clip.path || deleting === clip.path}
-                onClick={() => onDelete(clip)}
-              >
-                {deleting === clip.path ? (
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                ) : (
-                  <Trash2 className="h-4 w-4" />
-                )}
-              </Button>
-            </div>
+            <p className="mt-2 pl-1 text-xs text-muted-foreground tabular-nums">
+              {formatAbsoluteTime(clips.length > 1 ? clipStart(clip) || item.time : item.time)} ·{' '}
+              {formatBytes(clip.size)}
+            </p>
           )}
+          <div className="mt-2 flex flex-wrap items-center gap-1">
+            {(!clip || !failed) && <AddFaceButton key={clip?.path ?? thumb} mediaRoot={media} />}
+            {clip && (
+              <div className="ml-auto flex items-center gap-1">
+                <Button
+                  size="icon"
+                  variant="ghost"
+                  className="h-11 w-11 rounded-full"
+                  aria-label={clip.bookmarked ? 'Remove bookmark' : 'Bookmark recording'}
+                  title={
+                    clip.bookmarked
+                      ? 'Remove bookmark and allow deletion'
+                      : 'Bookmark to protect from deletion'
+                  }
+                  disabled={saving !== null || deleting === clip.path}
+                  onClick={() => {
+                    void onBookmark(clip)
+                  }}
+                >
+                  {saving === clip.path ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <Bookmark className={cn('h-4 w-4', clip.bookmarked && 'fill-current text-primary')} />
+                  )}
+                </Button>
+                <a
+                  href={clipUrl(clip)}
+                  download={clip.filename}
+                  className={cn(buttonVariants({ variant: 'ghost', size: 'icon' }), 'h-11 w-11 rounded-full')}
+                  title="Download"
+                  aria-label={`Download ${clip.filename}`}
+                >
+                  <Download className="h-4 w-4" />
+                </a>
+                <Button
+                  size="icon"
+                  variant="ghost"
+                  className="h-11 w-11 rounded-full text-destructive hover:bg-destructive/10 hover:text-destructive"
+                  title={clip.bookmarked ? 'Remove bookmark before deleting' : 'Delete recording'}
+                  aria-label={`Delete ${clip.filename}`}
+                  disabled={clip.bookmarked === true || saving === clip.path || deleting === clip.path}
+                  onClick={() => onDelete(clip)}
+                >
+                  {deleting === clip.path ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <Trash2 className="h-4 w-4" />
+                  )}
+                </Button>
+              </div>
+            )}
+          </div>
         </div>
       )}
     </li>

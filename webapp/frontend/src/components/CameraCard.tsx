@@ -2,6 +2,7 @@ import { useDebugMode } from '@/lib/debugReport'
 import { memo, useCallback, useEffect, useRef, useState } from 'react'
 import { Maximize2, Play, Square, VideoOff, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import AddFaceButton from '@/components/AddFaceButton'
 import LiveControls from '@/components/LiveControls'
 import LiveSetupPrompt from '@/components/camera/LiveSetupPrompt'
 import VideoPlayer from '@/components/camera/VideoPlayer'
@@ -466,6 +467,11 @@ function CameraCard({
           {batteryLevel !== null && <BatteryIndicator level={batteryLevel} />}
           {wifiSignal !== null && <WifiIndicator signal={wifiSignal} />}
         </div>
+        <AddFaceButton
+          mediaRoot={dialogRef}
+          camera={camera.name}
+          hidden={expanded || (active ? !hasPicture || stillWatching : !snapshotUrl)}
+        />
       </div>
       {notice && !active && (
         <output className="-mt-1 block px-4 pb-3.5 text-xs text-muted-foreground">{notice}</output>
