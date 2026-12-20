@@ -25,6 +25,10 @@ Keys live in `data/webapp/vapid.json` (auto-generated). **Back them up** or ever
 
 Each alert is titled with the camera name. Tapping it opens that camera live, with the **Talk** button ready if two-way talk is on; **See event** opens the event in the timeline with its clip. A doorbell alert is sent at once, and a picture is added a few seconds later when the camera is awake anyway (it is never woken just for a picture).
 
+With [**Known faces → Recognize visitors**](/configuration/settings#known-faces) on, a motion or person alert can say “Looks like Max is at the door”. A ring can say “Looks like Max rang the doorbell”. If the match comes later, Web Push updates the same alert quietly. Without a clear match, the usual alert text stays in place.
+
+If you use **ntfy or Gotify**, motion alerts wait up to 20 seconds for a picture and a name. Rings go out immediately. If a match arrives after the message, openring sends a low-priority follow-up. Updates stop one minute after the visit began. Names can appear on lock screens and are visible to anyone with access to the topic or app.
+
 Also: **quiet hours**, **muted cameras**, and **snooze** — [Phone setup → Snooze](/guide/phone#snooze) and [Settings](/configuration/settings#notifications).
 
 ## ntfy

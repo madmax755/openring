@@ -12,7 +12,7 @@ from openring import alert_rules, httpclient, settings_store, thumbnails
 
 log = logging.getLogger(__name__)
 
-# How long a motion alert to ntfy/Gotify may wait for its picture.
+# How long a motion alert to ntfy/Gotify may wait for its picture and names.
 NOTIFY_THUMB_WAIT = 20
 
 
@@ -138,26 +138,28 @@ async def post_notification(  # noqa: PLR0913  keyword-only options, one per ntf
 
 
 async def notify_url_event(
-    event: dict[str, Any], thumbnail: asyncio.Future[bool] | None = None
+    event: dict[str, Any],
+    thumbnail: asyncio.Future[bool] | None = None,
+    *,
+    visitors: list[str] | None = None,
+    update: bool = False,
+    expected_url: str | None = None,
 ) -> None:
-    """An event to ntfy/Gotify. Dings go out at once; motion waits briefly
-    for its picture, which says far more than "Motion detected"."""
-    settings = settings_store.load_settings()
-    url = str(settings.get("notify_url") or "").strip()
-    if not url:
-        return
+    """Deliver an event or a low-priority visitor update to ntfy/Gotify."""
     kind = alert_rules.event_kind(event)
     device_id = str(event.get("device_id", ""))
     event_id = str(event.get("id", ""))
 
     image = None
-    if kind != "ding" and thumbnail is not None:
-        # Waited for, not awaited: the capture carries on past the wait, and
-        # a failed one is alerts.process_event's to log.
-        await asyncio.wait({thumbnail}, timeout=NOTIFY_THUMB_WAIT)
-        if thumbnails.captured(thumbnail):
-            with contextlib.suppress(OSError):
-                image = await asyncio.to_thread(thumbnails.thumb_path(event_id).read_bytes)
+    if kind != "ding" and thumbnail is not None and thumbnails.captured(thumbnail):
+        with contextlib.suppress(OSError):
+            image = await asyncio.to_thread(thumbnails.thumb_path(event_id).read_bytes)
+
+    # A new topic or server must not receive a previous visit's names.
+    settings = settings_store.load_settings()
+    url = str(settings.get("notify_url") or "").strip()
+    if not url or (expected_url is not None and url != expected_url):
+        return
 
     # Same as Web Push: tapping opens the camera live, the event is a button.
     click = alert_rules.absolute_url(alert_rules.live_link(device_id), settings)
@@ -176,9 +178,9 @@ async def notify_url_event(
     ok, detail = await post_notification(
         url,
         alert_rules.device_title(device_id),
-        alert_rules.ALERT_BODIES[kind],
+        alert_rules.event_body(kind, visitors),
         tags=[alert_rules.NTFY_TAGS[kind]],
-        priority=5 if kind == "ding" else 3,
+        priority=2 if update else 5 if kind == "ding" else 3,
         click=click,
         actions=actions,
         attachment=image if "/message" not in url and not linkable else None,

@@ -359,5 +359,5 @@ def test_a_ding_during_the_motions_picture_updates_once(app, mqtt_handler, monke
         ("ding", True, False),
         ("ding", False, True),
     ]
-    assert alerts.push_seq == {}
+    assert alerts.active_alerts == {}
     assert alerts.thumb_tasks == {}

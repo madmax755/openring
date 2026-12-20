@@ -56,7 +56,7 @@ _CLEARED = [
     thumbnails._frame_errors_logged,
     alert_rules._last_motion_alert,
     alerts.alert_rank,
-    alerts.push_seq,
+    alerts.active_alerts,
     alerts.thumb_tasks,
     event_store.stream_statuses,
 ]

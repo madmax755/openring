@@ -27,7 +27,7 @@ REPLY_COOLDOWN = 60
 MAX_REPLY_AGE = 60
 # Only the event loop touches these. A ring can arrive while motion is being
 # processed, or later, when a ring-only rule gets a second chance to run.
-_running: set[str] = set()
+_running: dict[str, asyncio.Future[None]] = {}
 _last_reply: dict[str, float] = {}
 
 
@@ -135,14 +135,42 @@ async def _sample(
     return matches
 
 
-async def process_visit(
+def start_visit(
     event: dict[str, Any], thumbnail: asyncio.Future[bool], *, merged: bool
+) -> tuple[asyncio.Future[None], asyncio.Task[None] | None]:
+    """Share the match signal with any alert that joins this visit."""
+    ident = event["id"]
+    if ident in _running:
+        return _running[ident], None
+    ready = _running[ident] = asyncio.get_running_loop().create_future()
+    return ready, asyncio.create_task(_process_visit(event, thumbnail, ready, merged=merged))
+
+
+async def visitor_names(event: dict[str, Any]) -> list[str]:
+    """Resolve only current matches, including on a ring after earlier motion."""
+    if not event.get("face_ids"):
+        return []
+    try:
+        library = await asyncio.to_thread(faces.load)
+    except HTTPException:
+        return []
+    if not library.enabled or not _active(event):
+        return []
+    names = {person.id: person.name for person in library.people}
+    return [names[key] for key in event["face_ids"] if key in names]
+
+
+async def _process_visit(
+    event: dict[str, Any],
+    thumbnail: asyncio.Future[bool],
+    ready: asyncio.Future[None],
+    *,
+    merged: bool,
 ) -> None:
     ident = event["id"]
-    if ident in _running or not _active(event) or (merged and event["kind"] != "ding"):
-        return
-    _running.add(ident)
     try:
+        if not _active(event) or (merged and event["kind"] != "ding"):
+            return
         library = await asyncio.to_thread(faces.load)
         if not library.enabled or not library.people:
             return
@@ -159,6 +187,9 @@ async def process_visit(
             event["face_detected"] = True
             event["face_ids"] = [key for key in matched if key in known]
             event["face_reply_eligible"] = len(matched) == 1 and found.candidate() in known
+        # A slow dashboard socket or saved reply must not hold up the alert.
+        ready.set_result(None)
+        if found.detected:
             await _publish(event)
         if event.get("face_ids"):
             await asyncio.to_thread(clip_faces.remember, event.copy())
@@ -167,7 +198,9 @@ async def process_visit(
     except Exception as exc:  # noqa: BLE001 - recognition must never interrupt an alert
         log.warning("Face recognition failed (%s)", type(exc).__name__)
     finally:
-        _running.discard(ident)
+        if not ready.done():
+            ready.set_result(None)
+        del _running[ident]
 
 
 async def _apply_rule(event: dict[str, Any], known: dict[str, faces.Person]) -> None:

@@ -1,6 +1,10 @@
 # Push-Benachrichtigungen
 
-openring kann Hinweise über **ntfy** oder **Gotify** aufs Handy schicken. Füge die URL unter **Settings → Notification URL** ein und wähle, bei welchen Ereignissen du benachrichtigt werden willst.
+openring kann Hinweise per **Web Push**, **ntfy** oder **Gotify** aufs Handy schicken. Aktiviere Web Push unter **Settings → Notifications** oder trage dort die URL für ntfy oder Gotify ein.
+
+Mit [**Known faces → Recognize visitors**](/de/configuration/settings#known-faces) kann bei Bewegung „Looks like Max is at the door“ und beim Klingeln „Looks like Max rang the doorbell“ erscheinen. Bei einem späteren Treffer ergänzt Web Push die Meldung ohne erneuten Ton. Ohne eindeutigen Treffer bleibt der übliche Text stehen.
+
+Für **ntfy und Gotify** wartet openring bei Bewegung bis zu 20 Sekunden auf Bild und Namen. Beim Klingeln geht die Meldung sofort raus. Erkennt openring die Person erst danach, folgt eine Nachricht mit niedriger Priorität. Aktualisierungen enden eine Minute nach Beginn des Besuchs. Namen können auf dem Sperrbildschirm erscheinen und sind für alle sichtbar, die Zugriff auf das Topic oder die App haben.
 
 ## ntfy {#ntfy}
 

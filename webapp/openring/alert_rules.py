@@ -154,6 +154,20 @@ ALERT_BODIES = {
 }
 
 
+def event_body(kind: str, visitors: list[str] | None) -> str:
+    if not visitors:
+        return ALERT_BODIES[kind]
+    # Keep the names readable on a lock screen, even for a group.
+    if len(visitors) > 2:
+        who = f"{visitors[0]} and {len(visitors) - 1} others"
+    else:
+        who = " and ".join(visitors)
+    if kind == "ding":
+        return f"Looks like {who} rang the doorbell"
+    verb = "is" if len(visitors) == 1 else "are"
+    return f"Looks like {who} {verb} at the door"
+
+
 NTFY_TAGS = {
     "ding": "bell",
     "motion": "walking",

@@ -42,12 +42,14 @@ def init_notifications() -> None:
     thumbnails.prune_thumbnails()
 
 
-# Seconds after the event within which the picture may still update the alert.
+# Don't revive an old alert just because a picture or match finally arrived.
 PUSH_UPDATE_WINDOW = 60
+# Allow the normal second frame plus a second for matching before sending
+# a picture on its own.
+PUSH_MATCH_WAIT = recognition.SAMPLE_GAP + 1
 
-# event id → how many alerts it has raised; an alert that is no longer the
-# latest leaves the picture update to the one that is.
-push_seq: dict[str, int] = {}
+# Only the latest alert for a visit can send updates. A ring supersedes motion.
+active_alerts: dict[str, _Alert] = {}
 # event id → its thumbnail capture while that runs, so a merged part reuses it.
 thumb_tasks: dict[str, asyncio.Task[bool]] = {}
 # event id → rank of the highest kind an alert was decided for. Bounded: only
@@ -56,34 +58,78 @@ alert_rank: dict[str, int] = {}
 ALERT_RANK_ENTRIES = 64
 
 
-async def _push_event(event: dict[str, Any], thumbnail: asyncio.Future[bool]) -> None:
-    # Speed matters for a ding: the alert goes out now, and the picture
-    # follows as an in-place update of the same notification.
-    event_id = str(event.get("id", ""))
-    seq = push_seq[event_id] = push_seq.get(event_id, 0) + 1
-    try:
-        # A part merged into an event that already has its picture.
-        if event.get("thumbnail") and event.get("thumbnail_url"):
-            await push.send_push(push.event_payload(event, image=event["thumbnail_url"]))
+class _Alert:
+    def __init__(
+        self, visit: dict[str, Any], thumbnail: asyncio.Future[bool], matched: asyncio.Future[None]
+    ) -> None:
+        self.visit = visit
+        # Keep the kind that passed the alert rules, even if a muted ring
+        # changes the visit while we wait for the picture.
+        self.event = visit.copy()
+        self.thumbnail = thumbnail
+        self.matched = matched
+
+    def current(self) -> bool:
+        return active_alerts.get(self.event["id"]) is self
+
+    def can_update(self) -> bool:
+        age = time.time() - thumbnails.event_time(self.event)
+        return self.current() and age <= PUSH_UPDATE_WINDOW
+
+    async def send_push(self) -> None:
+        # Never wait for a new picture or face match before the initial alert.
+        sent_image = self.event.get("thumbnail_url")
+        visitors = await recognition.visitor_names(self.visit)
+        await push.send_push(push.event_payload(self.event, image=sent_image, visitors=visitors))
+
+        # Usually one silent update can carry both the picture and the name.
+        # Give the second frame time to arrive, but don't hold the picture
+        # back for a slow camera or inference.
+        await asyncio.wait({self.thumbnail})
+        if not self.can_update():
             return
-        await push.send_push(push.event_payload(event))
-        # Waited for, not awaited: a failed capture is process_event's to log.
-        await asyncio.wait({thumbnail})
-        if push_seq.get(event_id) != seq:
-            return
-        # Much later, the first alert has been seen (or swiped away); an update
-        # would only bring an old event back.
-        if (
-            thumbnails.captured(thumbnail)
-            and event.get("thumbnail_url")
-            and time.time() - thumbnails.event_time(event) <= PUSH_UPDATE_WINDOW
-        ):
+        image = self.visit.get("thumbnail_url")
+        if image and not sent_image:
+            await asyncio.wait({self.matched}, timeout=PUSH_MATCH_WAIT)
+            if not self.matched.done() and self.can_update():
+                await push.send_push(
+                    push.event_payload(self.event, image=image, visitors=visitors, update=True)
+                )
+                sent_image = image
+
+        await asyncio.wait({self.matched})
+        names = await recognition.visitor_names(self.visit)
+        if self.can_update() and (names != visitors or image != sent_image):
             await push.send_push(
-                push.event_payload(event, image=event["thumbnail_url"], update=True)
+                push.event_payload(self.event, image=image, visitors=names, update=True)
             )
-    finally:
-        if push_seq.get(event_id) == seq:
-            del push_seq[event_id]
+
+    async def send_webhook(self) -> None:
+        url = str(settings_store.load_settings().get("notify_url") or "").strip()
+        if not url:
+            return
+        if self.event["kind"] != "ding":
+            # Motion already waits briefly for a picture. Use the same budget
+            # for recognition so the server normally gets one message.
+            await asyncio.wait({self.thumbnail, self.matched}, timeout=webhooks.NOTIFY_THUMB_WAIT)
+        pending = not self.matched.done()
+        visitors = await recognition.visitor_names(self.visit)
+        if not self.current():
+            return
+        await webhooks.notify_url_event(
+            self.event, self.thumbnail, visitors=visitors, expected_url=url
+        )
+        if not pending:
+            return
+
+        # ntfy and Gotify don't use Web Push's replacement tag. For a ring
+        # or a late match, send just the new information at low priority.
+        await asyncio.wait({self.matched})
+        names = await recognition.visitor_names(self.visit)
+        if names and names != visitors and self.can_update():
+            await webhooks.notify_url_event(
+                self.event, visitors=names, update=True, expected_url=url
+            )
 
 
 def alert_due(event: dict[str, Any]) -> bool:
@@ -132,25 +178,29 @@ async def process_event(event: dict[str, Any], *, merged: bool = False) -> None:
     `merged`: a later part of the visit raised the event's kind. It may alert
     again, but shares the event's picture instead of taking a second one.
     """
-    alert = alert_due(event)
+    due = alert_due(event)
     thumbnail = _thumbnail_for(event, merged=merged)
-    jobs: list[asyncio.Task[None]] = []
-    if alert:
-        jobs = [
-            asyncio.create_task(_push_event(event, thumbnail)),
-            asyncio.create_task(webhooks.notify_url_event(event, thumbnail)),
-        ]
-    jobs.append(asyncio.create_task(recognition.process_visit(event, thumbnail, merged=merged)))
-    if not merged:
-        try:
-            await thumbnail
-        except Exception:
-            # Anything the capture did not handle itself; the alerts above
-            # still go out, without the picture.
-            log.exception("Thumbnail for event %s failed", event.get("id"))
-    for result in await asyncio.gather(*jobs, return_exceptions=True):
-        if isinstance(result, Exception):
-            log.warning("Alert for event %s failed: %r", event.get("id"), result)
+    matched, task = recognition.start_visit(event, thumbnail, merged=merged)
+    jobs = [task] if task else []
+    alert = None
+    if due:
+        alert = active_alerts[event["id"]] = _Alert(event, thumbnail, matched)
+        jobs.append(asyncio.create_task(alert.send_push()))
+        jobs.append(asyncio.create_task(alert.send_webhook()))
+    try:
+        if not merged:
+            try:
+                await thumbnail
+            except Exception:
+                # Anything the capture did not handle itself; the alerts above
+                # still go out, without the picture.
+                log.exception("Thumbnail for event %s failed", event.get("id"))
+        for result in await asyncio.gather(*jobs, return_exceptions=True):
+            if isinstance(result, Exception):
+                log.warning("Alert for event %s failed: %r", event.get("id"), result)
+    finally:
+        if alert and alert.current():
+            del active_alerts[event["id"]]
 
 
 async def send_device_alert(
