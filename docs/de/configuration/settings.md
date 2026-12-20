@@ -48,6 +48,8 @@ Das Gesichtssymbol neben dem Kameranamen funktioniert auch mit einem Schnappschu
 
 Bei Bewegung oder Klingeln wertet openring das Ereignisbild und, falls verfügbar, etwa drei Sekunden später ein weiteres Bild aus. Über **All visitors** kannst du neue Aufnahmen nach Namen filtern. **Forget** entfernt die Person, ihre Zuordnungen und die Regel. Aufnahmen und Vorschaubilder bleiben erhalten.
 
+Auch [Benachrichtigungen](/de/guides/notifications) bei Bewegung oder Klingeln können den Namen der erkannten Person enthalten. Der Name kann auf dem Sperrbildschirm erscheinen und wird auch an den eingerichteten ntfy- oder Gotify-Server gesendet. Bereits versandte Nachrichten bleiben nach **Forget** erhalten.
+
 Unter **Saved replies** kannst du eine Antwort aufnehmen. Öffne danach den Eintrag der Person, wähle unter **Automatic reply** die Antwort, den Auslöser und bei Bedarf eine einzelne Kamera. Bestätige mit **Save changes**. Die Wiedergabe funktioniert bei geschlossenem Dashboard. Dafür müssen die Live-Ansicht eingerichtet und das Verzeichnis `./data/webapp/replies` wie in der aktuellen Compose-Datei unter `/replies` für go2rtc lesbar sein.
 
 Eine stärkere Übereinstimmung ist für die Wiedergabe erforderlich. Pro Besuch gibt es höchstens einen Versuch, pro Kamera höchstens einen pro Minute. Verwechslungen sind möglich. Verwende keine vertraulichen Informationen oder Türcodes in der Antwort.

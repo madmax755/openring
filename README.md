@@ -165,6 +165,8 @@ Recording toggles, clip duration/retention, notification URL, Web Push, dashboar
 
 Alerts go to every device enabled under **Settings → Notifications** (Web Push) and, optionally, to an ntfy or Gotify URL.
 
+With [**Recognize visitors**](docs/configuration/settings.md#known-faces) on, motion and doorbell alerts can say “Looks like Max is at the door” or “Looks like Max rang the doorbell”. Web Push adds a late match quietly to the same alert. ntfy and Gotify get a low-priority follow-up if the first message has already gone out. Names can appear on lock screens and are visible to anyone who receives those messages.
+
 Each alert is titled with the camera name. Tapping it opens that camera live, with the **Talk** button ready; **See event** opens the event in the timeline with its clip instead. A doorbell alert is sent at once; a picture taken when the camera wakes is added to it a few seconds later (only while the camera is already awake for a recording or a viewer — it is never woken just for a picture). On ntfy the picture is attached as a link when a Dashboard address is set, otherwise uploaded; servers that refuse attachments still get the text.
 
 Rules, all in the same settings section: doorbell, people and other motion separately; a per-camera motion cooldown; muted cameras; quiet hours in your own time zone, optionally letting the doorbell through; and **Snooze** (1 h or until morning), also reachable from the bottom bar.

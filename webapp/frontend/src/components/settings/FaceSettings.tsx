@@ -72,7 +72,8 @@ export default function FaceSettings({ cameras, replies }: Choices) {
             <div>
               <p className="text-[15px]">Recognize visitors</p>
               <p className="text-[13px] text-muted-foreground">
-                Check up to two frames per visit. Matches can be wrong. Changes apply immediately.
+                Check up to two frames per visit. Matches can be wrong. Names may appear on lock screens and
+                go to your configured ntfy or Gotify server. Changes apply immediately.
               </p>
             </div>
             <Switch

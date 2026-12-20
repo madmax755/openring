@@ -9,6 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Visitor names in alerts** — with **Recognize visitors** on, motion and doorbell alerts can say “Looks like Max is at the door”. Web Push updates quietly. If the name comes later, ntfy and Gotify get a low-priority follow-up.
 - **Activity calendar** — choose **All dates** to jump to a day. The calendar shows how many visits and recordings match your filters on each date.
 - **Add face** — pause a recording, frame one face, and save it to a new or existing person. You can also use an event picture, camera snapshot or live view.
 - **Known faces** — opt in under Settings to match doorbell and motion events locally. Filter activity and recordings by name and optionally play a saved reply for a visitor. Automatic playback needs live view and the updated go2rtc volume in `docker-compose.yml`.

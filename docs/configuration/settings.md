@@ -60,7 +60,9 @@ Face recognition starts **off**. It runs on the webapp server using OpenCV YuNet
 
 New visits use the event picture and, when available, a second frame about three seconds later. Matching uses an active recording stream or a recent Ring snapshot. A sleeping camera stays asleep if there is no recording. Without a fresh image, the visit stays unlabeled. Existing clips are not rescanned.
 
-Look for **Looks like Ben** on camera cards, in-app alerts and timeline rows. Use **All visitors** in Activity to filter by name. A detected face without a clear match is labeled **Unrecognized face**. Names stay out of phone push messages and webhooks.
+Look for **Looks like Ben** on camera cards, in-app alerts and timeline rows. Use **All visitors** in Activity to filter by name. A detected face without a clear match is labeled **Unrecognized face**.
+
+[Motion and doorbell alerts](/guides/notifications) include recognized names. Names can appear on lock screens and go to your configured ntfy or Gotify server. Anyone with access to that topic or app can see them. Turning recognition off or forgetting a person leaves messages already sent on those devices and services.
 
 ### Add a face from a recording
 

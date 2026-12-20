@@ -28,6 +28,8 @@ from openring import (
     background,
     config,
     event_store,
+    faces,
+    recognition,
     settings_store,
     storage,
     thumbnails,
@@ -1400,13 +1402,16 @@ def test_a_person_is_tagged_as_one(app, ntfy):
 
 
 def test_motion_without_a_picture_in_time_is_sent_as_text(app, ntfy, monkeypatch):
-    monkeypatch.setattr(webhooks, "NOTIFY_THUMB_WAIT", 0.2)
-    event = new_event(app)
+    monkeypatch.setattr(webhooks, "NOTIFY_THUMB_WAIT", 0.02)
+    received = []
 
-    async def run():
-        await webhooks.notify_url_event(event, asyncio.get_running_loop().create_future())
+    async def slow_capture(event):
+        received.append(await asyncio.to_thread(ntfy.received.wait, 2))
+        return False
 
-    asyncio.run(run())
+    monkeypatch.setattr(thumbnails, "capture_thumbnail", slow_capture)
+    asyncio.run(alerts.process_event(new_event(app)))
+    assert received == [True]
     (request,) = ntfy.requests
     assert request["method"] == "POST"
     assert request["body"] == b"Motion detected"
@@ -1487,6 +1492,190 @@ def test_gotify_without_a_dashboard_url_stays_plain(app, gotify):
     message = json.loads(gotify.requests[0]["body"])
     assert "extras" not in message
     assert message["message"] == "Someone rang the doorbell"
+
+
+# ── Recognized visitors ───────────────────────────────────────────────────────
+
+
+@pytest.fixture
+def max_at_door(app, monkeypatch):
+    vector = [1.0, *([0.0] * 127)]
+    monkeypatch.setattr(faces, "embeddings", lambda data: [vector])
+    monkeypatch.setattr(recognition, "SAMPLE_GAP", 0)
+    faces.modify(lambda library: setattr(library, "enabled", True))
+    person = faces.enroll(JPEG, name="Max").people[0]
+    event_store.snapshots["abc"] = JPEG
+    thumbnails.snapshot_times["abc"] = time.time()
+    return person.id
+
+
+@pytest.mark.parametrize("person", [False, True])
+def test_motion_adds_the_name_to_the_picture(app, max_at_door, push_service, ntfy, person):
+    event = new_event(app, person_detected=person)
+    asyncio.run(alerts.process_event(event))
+    first, update = push_service()
+    assert first["body"] == ("Person at the door" if person else "Motion detected")
+    assert update == {
+        **first,
+        "image": event["thumbnail_url"],
+        "body": "Looks like Max is at the door",
+        "renotify": False,
+    }
+    (request,) = ntfy.requests
+    assert request["body"].decode() == update["body"]
+    assert header(request, "Attach").endswith(event["thumbnail_url"])
+    assert max_at_door not in json.dumps(update)
+    assert "Max" not in json.dumps(event)
+
+
+def test_ring_during_matching_updates_only_the_ring(
+    app, max_at_door, push_service, gotify, monkeypatch
+):
+    event = new_event(app)
+
+    async def run():
+        sampling = asyncio.Event()
+        resume = asyncio.Event()
+
+        async def second_frame(*args, **kwargs):
+            sampling.set()
+            await resume.wait()
+
+        monkeypatch.setattr(thumbnails, "additional_frame", second_frame)
+        async with asyncio.timeout(5):
+            motion = asyncio.create_task(alerts.process_event(event))
+            await sampling.wait()
+            while not push_service():
+                await asyncio.sleep(0.01)
+            event["kind"] = "ding"
+            ding = asyncio.create_task(alerts.process_event(event, merged=True))
+            while not gotify.requests or len(push_service()) < 2:
+                await asyncio.sleep(0.01)
+            resume.set()
+            await asyncio.gather(motion, ding)
+
+    asyncio.run(run())
+    first, ring, update = push_service()
+    assert first["kind"] == "motion"
+    assert first["tag"] == ring["tag"]
+    assert ring["kind"] == "ding"
+    assert ring["body"] == "Someone rang the doorbell"
+    assert ring["image"] == event["thumbnail_url"]
+    assert update == {**ring, "body": "Looks like Max rang the doorbell", "renotify": False}
+    messages = [json.loads(r["body"]) for r in gotify.requests]
+    assert [(m["message"], m["priority"]) for m in messages] == [
+        (ring["body"], 5),
+        (update["body"], 2),
+    ]
+    assert not recognition._running
+    assert not alerts.active_alerts
+
+
+@pytest.mark.parametrize("change", ["rename", "disable", "forget"])
+def test_merged_ring_uses_current_library_without_an_extra_alert(
+    app, max_at_door, push_service, ntfy, change
+):
+    settings(app, notify_on_motion=False)
+    event = new_event(app)
+    asyncio.run(alerts.process_event(event))
+    assert event["face_ids"] == [max_at_door]
+    assert not push_service()
+    assert not ntfy.requests
+    if change == "rename":
+        faces.update(max_at_door, "Zoë", None)
+    elif change == "disable":
+        faces.modify(lambda library: setattr(library, "enabled", False))
+    else:
+        faces.remove(max_at_door)
+    event["kind"] = "ding"
+    asyncio.run(alerts.process_event(event, merged=True))
+    (ring,) = push_service()
+    (request,) = ntfy.requests
+    body = "Looks like Zoë rang the doorbell" if change == "rename" else "Someone rang the doorbell"
+    assert ring["body"] == request["body"].decode() == body
+    assert ring["renotify"] is True
+    assert header(request, "Priority") == "5"
+
+
+def test_match_from_a_later_frame_without_a_thumbnail(
+    app, max_at_door, push_service, ntfy, monkeypatch
+):
+    async def no_picture(event):
+        return False
+
+    async def second_frame(*args, **kwargs):
+        return JPEG
+
+    monkeypatch.setattr(thumbnails, "capture_thumbnail", no_picture)
+    monkeypatch.setattr(thumbnails, "additional_frame", second_frame)
+    asyncio.run(alerts.process_event(new_event(app, kind="ding")))
+    first, update = push_service()
+    assert first["image"] is None
+    assert update == {**first, "body": "Looks like Max rang the doorbell", "renotify": False}
+    assert [(r["body"].decode(), header(r, "Priority")) for r in ntfy.requests] == [
+        (first["body"], "5"),
+        (update["body"], "2"),
+    ]
+
+
+def test_slow_match_keeps_the_picture_and_skips_a_changed_topic(
+    app, max_at_door, push_service, ntfy, monkeypatch
+):
+    monkeypatch.setattr(alerts, "PUSH_MATCH_WAIT", 0.02)
+    monkeypatch.setattr(webhooks, "NOTIFY_THUMB_WAIT", 0.02)
+    event = new_event(app)
+
+    async def run():
+        resume = asyncio.Event()
+
+        async def second_frame(*args, **kwargs):
+            await resume.wait()
+
+        monkeypatch.setattr(thumbnails, "additional_frame", second_frame)
+        async with asyncio.timeout(5):
+            motion = asyncio.create_task(alerts.process_event(event))
+            while not ntfy.requests or len(push_service()) < 2:
+                await asyncio.sleep(0.01)
+            settings(app, notify_url=f"{ntfy.url}/other-topic")
+            resume.set()
+            await motion
+
+    asyncio.run(run())
+    first, picture, match = push_service()
+    assert picture == {**first, "image": event["thumbnail_url"], "renotify": False}
+    assert match == {**picture, "body": "Looks like Max is at the door"}
+    (request,) = ntfy.requests
+    assert request["body"] == b"Motion detected"
+
+
+@pytest.mark.parametrize("case", ["unknown", "failure", "late"])
+def test_no_name_update_for_unknown_failed_or_late_matches(
+    app, max_at_door, push_service, ntfy, monkeypatch, case
+):
+    def unknown(data):
+        if case == "failure":
+            raise ValueError
+        return [[0.0] * 128]
+
+    if case != "late":
+        monkeypatch.setattr(faces, "embeddings", unknown)
+    event = new_event(app, kind="ding", seconds_ago=61 if case == "late" else 0)
+    asyncio.run(alerts.process_event(event))
+    assert bool(event.get("face_ids")) == (case == "late")
+    assert [p["renotify"] for p in push_service()] == ([True] if case == "late" else [True, False])
+    assert all(p["body"] == "Someone rang the doorbell" for p in push_service())
+    (request,) = ntfy.requests
+    assert request["body"] == b"Someone rang the doorbell"
+
+
+def test_group_alerts_keep_the_body_short():
+    assert (
+        alert_rules.event_body("person", ["Max", "Sam"]) == "Looks like Max and Sam are at the door"
+    )
+    assert (
+        alert_rules.event_body("motion", ["Max", "Sam", "Ben"])
+        == "Looks like Max and 2 others are at the door"
+    )
 
 
 # ── Review fixes ──────────────────────────────────────────────────────────────

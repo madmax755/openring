@@ -339,7 +339,11 @@ def push_payload(  # noqa: PLR0913  keyword-only, one per field the service work
 
 
 def event_payload(
-    event: dict[str, Any], image: str | None = None, update: bool = False
+    event: dict[str, Any],
+    image: str | None = None,
+    update: bool = False,
+    *,
+    visitors: list[str] | None = None,
 ) -> dict[str, Any]:
     kind = alert_rules.event_kind(event)
     device_id = str(event.get("device_id", ""))
@@ -350,7 +354,7 @@ def event_payload(
     return push_payload(
         kind=kind,
         title=alert_rules.device_title(device_id),
-        body=alert_rules.ALERT_BODIES[kind],
+        body=alert_rules.event_body(kind, visitors),
         tag=f"event-{event_id}",
         url=alert_rules.live_link(device_id),
         camera_id=device_id,
@@ -359,7 +363,7 @@ def event_payload(
         actions=[
             {"action": "event", "title": "See event", "url": alert_rules.event_link(event_id)}
         ],
-        # The in-place update adds the picture without buzzing a second time.
+        # Add the picture and visitor names without buzzing a second time.
         renotify=not update,
         require_interaction=kind == "ding",
     )
