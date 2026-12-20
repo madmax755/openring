@@ -3,7 +3,7 @@ import { Volume2, VolumeX } from 'lucide-react'
 import StreamStatus, { type StreamPhase } from '@/components/camera/StreamStatus'
 import { useLatest } from '@/hooks/useLatest'
 import { reportAspect } from '@/lib/aspect'
-import { RingLive, loadIceServers, type LiveMic } from '@/lib/ringLive'
+import { RingLive, loadIceServers, stopLiveWhenHidden, type LiveMic } from '@/lib/ringLive'
 import type { EffectCleanup } from '@/lib/utils'
 
 // Until the first frame: a spinner, then a hint once it is clearly taking a
@@ -25,6 +25,7 @@ export default function VideoPlayer({
   onPictureChange,
   onTalkLink,
   onFailed,
+  onStop,
 }: {
   debugging: boolean
   streamName: string
@@ -37,6 +38,7 @@ export default function VideoPlayer({
   onTalkLink?: (link: LiveMic | null) => void
   /** The live view failed; `code` is "setup" when a Ring sign-in would fix it. */
   onFailed?: (code?: string) => void
+  onStop: (reason?: string) => void
 }) {
   const [debug, setDebug] = useState('')
   const [stage, setStage] = useState<0 | 1 | 2>(0)
@@ -103,7 +105,6 @@ export default function VideoPlayer({
 
   useEffect((): EffectCleanup => {
     const video = videoRef.current
-    if (failed || !video) return undefined
     let cancelled = false
     let live: RingLive | null = null
     async function start() {
@@ -119,15 +120,22 @@ export default function VideoPlayer({
       liveRef.current = live
       onTalkLink?.(live)
     }
-    void start()
+    const stopWatching = stopLiveWhenHidden(video, stopReason => {
+      if (cancelled) return
+      cancelled = true
+      live?.close()
+      onStop(stopReason)
+    })
+    if (!failed && video) void start()
     return () => {
+      stopWatching()
       cancelled = true
       onTalkLink?.(null)
       liveRef.current = null
       live?.close()
     }
     // oxlint-disable-next-line react/exhaustive-effect-dependencies -- a retry (attempt) mounts a new <video> and needs a new connection
-  }, [streamName, attempt, failed, fail, onTalkLink, debugging])
+  }, [streamName, attempt, failed, fail, onTalkLink, onStop, debugging])
 
   // The waiting timers only run until the first frame; a stream that is
   // playing must not be declared failed a minute in.

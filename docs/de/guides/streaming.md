@@ -14,7 +14,7 @@ go2rtc meldet sich getrennt von ring-mqtt bei Ring an (eigenes Token in `data/we
 
 WebRTC-Video geht direkt vom Browser zu go2rtc auf Port **8555** (TCP und UDP). Die Signalisierung läuft über die Webapp auf Port 8080 (`/ws/ring`). Siehe [Ports & Sicherheit](/de/configuration/ports). Ohne erreichbaren Port 8555 gibt es kein Live-Bild; einen Ausweg ohne WebRTC gibt es nicht mehr.
 
-Ein Hintergrund-Tab beendet das Live-Bild nach 30 Sekunden und startet es beim Zurückkommen neu; Akku-Kameras fragen nach 5 Minuten **Still watching?**. Die Ring-Sitzung einer Kamera bleibt nach dem letzten Zuschauer noch `STREAM_LINGER_SECONDS` (20 s) bestehen.
+Das Live-Bild endet sofort, wenn das Dashboard in den Hintergrund wechselt, etwa beim Sperren des Handys. Bild-in-Bild läuft bis zum Schließen weiter. Beim Zurückkehren startet das Live-Bild erneut, wenn der automatische Start aktiviert ist. Akku-Kameras fragen nach 5 Minuten **Still watching?**. Die Ring-Sitzung einer Kamera bleibt nach dem letzten Zuschauer noch `STREAM_LINGER_SECONDS` (20 s) bestehen.
 
 ## Gespeicherte Antworten {#saved-replies}
 

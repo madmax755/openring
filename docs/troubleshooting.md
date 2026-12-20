@@ -45,6 +45,12 @@ services:
 
 To return to stock go2rtc, remove those three settings and repeat the command.
 
+## Battery drains while the dashboard is idle
+
+Compare the doorbell's battery readings with the logs for the same time window. Run `docker compose logs --timestamps --since <start> --until <end> webapp go2rtc ring-mqtt recorder` with dates and an explicit time zone. The webapp logs when each live viewer starts and ends. go2rtc may continue holding the camera for `STREAM_LINGER_SECONDS` after the last viewer. The recorder's logs show when event clips started and finished. For the battery percentage, look for `batteryLevel` in ring-mqtt's `info/state` messages. Use the message's `lastUpdate` to tell when the doorbell produced that reading.
+
+To measure idle drain, recharge the doorbell and compare its battery readings over a similar window with the openring stack stopped. Local recording and openring notifications pause while the stack is stopped. Ring's own app can still show the battery and feature power usage under **Power Settings**.
+
 ---
 
 ## Push notifications not delivered {#push-notifications-are-not-delivered}
