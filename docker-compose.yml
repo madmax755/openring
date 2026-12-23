@@ -49,7 +49,7 @@ services:
   # Remove or comment out this service if you only need events and recordings.
   go2rtc:
     # Two-way talk uses go2rtc's Ring source; checked against 1.10.0.
-    image: alexxit/go2rtc:1.10.0
+    image: alexxit/go2rtc:1.11.0
     container_name: ring-go2rtc
     restart: unless-stopped
     ports:
