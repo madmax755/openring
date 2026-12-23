@@ -386,9 +386,9 @@ cryptography==51.0.1 \
     #   http-ece
     #   py-vapid
     #   pywebpush
-fastapi==0.168.1 \
-    --hash=sha256:8d1c9698383b146ec270dbe27d117371d899e0976f703e2b4c404eadc0308e3e \
-    --hash=sha256:d1fb01eb0cd91bb28f9363dd7b5f836e51d38df9d03361fe936d968354cb3d28
+fastapi==0.168.3 \
+    --hash=sha256:8e53f25ff06f116f30b2478938bce798b8456b2c0ae0d3ef91939ae423226fcb \
+    --hash=sha256:cf94ae7ed632d1aefcd67c57367eef87550e553be913298775648f731fcc6c02
     # via openring-webapp
 firebase-messaging==0.4.5 \
     --hash=sha256:11f19509ea839e53f995d93d25d63a4a1385572a37fc2cff2c1b389534cb80f1 \
@@ -440,8 +440,9 @@ h11==0.16.0 \
     # via
     #   httpcore
     #   uvicorn
-http-ece==1.1.0 \
-    --hash=sha256:932ebc2fa7c216954c320a188ae9c1f04d01e67bec9cdce1bfbc912813b0b4f8
+http-ece==1.2.3 \
+    --hash=sha256:1c4ea1a0cdaf443a7eee581d6cf433731fefb7eb1124b4d06e865fa090522198 \
+    --hash=sha256:c8189e4452769d3fd25f4bbaeeeb13338f64ee6fc1188bb8cd8a992a3c69acdd
     # via
     #   firebase-messaging
     #   pywebpush
@@ -660,20 +661,21 @@ oauthlib==4.0.1 \
     --hash=sha256:3d73febdb6faa00f277c81fb04be7b7586fb96fc3b7f0b9c772dada69a25ede7 \
     --hash=sha256:498a298876e996301950a5b053d12c31628bb7b895db03666430c69ce182eb61
     # via ring-doorbell
-opencv-python-headless==4.14.0.94 \
-    --hash=sha256:1777f43c9fa064f54b916ad70d944b4fde0a644a17e49f04a966bb24a4b5f1e1 \
-    --hash=sha256:211e581f5a4670acbbe08fff36a35e9946039d2eea28b80394632d036d1be527 \
-    --hash=sha256:29714d7716dbfddf9fec20ffb878765e94ccaecd7d3ebd6750877420296e2dc5 \
-    --hash=sha256:4afa2ea1214453648be88259f035712454faa9039b686de7753569ba8eec1577 \
-    --hash=sha256:5e02669eac0ba67b2a22d7245af1e8ee1a2ef1185ee526a063d8f0555224bd52 \
-    --hash=sha256:97c6e818c6f71c0cfa214e12293b1d0266d679c38f4e086de08357c8ac6ece0d \
-    --hash=sha256:bc7db37dc234f7bb3190a158fd9dd750357246fc7d8adb23698843ef721a993b \
-    --hash=sha256:cbed65415b8f6a9541c705afe3e64795840524d0ff3bc58f507826284a1dc64b \
-    --hash=sha256:f70296aa7ac9d7ade0d925c43fdc006c83e20a23f30e2f40f1b82c74a7a54460
+opencv-python-headless==5.1.0.95 \
+    --hash=sha256:1193ffb8a60d0496dbac652f052791dc0f0da6a298e215c93d1d8c9dd67b89e9 \
+    --hash=sha256:11d9753e15b8b3c56e6aa765139f722ca19ff26016d43bc81035f5d122731a81 \
+    --hash=sha256:2fd11ce2e88feb28869ad5762a31546ce0062e7c55c130c425ccd3918a19e4fa \
+    --hash=sha256:3d57365e8050a968a60095fa78a108f765b094914f5ad863c45ff5cef8844069 \
+    --hash=sha256:512f5c704eeedd0c550cf2daca42e4312f6d30bb047680f1563c661eb9ee7e82 \
+    --hash=sha256:58835db7491d6564e816c4fbbedffe72afa3976dc19ccd7439916ec0e534f6c2 \
+    --hash=sha256:7d387d4a64abe0c737440d38b5a90822f9bbcc10c8ce06a35904d6ecf7a2fb30 \
+    --hash=sha256:9002add14b121b9a0d64dcaff48e5cac69a7987efcf2847f7db075c2d3b9633b \
+    --hash=sha256:93cc83677f07791a9d3284bb6b9bbf7c2ffcca05aabcee239e68ca4abaf50aa1 \
+    --hash=sha256:a508c7c30815ccb5990d15427daf1397e33c850d8aab6efc3a5eaff035bebc80
     # via openring-webapp
-opentelemetry-api==1.46.1 \
-    --hash=sha256:070965952c8c5c5fe4784b19c1a413aaa9d4f9e0651bc3cbac4aa8a74888acd9 \
-    --hash=sha256:d1250d198381c8e55dc42239e073a9c413cd4149281419971ab766f9e8e2e4b5
+opentelemetry-api==1.46.2 \
+    --hash=sha256:8d740299afccbd592fce4e3b37cb48f5f4719ed1ace5415b6e5db9654725ad16 \
+    --hash=sha256:fabde235081afc2c5a5203d5df75e15297720295c423a6258ac729b60d6ac15e
     # via fastapi
 paho-mqtt==2.2.0 \
     --hash=sha256:3243630f7c2b05f71d1de8c6f59865eb04d3a59ae8c866e92377faed6753db4d \
@@ -798,15 +800,15 @@ propcache==0.5.4 \
     # via
     #   aiohttp
     #   yarl
-protobuf==7.37.0 \
-    --hash=sha256:0d80590cc4d9a7b0ef96537fe9e4dcb5abc9219eea11c8f1db59156940a8ea68 \
-    --hash=sha256:34913c332e903b77d163aa93648243d050ad93687dae8fdd4ea88a0a88911e6f \
-    --hash=sha256:368db08a4a6eacc7e49aef867bda17fb7c41cf1e96acab55dd199647717a5a9c \
-    --hash=sha256:707d3e47a92fa0756dba406fef964afd19b43983dbeb95fda408c9915b78cd18 \
-    --hash=sha256:863bc93c80781ae600eddd3b64f8a92a483585920c46283011fc88c647f9bc63 \
-    --hash=sha256:b6d0f41c620fb91af78294a053783a49ae4c7a4a85d6aa64924cefe8af875441 \
-    --hash=sha256:b711b8fea9ed92527a2239b1fc22b6f70a05ef1d58ff602d4698e35f10b271c7 \
-    --hash=sha256:ede61b5c93df06bbb412067ea5b07cd150e1eddafe368a4434186947a4ae4522
+protobuf==7.37.1 \
+    --hash=sha256:31850dc4fd9169be656bcf8f02821cf58f952e50470e5d528490e07d0cdf6019 \
+    --hash=sha256:4bd055200f6efc2ce1a7bdfc73c9849092b2c12b3a3f6be4d39cc1d1c4a7331d \
+    --hash=sha256:95e9203bdda228df098d4edee78602d00d31939189cddebd488e2c3990834cc8 \
+    --hash=sha256:bd78ca54d30a0569dafd4230d20891906145c06a98343e83bf71b186fca81417 \
+    --hash=sha256:c494ba8431716cae99d878cf5c7bacb778e4037b0da3c9b060e93e799705801b \
+    --hash=sha256:df4e4918134e239a426cc4299403cb00c1ea09675929037f54b7505728307b9e \
+    --hash=sha256:e68478a816f168492354ee05fea56fd114ecf3d19014a9e8bd2afb15ecb82713 \
+    --hash=sha256:f2451de396a6af66a83f30ee5fdbbe45bd3d1e85f5c3b56b30715140560e5a5e
     # via firebase-messaging
 py-vapid==1.9.6 \
     --hash=sha256:06d775951016f63f0d0d6dd8babd333fc2f831f0769fd5db2e1ec8cfbbccc70f
@@ -944,9 +946,9 @@ ring-doorbell==0.11.2 \
     --hash=sha256:517aa5ddaa50b62a5f074a0451f6357c10188accb116aa9240886d84fc551c6f \
     --hash=sha256:e66e2a30bcb1eb39d74ac3d808455c94cff0b8ee8fb8834a1d4009cc6986258f
     # via openring-webapp
-starlette==1.10.0 \
-    --hash=sha256:478c0ab3b4ced6e82719849c118fa406f0278a3499c1a898cd15cd31bdc38ce4 \
-    --hash=sha256:b8399098d4c1e3522734f7235dc79b1fc967f96cf139c81e0fa30479e0685f9b
+starlette==1.11.2 \
+    --hash=sha256:1b1fea89bb142be4c71d5f5570ad4f113a418c5909c5bb351a69a041a4cd89dc \
+    --hash=sha256:90b90d0111f9dee1411d613b4a57efb31e6cd8c3f506efddd5f7b15dd32e1aa1
     # via fastapi
 typing-extensions==4.16.0 \
     --hash=sha256:481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8 \
