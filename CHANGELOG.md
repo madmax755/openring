@@ -23,6 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The dashboard now asks search engines to exclude its pages, including the login screen, from search results.
 - **Start live view automatically** now enables Save when changed on its own and keeps your choice after a reload.
 - Live view closes when the dashboard goes into the background, including when a phone locks. A late answer from an abandoned retry can no longer leave a Ring stream running after the last viewer leaves.
 - Setup wizard: re-running setup on an install that already has a dashboard password no longer fails at the last step with "Current password is incorrect". The last step now offers **Keep current password and finish**, with an optional **Change password** that asks for the current password. **Continue without a password** is only shown when no password is set. The **Run setup again** confirmation now says that the password and Ring sign-in are kept.
