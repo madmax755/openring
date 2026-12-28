@@ -1,9 +1,10 @@
 import { defineConfig, type DefaultTheme } from 'vitepress'
 
-// The landing page (site/) lives at /ring-off/, these docs at /ring-off/docs/.
+// The landing page (site/) lives at /openring/, these docs at /openring/docs/.
 // See .github/workflows/pages.yml for how both are put together.
-const SITE = 'https://madmax755.github.io/ring-off/'
-const REPO = 'https://github.com/madmax755/ring-off'
+const SITE = 'https://madmax755.github.io/openring/'
+const REPO = 'https://github.com/madmax755/openring'
+const DOCS_BASE = '/openring/docs/'
 
 function sidebarEn(): DefaultTheme.SidebarItem[] {
   return [
@@ -85,14 +86,14 @@ function sidebarDe(): DefaultTheme.SidebarItem[] {
 }
 
 export default defineConfig({
-  base: '/ring-off/docs/',
+  base: DOCS_BASE,
   title: 'openring',
   cleanUrls: true,
   lastUpdated: true,
   srcExclude: ['README.md'],
 
   head: [
-    ['link', { rel: 'icon', type: 'image/png', href: '/ring-off/docs/logo.png' }],
+    ['link', { rel: 'icon', type: 'image/png', href: DOCS_BASE + 'logo.png' }],
     ['meta', { name: 'theme-color', content: '#6366f1' }],
     ['meta', { property: 'og:image', content: SITE + 'webinterface.png' }],
   ],

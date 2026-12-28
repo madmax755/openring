@@ -23,6 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The English and German docs now load their styles, scripts, fonts, and logo from the current GitHub Pages URL. The homepage badge shows v2.0.0 in both languages.
 - The dashboard now asks search engines to exclude its pages, including the login screen, from search results.
 - **Start live view automatically** now enables Save when changed on its own and keeps your choice after a reload.
 - Live view closes when the dashboard goes into the background, including when a phone locks. A late answer from an abandoned retry can no longer leave a Ring stream running after the last viewer leaves.

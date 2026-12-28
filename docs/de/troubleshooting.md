@@ -150,4 +150,4 @@ docker compose restart mosquitto
 
 ## Immer noch nicht gelöst? {#still-stuck}
 
-[Eröffne ein Issue](https://github.com/madmax755/ring-off/issues) mit deiner openring-Version, dem Kameramodell und den passenden Zeilen aus `docker compose logs`.
+[Eröffne ein Issue](https://github.com/madmax755/openring/issues) mit deiner openring-Version, dem Kameramodell und den passenden Zeilen aus `docker compose logs`.

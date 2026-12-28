@@ -16,8 +16,8 @@ Jeder Rechner, der durchläuft, reicht: Heimserver, NAS mit Docker oder Raspberr
 ### 1. Repository klonen
 
 ```bash
-git clone https://github.com/madmax755/ring-off.git
-cd ring-off
+git clone https://github.com/madmax755/openring.git
+cd openring
 ```
 
 ### 2. Stack starten

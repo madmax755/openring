@@ -2,7 +2,7 @@
 
 Self-hosted Ring doorbell dashboard: live view, local recordings, push notifications, and two-way talk — without a Ring Protect subscription.
 
-openring is Max Kendall's fork of [m4rcelnoel/ring-off](https://github.com/m4rcelnoel/ring-off) (MIT). The GitHub repository may still be named `madmax755/ring-off` until it is renamed to `madmax755/openring`.
+openring is Max Kendall's fork of [m4rcelnoel/ring-off](https://github.com/m4rcelnoel/ring-off) (MIT).
 
 > **No cloud lock-in for your clips and settings. Your data stays on your machine.**
 
@@ -14,7 +14,7 @@ openring is Max Kendall's fork of [m4rcelnoel/ring-off](https://github.com/m4rce
 ![Notifications](image/screenshot-notifications.png)
 -->
 
-**Docs** (VitePress under [`docs/`](docs/), also at `/ring-off/docs/` when GitHub Pages is enabled):
+**[Online docs](https://madmax755.github.io/openring/docs/)** (VitePress sources under [`docs/`](docs/)):
 
 | Start here | |
 |---|---|
@@ -79,7 +79,7 @@ German translations for older pages live under [`docs/de/`](docs/de/). New Engli
 | Ring Video Doorbell 3 | ✅ Tested |
 | Ring Video Doorbell (2nd Gen) | ✅ Reported working |
 
-Other cameras supported by ring-mqtt should work: battery and wired doorbells, Stick Up, Spotlight and Floodlight cams, indoor cams. Tried yours? Please file a [device report](https://github.com/madmax755/ring-off/issues/new?template=device_report.yml), whether it worked or not.
+Other cameras supported by ring-mqtt should work: battery and wired doorbells, Stick Up, Spotlight and Floodlight cams, indoor cams. Tried yours? Please file a [device report](https://github.com/madmax755/openring/issues/new?template=device_report.yml), whether it worked or not.
 
 ---
 
@@ -96,8 +96,8 @@ Other cameras supported by ring-mqtt should work: battery and wired doorbells, S
 ### 1. Clone
 
 ```bash
-git clone https://github.com/madmax755/ring-off.git
-cd ring-off
+git clone https://github.com/madmax755/openring.git
+cd openring
 ```
 
 ### 2. Start
@@ -218,7 +218,7 @@ Then set `WEBRTC_CANDIDATE_HOST` to the host's Tailscale (and optionally LAN) IP
 ## Updating
 
 ```bash
-cd ring-off   # or whatever path you cloned to
+cd openring   # or whatever path you cloned to
 git pull
 docker compose pull
 docker compose up -d
