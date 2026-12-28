@@ -140,4 +140,4 @@ Token is in **`ring-state.json`**, not `config.json`.
 
 ## Still stuck?
 
-[Open an issue](https://github.com/madmax755/ring-off/issues) with openring version, camera model, and relevant `docker compose logs`.
+[Open an issue](https://github.com/madmax755/openring/issues) with openring version, camera model, and relevant `docker compose logs`.

@@ -1,7 +1,7 @@
 # Aktualisieren
 
 ```bash
-cd ring-off
+cd openring   # Verzeichnis deines bestehenden Klons
 git pull
 docker compose pull
 docker compose up -d
@@ -10,7 +10,7 @@ docker compose up -d
 `git pull` aktualisiert die Compose-Datei und `config/ring-mqtt-init.sh`, `docker compose pull` holt die neuen Images. Deine Daten in `data/`, `config/go2rtc.yaml` und die Einstellungen aus der Weboberfläche bleiben erhalten – ein Migrationsschritt ist nicht nötig.
 
 ::: warning Vor einem Minor-Update
-Lies vor einem Sprung von z. B. 1.3 auf 1.4 die Hinweise unter **Upgrading** im [Changelog](https://github.com/madmax755/ring-off/blob/main/CHANGELOG.md).
+Lies vor einem Sprung von z. B. 1.3 auf 1.4 die Hinweise unter **Upgrading** im [Changelog](https://github.com/madmax755/openring/blob/main/CHANGELOG.md).
 :::
 
 ## „Your local changes would be overwritten by merge“ {#your-local-changes-would-be-overwritten-by-merge}

@@ -10,7 +10,7 @@ Pull Requests gehen gegen `main`. Die CI läuft bei jedem Pull Request; Images w
 | `main` | dasselbe, dann Build und Push | `ghcr.io/…:main` und `:latest` |
 | Tag `v*` | dasselbe, dann Build und Push | `:2.0.0`, `:2.0` + GitHub-Release mit ZIP |
 
-Die Checkliste steht in [CONTRIBUTING.md](https://github.com/madmax755/ring-off/blob/main/CONTRIBUTING.md).
+Die Checkliste steht in [CONTRIBUTING.md](https://github.com/madmax755/openring/blob/main/CONTRIBUTING.md).
 
 ## Aus dem Quellcode bauen {#build-from-source}
 
@@ -61,7 +61,7 @@ Die Dokumentation wird mit [VitePress](https://vitepress.dev) aus den Markdown-D
 ```bash
 cd docs
 bun install
-bun run dev   # http://localhost:5173/ring-off/docs/
+bun run dev   # http://localhost:5173/openring/docs/
 ```
 
 Englische Seiten liegen in `docs/`, deutsche Übersetzungen in `docs/de/` mit denselben Dateinamen. Ein Push auf `main` veröffentlicht die Seite über GitHub Pages.
@@ -79,4 +79,4 @@ Englische Seiten liegen in `docs/`, deutsche Übersetzungen in `docs/de/` mit de
 | [ffmpeg](https://ffmpeg.org) | LGPL/GPL | Aufnahme (Recorder-Image) |
 | [React](https://react.dev), [Vite](https://vitejs.dev), [Tailwind CSS](https://tailwindcss.com), [Radix UI](https://www.radix-ui.com) | MIT | Frontend |
 
-Die vollständige Liste steht im [README](https://github.com/madmax755/ring-off#credits--open-source-libraries).
+Die vollständige Liste steht im [README](https://github.com/madmax755/openring#credits--open-source-libraries).

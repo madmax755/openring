@@ -3,7 +3,7 @@
 ## Upgrade
 
 ```bash
-cd ring-off   # your clone
+cd openring   # use the directory of your existing clone
 git pull
 docker compose pull
 docker compose up -d
@@ -22,7 +22,7 @@ git pull
 
 Or keep your edits: `git stash && git pull && git stash pop`. See [Installation](/guide/installation#local-edits).
 
-Read **Upgrading** notes in the [changelog](https://github.com/madmax755/ring-off/blob/main/CHANGELOG.md) before jumping minor versions.
+Read **Upgrading** notes in the [changelog](https://github.com/madmax755/openring/blob/main/CHANGELOG.md) before jumping minor versions.
 
 ### Pinning a version
 

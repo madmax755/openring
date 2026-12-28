@@ -2,7 +2,7 @@
 
 openring ist ein selbst gehostetes Dashboard für Ring-Türklingeln und -Kameras. Du bekommst Live-Bild, Aufnahmen bei Bewegung und Klingeln auf deiner eigenen Festplatte, Push-Benachrichtigungen sowie Akku- und WLAN-Status – ohne Ring-Protect-Abo.
 
-![openring-Dashboard](https://madmax755.github.io/ring-off/webinterface.png)
+![openring-Dashboard](https://madmax755.github.io/openring/webinterface.png)
 
 ## Was du bekommst
 
@@ -40,7 +40,7 @@ Phone setup, Exposing (HTTPS/Proxy), FAQ und erweiterte Backups stehen vorerst a
 | Ring Video Doorbell 3 | ✅ getestet |
 | Ring Video Doorbell (2nd Gen) | ✅ läuft laut Nutzer |
 
-Andere Ring-Kameras, die mit [ring-mqtt](https://github.com/tsightler/ring-mqtt) funktionieren, sollten ebenfalls laufen – Akku-Kameras, kabelgebundene Klingeln, Innen- und Außenkameras. Wenn du ein weiteres Modell getestet hast, freue ich mich über einen [Pull Request](https://github.com/madmax755/ring-off/pulls).
+Andere Ring-Kameras, die mit [ring-mqtt](https://github.com/tsightler/ring-mqtt) funktionieren, sollten ebenfalls laufen – Akku-Kameras, kabelgebundene Klingeln, Innen- und Außenkameras. Wenn du ein weiteres Modell getestet hast, freue ich mich über einen [Pull Request](https://github.com/madmax755/openring/pulls).
 
 ::: info Spricht meine Kamera noch mit Ring?
 Ja. Ring-Kameras verbinden sich immer über die Ring-Cloud, das lässt sich nicht umgehen. openring holt Bild und Ereignisse über ring-mqtt ab und speichert Clips, Ereignisse und Einstellungen ausschließlich bei dir.

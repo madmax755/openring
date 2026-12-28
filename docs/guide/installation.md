@@ -16,8 +16,8 @@ Phone-friendly checklist for getting openring running on a home server, NAS, or 
 ### 1. Clone
 
 ```bash
-git clone https://github.com/madmax755/ring-off.git
-cd ring-off
+git clone https://github.com/madmax755/openring.git
+cd openring
 ```
 
 ### 2. Start

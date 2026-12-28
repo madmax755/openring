@@ -1,6 +1,6 @@
 name: Deploy GitHub Pages
 
-# Landing page (site/) at /ring-off/, VitePress docs (docs/) at /ring-off/docs/.
+# Landing page (site/) at /openring/, VitePress docs (docs/) at /openring/docs/.
 on:
   push:
     branches: [main]

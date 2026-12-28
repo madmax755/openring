@@ -56,4 +56,4 @@ openring is Max Kendall’s fork of **[Ring Off](https://github.com/m4rcelnoel/r
 ## Where do I get help?
 
 - [Troubleshooting](/troubleshooting)  
-- [GitHub issues](https://github.com/madmax755/ring-off/issues)
+- [GitHub issues](https://github.com/madmax755/openring/issues)

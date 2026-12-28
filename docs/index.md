@@ -6,7 +6,7 @@ Self-hosted Ring doorbell dashboard: live view, local recordings, push notificat
 openring is an **unofficial** community project. It is not affiliated with, endorsed by, or sponsored by Ring LLC or Amazon.
 :::
 
-![openring dashboard](https://madmax755.github.io/ring-off/webinterface.png)
+![openring dashboard](https://madmax755.github.io/openring/webinterface.png)
 
 <!-- TODO: screenshot — live camera card on a phone -->
 <!-- TODO: screenshot — recordings list -->
