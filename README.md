@@ -8,12 +8,6 @@ openring is Max Kendall's fork of [m4rcelnoel/ring-off](https://github.com/m4rce
 
 ![openring dashboard](image/webinterface.png)
 
-<!-- Screenshots (placeholders — replace with openring captures when ready)
-![Live view](image/screenshot-live.png)
-![Recordings](image/screenshot-recordings.png)
-![Notifications](image/screenshot-notifications.png)
--->
-
 **[Online docs](https://madmax755.github.io/openring/docs/)** (VitePress sources under [`docs/`](docs/)):
 
 | Start here | |
