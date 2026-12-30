@@ -52,7 +52,7 @@ bun run dev   # starts on :5173 with a proxy to :8080
 
 ```bash
 bun run check   # Ruff, ty, pytest, oxfmt, tsc, oxlint, Vitest and a production build
-bun run test    # just pytest
+bun run test    # just pytest, in parallel across CPU cores
 ```
 
 The suite runs without Docker, a broker or a Ring account: MQTT topic handling is driven through the real `on_message` callback with a stubbed connection, and every config path is redirected to a temporary directory. CI runs it, together with a frontend typecheck, before any image is built.
