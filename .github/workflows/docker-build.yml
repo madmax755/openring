@@ -83,81 +83,96 @@ jobs:
         run: bun run build
 
   build:
-    name: Build ${{ matrix.service }}
+    name: Build ${{ matrix.service }} (${{ matrix.arch }})
     # Image builds do not need the check results, so they start immediately.
-    # Nothing is published from this job.
-    runs-on: ubuntu-latest
+    # Each architecture builds on a native runner; nothing is published here.
+    runs-on: ${{ matrix.runner }}
     permissions:
       contents: read
 
     strategy:
+      fail-fast: true
       matrix:
         include:
           - service: webapp
             context: ./webapp
-            image: ghcr.io/${{ github.repository_owner }}/ring-off-webapp
+            arch: amd64
+            platform: linux/amd64
+            runner: ubuntu-latest
+          - service: webapp
+            context: ./webapp
+            arch: arm64
+            platform: linux/arm64
+            runner: ubuntu-24.04-arm
           - service: recorder
             context: ./recorder
-            image: ghcr.io/${{ github.repository_owner }}/ring-off-recorder
+            arch: amd64
+            platform: linux/amd64
+            runner: ubuntu-latest
+          - service: recorder
+            context: ./recorder
+            arch: arm64
+            platform: linux/arm64
+            runner: ubuntu-24.04-arm
 
     steps:
       - name: Checkout
         uses: actions/checkout@v7
 
-      - name: Set up QEMU (multi-platform)
-        uses: docker/setup-qemu-action@v4
-
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
-
-      - name: Extract metadata
-        id: meta
-        uses: docker/metadata-action@v6
-        with:
-          images: ${{ matrix.image }}
-          tags: |
-            type=ref,event=branch
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
-            type=raw,value=latest,enable={{is_default_branch}}
 
       - name: Build
         uses: docker/build-push-action@v7
         with:
           context: ${{ matrix.context }}
-          platforms: linux/amd64,linux/arm64
+          platforms: ${{ matrix.platform }}
           push: false
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha,scope=${{ matrix.service }}
-          cache-to: type=gha,mode=max,scope=${{ matrix.service }}
+          cache-from: type=gha,scope=${{ matrix.service }}-${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.service }}-${{ matrix.arch }}
 
   publish:
-    name: Push images
+    name: Push digests
     # Rebuild from the cache the build job just wrote, and only after checks pass.
     needs: [backend, frontend, build]
     if: github.event_name != 'pull_request'
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.runner }}
     permissions:
       contents: read
       packages: write
 
     strategy:
+      fail-fast: true
       matrix:
         include:
           - service: webapp
             context: ./webapp
             image: ghcr.io/${{ github.repository_owner }}/ring-off-webapp
+            arch: amd64
+            platform: linux/amd64
+            runner: ubuntu-latest
+          - service: webapp
+            context: ./webapp
+            image: ghcr.io/${{ github.repository_owner }}/ring-off-webapp
+            arch: arm64
+            platform: linux/arm64
+            runner: ubuntu-24.04-arm
           - service: recorder
             context: ./recorder
             image: ghcr.io/${{ github.repository_owner }}/ring-off-recorder
+            arch: amd64
+            platform: linux/amd64
+            runner: ubuntu-latest
+          - service: recorder
+            context: ./recorder
+            image: ghcr.io/${{ github.repository_owner }}/ring-off-recorder
+            arch: arm64
+            platform: linux/arm64
+            runner: ubuntu-24.04-arm
 
     steps:
       - name: Checkout
         uses: actions/checkout@v7
-
-      - name: Set up QEMU (multi-platform)
-        uses: docker/setup-qemu-action@v4
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
@@ -174,19 +189,92 @@ jobs:
         uses: docker/metadata-action@v6
         with:
           images: ${{ matrix.image }}
+
+      - name: Build and push by digest
+        id: build
+        uses: docker/build-push-action@v7
+        with:
+          context: ${{ matrix.context }}
+          platforms: ${{ matrix.platform }}
+          labels: ${{ steps.meta.outputs.labels }}
+          outputs: type=image,name=${{ matrix.image }},push-by-digest=true,name-canonical=true,push=true
+          cache-from: type=gha,scope=${{ matrix.service }}-${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.service }}-${{ matrix.arch }}
+
+      - name: Export digest
+        run: |
+          digest="${{ steps.build.outputs.digest }}"
+          if [ -z "$digest" ]; then
+            echo "::error::Build did not produce a digest"
+            exit 1
+          fi
+          mkdir -p "${RUNNER_TEMP}/digests"
+          touch "${RUNNER_TEMP}/digests/${digest#sha256:}"
+
+      - name: Upload digest
+        uses: actions/upload-artifact@v7
+        with:
+          name: digests-${{ matrix.service }}-${{ matrix.arch }}
+          path: ${{ runner.temp }}/digests/*
+          if-no-files-found: error
+          retention-days: 1
+
+  merge:
+    name: Push images
+    needs: publish
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+
+    strategy:
+      matrix:
+        include:
+          - service: webapp
+            image: ghcr.io/${{ github.repository_owner }}/ring-off-webapp
+          - service: recorder
+            image: ghcr.io/${{ github.repository_owner }}/ring-off-recorder
+
+    steps:
+      - name: Download digests
+        uses: actions/download-artifact@v8
+        with:
+          path: ${{ runner.temp }}/digests
+          pattern: digests-${{ matrix.service }}-*
+          merge-multiple: true
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v4
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Extract metadata
+        id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ${{ matrix.image }}
           tags: |
             type=ref,event=branch
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
             type=raw,value=latest,enable={{is_default_branch}}
 
-      - name: Build and push
-        uses: docker/build-push-action@v7
-        with:
-          context: ${{ matrix.context }}
-          platforms: linux/amd64,linux/arm64
-          push: true
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha,scope=${{ matrix.service }}
-          cache-to: type=gha,mode=max,scope=${{ matrix.service }}
+      - name: Create and push manifest list
+        working-directory: ${{ runner.temp }}/digests
+        run: |
+          count=$(find . -maxdepth 1 -type f | wc -l)
+          if [ "$count" -ne 2 ]; then
+            echo "::error::Expected 2 architecture digests, found $count"
+            exit 1
+          fi
+          docker buildx imagetools create \
+            $(jq -cr '.tags | map("-t " + .) | join(" ")' <<< "$DOCKER_METADATA_OUTPUT_JSON") \
+            $(printf '${{ matrix.image }}@sha256:%s ' *)
+        env:
+          DOCKER_METADATA_OUTPUT_JSON: ${{ steps.meta.outputs.json }}
