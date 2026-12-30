@@ -1,0 +1,35 @@
+# openring
+
+> openring is a free, MIT-licensed, self-hosted dashboard for Ring doorbells and cameras. It runs with Docker Compose and provides browser live view, local recordings triggered by motion or doorbell presses, push notifications, and two-way talk.
+
+openring is an unofficial community project based on [Ring Off by Marcel Gruber](https://github.com/m4rcelnoel/ring-off). It works with a free Ring account without a Ring Protect subscription. Cameras still connect through Ring's cloud. openring saves its own event history, settings, and recordings on the host.
+
+- Live view plays in a browser through go2rtc. Two-way talk is in beta and requires a compatible device, HTTPS, and microphone permission.
+- The recorder saves MP4 clips under `data/videos/` by default. A NAS share can be used for recordings.
+- The dashboard supports Web Push over HTTPS, with optional ntfy or Gotify delivery. On iOS, Web Push requires installing the dashboard as a web app.
+- The dashboard is installable as a web app on Android, iOS, and desktop.
+
+To install, use an x86-64 (amd64) or arm64 host with Docker 24+, Docker Compose v2.20+, and space for clips. A Raspberry Pi 4 or 5 running a 64-bit OS can host it. Clone the repository, run `docker compose up -d`, and open the dashboard on port 8080 to complete the Ring sign-in wizard.
+
+## Project and installation
+
+- [Project home](https://madmax755.github.io/openring/): Features and quick start.
+- [GitHub repository](https://github.com/madmax755/openring): Source, README, and issue tracker.
+- [MIT license](https://github.com/madmax755/openring/blob/main/LICENSE): License and copyright notices.
+- [Documentation](https://madmax755.github.io/openring/docs/): English documentation index.
+- [Installation](https://madmax755.github.io/openring/docs/guide/installation): Requirements, Docker Compose commands, and first-run setup.
+- [FAQ](https://madmax755.github.io/openring/docs/faq): Ring Protect, compatibility, data storage, and project credits.
+
+## Feature guides
+
+- [Live streaming](https://madmax755.github.io/openring/docs/guides/streaming): Live view, go2rtc sign-in, and two-way talk.
+- [Recording and NAS](https://madmax755.github.io/openring/docs/guides/recording): Clip storage, retention, and NAS mounts.
+- [Push notifications](https://madmax755.github.io/openring/docs/guides/notifications): Web Push, ntfy, and Gotify.
+- [Phone setup](https://madmax755.github.io/openring/docs/guide/phone): Install the web app and enable alerts and talk.
+- [HTTPS and remote access](https://madmax755.github.io/openring/docs/guide/exposing): HTTPS setup and access options.
+
+## Optional
+
+- [Troubleshooting](https://madmax755.github.io/openring/docs/troubleshooting): Help with setup, streaming, and notifications.
+- [German documentation](https://madmax755.github.io/openring/docs/de/): German guides and configuration reference.
+- [Website privacy policy](https://madmax755.github.io/openring/datenschutz.html): Privacy information for the project website.

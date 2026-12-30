@@ -1,3 +1,7 @@
+---
+description: Find and play openring event clips, manage recording and retention settings, and store clips on a NAS.
+---
+
 # Recording & NAS
 
 The **recorder** service listens for motion and doorbell events on MQTT and saves clips locally. Open **Activity** to browse them. On a phone, tap **Activity** in the bottom bar.

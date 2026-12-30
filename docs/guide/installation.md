@@ -1,3 +1,8 @@
+---
+title: Install with Docker Compose
+description: Install openring on an x86-64 or arm64 host, start the Docker Compose stack, and connect your Ring account in the setup wizard.
+---
+
 # Installation
 
 Phone-friendly checklist for getting openring running on a home server, NAS, or Raspberry Pi.

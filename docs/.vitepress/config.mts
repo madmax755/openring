@@ -97,6 +97,15 @@ export default defineConfig({
     ['meta', { name: 'theme-color', content: '#6366f1' }],
     ['meta', { property: 'og:image', content: SITE + 'webinterface.png' }],
   ],
+  transformHead({ pageData }) {
+    if (pageData.relativePath === '404.md') return
+    const path = pageData.relativePath.replace(/(^|\/)index\.md$/, '$1').replace(/\.md$/, '')
+    const url = new URL(DOCS_BASE + path, SITE).href
+    return [
+      ['link', { rel: 'canonical', href: url }],
+      ['meta', { property: 'og:url', content: url }],
+    ]
+  },
 
   // Same key the landing page uses, so light/dark carries over between them.
   appearance: true,
@@ -131,7 +140,7 @@ export default defineConfig({
     root: {
       label: 'English',
       lang: 'en',
-      description: 'Documentation for openring – self-hosted Ring doorbell management without a subscription.',
+      description: 'Learn how to install and use openring, the self-hosted dashboard for Ring doorbells and cameras with live view, local recordings, push notifications and two-way talk.',
       themeConfig: {
         nav: [
           { text: 'Home', link: SITE, target: '_self', rel: '', noIcon: true },
@@ -153,7 +162,7 @@ export default defineConfig({
       label: 'Deutsch',
       lang: 'de',
       link: '/de/',
-      description: 'Dokumentation für openring – Ring-Klingel selbst gehostet, ohne Abo.',
+      description: 'Anleitungen zu Installation und Nutzung von openring, dem selbst gehosteten Dashboard für Ring-Klingeln und -Kameras mit Live-Bild, lokalen Aufnahmen und Push-Nachrichten.',
       themeConfig: {
         nav: [
           { text: 'Startseite', link: SITE, target: '_self', rel: '', noIcon: true },

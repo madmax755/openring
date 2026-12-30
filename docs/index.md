@@ -1,3 +1,8 @@
+---
+title: openring documentation
+titleTemplate: false
+---
+
 # openring docs
 
 Self-hosted Ring doorbell dashboard: live view, local recordings, push notifications, and two-way talk — without a Ring Protect subscription.
@@ -20,6 +25,8 @@ openring is an **unofficial** community project. It is not affiliated with, endo
 | [Phone setup](/guide/phone) | Install as an app (iPhone & Android), notifications, microphone for talk, snooze |
 | [Exposing openring](/guide/exposing) | HTTPS, reverse proxies (nginx / Caddy / Traefik), Tailscale, Cloudflare, security |
 | [FAQ](/faq) | Official?, subscription?, devices, privacy, credit to upstream |
+
+[AI reference (llms.txt)](https://madmax755.github.io/openring/llms.txt)
 
 ## Configure
 

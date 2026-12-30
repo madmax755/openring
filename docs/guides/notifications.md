@@ -1,3 +1,7 @@
+---
+description: Set up Web Push or optional ntfy and Gotify alerts in openring, and configure event types, quiet hours and snooze.
+---
+
 # Push notifications
 
 Two channels:

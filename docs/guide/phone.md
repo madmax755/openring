@@ -1,3 +1,7 @@
+---
+description: Install the openring web app on iPhone or Android, enable Web Push alerts, and set up two-way talk over HTTPS.
+---
+
 # Phone setup
 
 Install openring like an app, get doorbell alerts, and use two-way talk.
