@@ -7,8 +7,8 @@ Pull Requests gehen gegen `main`. Die CI läuft bei jedem Pull Request; Images w
 | Ref | CI | Image-Tag |
 |---|---|---|
 | Pull Request | Backend-Tests, Frontend-Typecheck, Lint, Unit-Tests, Build | – (gebaut, nicht gepusht) |
-| `main` | dasselbe, dann Build und Push | `ghcr.io/…:main` und `:latest` |
-| Tag `v*` | dasselbe, dann Build und Push | `:2.0.0`, `:2.0` + GitHub-Release mit ZIP |
+| `main` | dasselbe, Image-Builds parallel, dann Push | `ghcr.io/…:main` und `:latest` |
+| Tag `v*` | dasselbe, Image-Builds parallel, dann Push | `:2.0.0`, `:2.0` + GitHub-Release mit ZIP |
 
 Die Checkliste steht in [CONTRIBUTING.md](https://github.com/madmax755/openring/blob/main/CONTRIBUTING.md).
 
@@ -52,7 +52,7 @@ pip install -r webapp/requirements.txt -r recorder/requirements.txt -r requireme
 pytest
 ```
 
-Die Tests laufen ohne Docker, Broker oder Ring-Konto: Die MQTT-Verarbeitung wird über den echten `on_message`-Callback mit einer simulierten Verbindung getestet, und jeder Config-Pfad zeigt auf ein temporäres Verzeichnis. Die CI führt sie zusammen mit einem Typecheck des Frontends aus, bevor ein Image gebaut wird.
+Die Tests laufen ohne Docker, Broker oder Ring-Konto: Die MQTT-Verarbeitung wird über den echten `on_message`-Callback mit einer simulierten Verbindung getestet, und jeder Config-Pfad zeigt auf ein temporäres Verzeichnis. Die CI führt sie parallel zu den Image-Builds aus; veröffentlicht wird erst, wenn diese Checks bestanden sind.
 
 ## Diese Dokumentation {#these-docs}
 

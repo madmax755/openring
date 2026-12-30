@@ -7,8 +7,8 @@ Open pull requests against `main`. CI runs on every pull request; images are onl
 | Ref | CI | Image tag |
 |---|---|---|
 | pull request | backend tests, frontend typecheck, lint, unit tests, build | — (built, not pushed) |
-| `main` | the same, then build and push | `ghcr.io/…:main` and `:latest` |
-| tag `v*` | the same, then build and push | `:2.0.0`, `:2.0` + GitHub release with a ZIP |
+| `main` | the same, with image builds in parallel, then push | `ghcr.io/…:main` and `:latest` |
+| tag `v*` | the same, with image builds in parallel, then push | `:2.0.0`, `:2.0` + GitHub release with a ZIP |
 
 See [CONTRIBUTING.md](https://github.com/madmax755/openring/blob/main/CONTRIBUTING.md) for the checklist.
 
@@ -55,7 +55,7 @@ bun run check   # Ruff, ty, pytest, oxfmt, tsc, oxlint, Vitest and a production 
 bun run test    # just pytest
 ```
 
-The suite runs without Docker, a broker or a Ring account: MQTT topic handling is driven through the real `on_message` callback with a stubbed connection, and every config path is redirected to a temporary directory. CI runs it, together with a frontend typecheck, before any image is built.
+The suite runs without Docker, a broker or a Ring account: MQTT topic handling is driven through the real `on_message` callback with a stubbed connection, and every config path is redirected to a temporary directory. CI runs it alongside the image builds; images are published only after those checks pass.
 
 ## These docs
 
