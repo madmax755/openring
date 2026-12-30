@@ -132,7 +132,7 @@ jobs:
           cache-to: type=gha,mode=max,scope=${{ matrix.service }}-${{ matrix.arch }}
 
   publish:
-    name: Push ${{ matrix.service }} (${{ matrix.arch }})
+    name: Push digests
     # Rebuild from the cache the build job just wrote, and only after checks pass.
     needs: [backend, frontend, build]
     if: github.event_name != 'pull_request'
