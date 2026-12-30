@@ -43,7 +43,7 @@ jobs:
         run: uv run ty check --output-format=github
 
       - name: Tests
-        run: uv run pytest
+        run: uv run pytest -n auto
 
   frontend:
     name: Frontend (oxfmt, tsc, oxlint, Vitest, build)
