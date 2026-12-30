@@ -1,3 +1,7 @@
+---
+description: Set up browser live view and two-way talk for Ring doorbells and cameras in openring, including the Ring sign-in for go2rtc.
+---
+
 # Live streaming
 
 The live view plays through **go2rtc's own Ring connection**: go2rtc talks WebRTC to Ring and to your browser, so the doorbell's video and sound reach the browser without being transcoded, and the **Talk** button adds your microphone to the same connection. ring-mqtt's RTSP streams (re-streamed by go2rtc) are used for recordings and event pictures, not for the live view.

@@ -1,3 +1,8 @@
+---
+title: Installation mit Docker Compose
+description: Installiere openring auf einem x86-64- oder arm64-Rechner, starte Docker Compose und verbinde dein Ring-Konto im Einrichtungsassistenten.
+---
+
 # Installation
 
 ## Voraussetzungen

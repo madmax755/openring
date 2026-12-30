@@ -1,6 +1,6 @@
 # openring
 
-Self-hosted Ring doorbell dashboard: live view, local recordings, push notifications, and two-way talk — without a Ring Protect subscription.
+openring is a free, open-source dashboard for Ring doorbells and cameras, licensed under MIT. Self-host it with Docker Compose for browser live view, local recordings triggered by motion or doorbell presses, push notifications, and two-way talk. It works with a free Ring account and requires no Ring Protect subscription.
 
 openring is Max Kendall's fork of [m4rcelnoel/ring-off](https://github.com/m4rcelnoel/ring-off) (MIT).
 
@@ -8,7 +8,7 @@ openring is Max Kendall's fork of [m4rcelnoel/ring-off](https://github.com/m4rce
 
 ![openring dashboard](image/webinterface.png)
 
-**[Online docs](https://madmax755.github.io/openring/docs/)** (VitePress sources under [`docs/`](docs/)):
+**[Project site](https://madmax755.github.io/openring/) · [Online docs](https://madmax755.github.io/openring/docs/)** (VitePress sources under [`docs/`](docs/)):
 
 | Start here | |
 |---|---|
@@ -65,6 +65,24 @@ German translations for older pages live under [`docs/de/`](docs/de/). New Engli
 - It uses Ring's **unofficial** API, the same one ring-mqtt and Home Assistant's Ring integration use. Ring can change that at any time and break things until the community catches up.
 - Battery cameras wake up for every live view and recording, which costs battery, just as in the Ring app.
 - No telemetry: openring does not phone home.
+
+## FAQ
+
+### Does openring need a Ring Protect subscription?
+
+No. A free Ring account is enough. The cameras still connect through Ring's cloud, and openring saves its own recordings on your server. See the [full FAQ](docs/faq.md).
+
+### Where are recordings stored?
+
+By default, openring saves MP4 clips under `data/videos/` on the Docker host. You can [store clips on a NAS](docs/guides/recording.md) by mounting a share as the recording directory.
+
+### Does openring work on a Raspberry Pi?
+
+Yes. The prebuilt Docker images support x86-64 (amd64) and arm64, including Raspberry Pi 4 and 5 running a 64-bit OS. See the [installation requirements](docs/guide/installation.md#requirements).
+
+### Does openring support two-way talk?
+
+Yes, in beta. Use **Talk** in the live view on a compatible device. The dashboard needs HTTPS and your browser needs microphone permission. See the [live streaming guide](docs/guides/streaming.md).
 
 ## Tested hardware
 

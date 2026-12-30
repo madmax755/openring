@@ -1,3 +1,7 @@
+---
+description: Answers about using openring without Ring Protect, supported Ring devices, where recordings are stored, and how openring connects to Ring.
+---
+
 # FAQ
 
 Short answers. Details live in the linked guides.

@@ -1,3 +1,8 @@
+---
+title: openring-Dokumentation
+titleTemplate: false
+---
+
 # Einführung
 
 openring ist ein selbst gehostetes Dashboard für Ring-Türklingeln und -Kameras. Du bekommst Live-Bild, Aufnahmen bei Bewegung und Klingeln auf deiner eigenen Festplatte, Push-Benachrichtigungen sowie Akku- und WLAN-Status – ohne Ring-Protect-Abo.
@@ -28,6 +33,8 @@ openring ist ein selbst gehostetes Dashboard für Ring-Türklingeln und -Kameras
 | Anleitungen | [Streaming](/de/guides/streaming), [Aufnahmen & NAS](/de/guides/recording), [Benachrichtigungen](/de/guides/notifications), [eigener MQTT-Broker](/de/guides/mqtt-broker) |
 | [Fehlerbehebung](/de/troubleshooting) | Symptome, Ursachen und Lösungen für die häufigsten Probleme |
 | [Entwicklung](/de/development) | Branches, aus dem Quellcode bauen, Tests |
+
+[KI-Referenz (llms.txt)](https://madmax755.github.io/openring/llms.txt)
 
 ::: tip Neue englische Anleitungen
 Phone setup, Exposing (HTTPS/Proxy), FAQ und erweiterte Backups stehen vorerst auf Englisch: [Phone](/guide/phone), [Exposing](/guide/exposing), [FAQ](/faq), [Updating & backups](/guide/updating).

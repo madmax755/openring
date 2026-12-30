@@ -1,0 +1,5 @@
+# Project copy served under /openring/. Robots rules are read at the host root.
+User-agent: *
+Disallow:
+
+Sitemap: https://madmax755.github.io/openring/sitemap.xml
